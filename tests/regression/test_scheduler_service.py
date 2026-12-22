@@ -213,3 +213,21 @@ async def test_run_scheduler_tick_triggers_due_tiered_pipelines(monkeypatch, inj
         "market_prices", "breaking_resources", "daily_resources", "memory", "report", "cleanup"
     ]
     assert set(result) == {"market_prices", "breaking_resources", "daily_resources"}
+
+
+@pytest.mark.asyncio
+async def test_daily_report_reuses_scheduler_factory_on_idle_tick(monkeypatch) -> None:
+    from news_agent.scheduler import service
+
+    settings = Settings(_env_file=None)
+    factory = Mock()
+    report = Mock(return_value=SimpleNamespace(deliver_if_due=AsyncMock()))
+    monkeypatch.setattr(service, "_due_pipelines", lambda *_: [])
+    monkeypatch.setattr(service.MemoryConsolidationService, "process_due_jobs", AsyncMock())
+    monkeypatch.setattr(service, "DailyResearchReportService", report)
+    monkeypatch.setattr(SchedulerControlService, "cleanup_expired_content", AsyncMock())
+
+    await run_scheduler_tick(settings, {}, session_factory=factory)
+
+    report.assert_called_once_with(factory, settings)
+    report.return_value.deliver_if_due.assert_awaited_once()

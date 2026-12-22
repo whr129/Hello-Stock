@@ -1,6 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -27,8 +27,10 @@ async def test_slow_bulk_refresh_does_not_block_collection_decisions_or_delivery
     close = AsyncMock()
     engine = SimpleNamespace(dispose=AsyncMock())
     factory = SimpleNamespace(kw={'bind': engine})
+    create_factory = Mock(return_value=factory)
+    dispatcher = Mock(return_value=SimpleNamespace(dispatch_once=lambda: mark('deliver')))
     monkeypatch.setattr(jobs, '_bulk_scheduler_loop', bulk)
-    monkeypatch.setattr(jobs, 'create_session_factory', lambda _: factory)
+    monkeypatch.setattr(jobs, 'create_session_factory', create_factory)
     monkeypatch.setattr(jobs, 'RuntimeTraceService', lambda *_: SimpleNamespace(
         ensure_run=AsyncMock(return_value=1), finish_run=AsyncMock(), record_error=AsyncMock(),
     ))
@@ -38,9 +40,7 @@ async def test_slow_bulk_refresh_does_not_block_collection_decisions_or_delivery
     monkeypatch.setattr(service, 'MarketAlertService', lambda *_: SimpleNamespace(
         process_once=lambda: mark('assess'), aclose=close, settings=settings,
     ))
-    monkeypatch.setattr(delivery, 'MarketAlertDispatcher', lambda *_: SimpleNamespace(
-        dispatch_once=lambda: mark('deliver'),
-    ))
+    monkeypatch.setattr(delivery, 'MarketAlertDispatcher', dispatcher)
     settings = Settings(_env_file=None, market_alerts_enabled=True, openai_api_key='')
     task = asyncio.create_task(jobs.scheduler_loop(settings))
     try:
@@ -50,6 +50,8 @@ async def test_slow_bulk_refresh_does_not_block_collection_decisions_or_delivery
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+    create_factory.assert_called_once()
+    dispatcher.assert_called_once_with(factory, settings)
     close.assert_awaited_once()
     engine.dispose.assert_awaited_once()
 
