@@ -28,29 +28,16 @@ def test_source_health_scores_high_impact_successful_source() -> None:
     assert health.status == "healthy"
 
 
-def test_source_health_suppresses_low_signal_stale_source() -> None:
+def test_stale_low_signal_source_is_suppressed_unless_overridden() -> None:
     config = update_source_health_metrics({}, fetched=20, rejected=20)
+    stale = datetime.now(UTC) - timedelta(days=4)
+    history = {
+        "last_success_at": stale,
+        "last_fetched_at": stale,
+        "last_error": "empty feed",
+        "minimum_score": 60,
+    }
 
-    suppressed = source_is_suppressed(
-        config=config,
-        last_success_at=datetime.now(UTC) - timedelta(days=4),
-        last_fetched_at=datetime.now(UTC) - timedelta(days=4),
-        last_error="empty feed",
-        minimum_score=60,
-    )
-
-    assert suppressed is True
-
-
-def test_source_health_override_prevents_suppression() -> None:
-    config = update_source_health_metrics({"source_health_override": True}, fetched=20, rejected=20)
-
-    suppressed = source_is_suppressed(
-        config=config,
-        last_success_at=datetime.now(UTC) - timedelta(days=4),
-        last_fetched_at=datetime.now(UTC) - timedelta(days=4),
-        last_error="empty feed",
-        minimum_score=60,
-    )
-
-    assert suppressed is False
+    assert source_is_suppressed(config=config, **history)
+    config["source_health_override"] = True
+    assert not source_is_suppressed(config=config, **history)

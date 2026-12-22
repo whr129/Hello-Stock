@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from math import log1p
-from typing import SupportsFloat, SupportsIndex
 
+from news_agent.research.analysis import evidence_number
 from news_agent.research.schemas import CandidateScore, ScoreComponents
 from news_agent.settings import Settings
 from news_agent.storage.models import MarketSnapshot
@@ -140,9 +140,9 @@ def _evidence_quality_score(evidence: list[dict[str, object]]) -> float:
         for item in evidence
         if item.get("evidence_cluster_id")
     }
-    trust_values = [_float(item.get("trust_score")) * 100.0 for item in evidence]
+    trust_values = [evidence_number(item.get("trust_score")) * 100.0 for item in evidence]
     health_values = [
-        _float(item.get("source_health_score"))
+        evidence_number(item.get("source_health_score"))
         for item in evidence
         if item.get("source_health_score") is not None
     ]
@@ -165,12 +165,3 @@ def _novelty_score(theme_memory_count: int) -> float:
     if theme_memory_count <= 0:
         return 85.0
     return max(20.0, 85.0 - theme_memory_count * 20.0)
-
-
-def _float(value: object) -> float:
-    if not isinstance(value, str | bytes | bytearray | memoryview | SupportsFloat | SupportsIndex):
-        return 0.0
-    try:
-        return float(value or 0.0)
-    except (TypeError, ValueError):
-        return 0.0

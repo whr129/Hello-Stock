@@ -14,6 +14,7 @@ from news_agent.harness import CapabilityRegistry, Executor, HarnessConfig, Tool
 from news_agent.harness.config import ProfileConfig
 from news_agent.harness.runtime import (
     Runtime,
+    assistant_tool_message,
     current_runtime,
     execute_model_batch,
     model_call,
@@ -98,7 +99,7 @@ class MainAgent:
                     retry_hint=retry_hint,
                 )
         if self.client is None:
-            return await self._deterministic_fallback(message_text, user_context, tools)
+            return await self._deterministic_fallback(message_text, runtime)
         agent_config = runtime.config.agents.get("main")
         model_config = runtime.config.models.get(agent_config.model) if agent_config else None
         system_prompt = (agent_config.prompt if agent_config else None) or MAIN_AGENT_SYSTEM_PROMPT
@@ -147,38 +148,23 @@ class MainAgent:
                     )
                     if combined:
                         return combined, log
-                return await self._deterministic_fallback(message_text, user_context, tools)
+                return await self._deterministic_fallback(message_text, runtime)
             message = response.choices[0].message
             if message.tool_calls:
-                messages.append(
-                    {
-                        "role": "assistant",
-                        "content": message.content,
-                        "tool_calls": [
-                            {
-                                "id": call.id,
-                                "type": "function",
-                                "function": {
-                                    "name": call.function.name,
-                                    "arguments": call.function.arguments,
-                                },
-                            }
-                            for call in message.tool_calls
-                        ],
-                    }
-                )
+                messages.append(assistant_tool_message(message))
+                calls = [model_call(call) for call in message.tool_calls]
                 results = await execute_model_batch(
                     runtime,
-                    [model_call(call) for call in message.tool_calls],
+                    calls,
                     runtime.context,
                     exposed,
                 )
-                for call, result in zip(message.tool_calls, results, strict=True):
+                for call, result in zip(calls, results, strict=True):
                     content = result_text(result)
                     log.append(
                         {
-                            "name": call.function.name,
-                            "args": model_call(call).arguments,
+                            "name": call.capability_id,
+                            "args": call.arguments,
                             "ok": result.ok,
                             "result": content[:500],
                         }
@@ -193,32 +179,10 @@ class MainAgent:
             return combined or "I could not assemble an answer from the available tools.", log
         return "I could not assemble an answer. Please rephrase or use a direct command.", log
 
-    async def _execute_tool_call(
-        self,
-        tool_call: Any,
-        tools: dict[str, Tool],
-        user_context: UserContext,
-        log: list[dict[str, Any]],
-    ) -> tuple[dict[str, Any], str]:
-        runtime = current_runtime()
-        if runtime is None:
-            raise RuntimeError("Tool execution requires a harness run")
-        result = await runtime.executor.execute(model_call(tool_call), runtime.context)
-        content = result_text(result)
-        entry = {
-            "name": tool_call.function.name,
-            "args": model_call(tool_call).arguments,
-            "ok": result.ok,
-            "result": content[:500],
-        }
-        log.append(entry)
-        return entry, content
-
     async def _deterministic_fallback(
         self,
         message_text: str,
-        user_context: UserContext,
-        tools: dict[str, Tool],
+        runtime: Runtime,
     ) -> tuple[str, list[dict[str, Any]]]:
         blocked_words = {
             item.strip().upper()
@@ -238,11 +202,11 @@ class MainAgent:
         tool_name: str
         if route.agents == ("runtime",):
             tool_name = "runtime_agent"
-            result = await self._fallback_tool(tool_name, {"query": message_text})
+            result = await self._fallback_tool(runtime, tool_name, {"query": message_text})
         elif symbols or any(phrase in lowered for phrase in _RESEARCH_PHRASES):
             tool_name = "research_agent"
             result = await self._fallback_tool(
-                tool_name, {"query": message_text, "tickers": symbols}
+                runtime, tool_name, {"query": message_text, "tickers": symbols}
             )
         elif lowered.startswith("research "):
             tool_name = "research_clarification"
@@ -258,7 +222,7 @@ class MainAgent:
             )
         else:
             tool_name = "web_search"
-            result = await self._fallback_tool(tool_name, {"query": message_text})
+            result = await self._fallback_tool(runtime, tool_name, {"query": message_text})
         text = str(result)
         return text, [
             {
@@ -269,8 +233,7 @@ class MainAgent:
             }
         ]
 
-    async def _fallback_tool(self, name: str, arguments: dict) -> str:
-        runtime = current_runtime()
+    async def _fallback_tool(self, runtime: Runtime, name: str, arguments: dict) -> str:
         configured = runtime.config.agents.get("main")
         if configured and name not in configured.tools:
             return "Requested capability is disabled for this agent."

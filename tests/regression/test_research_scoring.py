@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from news_agent.research.analysis import explain_candidates, visible_candidate_explanations
@@ -29,16 +30,6 @@ def test_weighted_total_sorts_stronger_mentions_higher() -> None:
     assert strong_score.total_score > weak_score.total_score
 
 
-def test_missing_price_and_volume_data_stays_neutral() -> None:
-    scorer = SignalScorer(Settings(openai_api_key=""))
-    aggregate = MentionAggregate("MU", None, 2, 1, 0.5, datetime.now(UTC), [])
-
-    score = scorer.score(aggregate, window="24h")
-
-    assert score.components.price_momentum == 50.0
-    assert score.components.volume_signal == 50.0
-
-
 def test_price_and_volume_components_use_snapshot_indicators() -> None:
     scorer = SignalScorer(Settings(openai_api_key=""))
     aggregate = MentionAggregate("MU", None, 2, 1, 0.5, datetime.now(UTC), [])
@@ -49,10 +40,11 @@ def test_price_and_volume_components_use_snapshot_indicators() -> None:
         indicators={"relative_volume": 3},
     )
 
-    score = scorer.score(aggregate, window="24h", market_snapshot=snapshot)
+    baseline = scorer.score(aggregate, window="24h").components
+    observed = scorer.score(aggregate, window="24h", market_snapshot=snapshot).components
 
-    assert score.components.price_momentum > 50
-    assert score.components.volume_signal > 50
+    assert observed.price_momentum > baseline.price_momentum == 50
+    assert observed.volume_signal > baseline.volume_signal == 50
 
 
 def test_score_includes_evidence_quality_and_novelty() -> None:
@@ -108,64 +100,7 @@ def test_candidate_explanation_flags_missing_links_and_stale_single_source() -> 
     assert "not enough distinct sources for a strong candidate" in explanation.suppression_reasons
 
 
-def test_candidate_explanation_marks_multiple_linked_sources_strong() -> None:
-    snapshot = MarketSignalSnapshot(
-        ticker="NVDA",
-        theme="AI infrastructure",
-        window="24h",
-        total_score=82,
-        component_scores={"mention_velocity": 86},
-        evidence=[
-            {
-                "article_title": "Nvidia demand accelerates",
-                "article_url": "https://example.com/nvidia",
-                "source_name": "Nvidia",
-                "source_family": "company",
-                "trust_score": 0.96,
-            },
-            {
-                "article_title": "Cloud capex expands",
-                "article_url": "https://example.com/capex",
-                "source_name": "Hyperscaler",
-                "source_family": "filings",
-                "trust_score": 0.95,
-            },
-        ],
-        created_at=datetime.now(UTC),
-    )
-
-    explanation = explain_candidates([snapshot])[0]
-
-    assert explanation.evidence_strength == "strong"
-    assert explanation.distinct_source_count == 2
-    assert explanation.linked_source_count == 2
-    assert explanation.max_trust_score == 0.96
-
-
-def test_candidate_explanation_marks_high_trust_direct_source_strong() -> None:
-    snapshot = MarketSignalSnapshot(
-        ticker="NVDA",
-        theme="AI infrastructure",
-        window="24h",
-        total_score=80,
-        evidence=[
-            {
-                "article_title": "Nvidia earnings release",
-                "article_url": "https://example.com/nvidia-earnings",
-                "source_name": "Nvidia",
-                "source_family": "company",
-                "trust_score": 0.98,
-            }
-        ],
-        created_at=datetime.now(UTC),
-    )
-
-    explanation = explain_candidates([snapshot])[0]
-
-    assert explanation.evidence_strength == "strong"
-
-
-def test_visible_candidates_default_to_strong_evidence_only() -> None:
+def test_visible_candidates_keep_only_the_first_strong_signal_per_ticker_and_theme() -> None:
     strong = MarketSignalSnapshot(
         ticker="NVDA",
         theme="AI infrastructure",
@@ -196,70 +131,29 @@ def test_visible_candidates_default_to_strong_evidence_only() -> None:
         created_at=datetime.now(UTC),
     )
 
-    visible = visible_candidate_explanations(explain_candidates([developing, strong]), limit=3)
+    early, current = explain_candidates([developing, strong])
+    duplicate = replace(current, total_score=70)
 
-    assert [item.ticker for item in visible] == ["NVDA"]
+    visible = visible_candidate_explanations([early, current, duplicate], limit=3)
 
-
-def test_visible_candidates_deduplicate_same_ticker_theme_signal() -> None:
-    first = MarketSignalSnapshot(
-        ticker=None,
-        theme="AI",
-        window="24h",
-        total_score=80,
-        evidence=[
-            {"article_url": "https://example.com/1", "source_name": "Source A"},
-            {"article_url": "https://example.com/2", "source_name": "Source B"},
-        ],
-        created_at=datetime.now(UTC),
-    )
-    duplicate = MarketSignalSnapshot(
-        ticker=None,
-        theme="AI",
-        window="7d",
-        total_score=70,
-        evidence=[
-            {"article_url": "https://example.com/1", "source_name": "Source A"},
-            {"article_url": "https://example.com/2", "source_name": "Source B"},
-        ],
-        created_at=datetime.now(UTC),
-    )
-
-    visible = visible_candidate_explanations(explain_candidates([first, duplicate]), limit=3)
-
-    assert len(visible) == 1
-    assert visible[0].rank == 1
-    assert visible[0].theme == "AI"
+    assert visible == [replace(current, rank=1)]
+    assert visible[0].evidence_strength == "strong"
 
 
-def test_duplicate_evidence_clusters_do_not_make_candidate_strong() -> None:
-    snapshot = MarketSignalSnapshot(
-        ticker="NVDA",
-        theme="AI infrastructure",
-        window="24h",
-        total_score=82,
-        evidence=[
-            {
-                "article_title": "Nvidia demand accelerates",
-                "article_url": "https://example.com/nvidia-a",
-                "source_name": "Source A",
-                "trust_score": 0.8,
-                "evidence_cluster_id": "wire:nvidia demand accelerates",
-            },
-            {
-                "article_title": "Nvidia demand accelerates",
-                "article_url": "https://example.com/nvidia-b",
-                "source_name": "Source B",
-                "trust_score": 0.8,
-                "evidence_cluster_id": "wire:nvidia demand accelerates",
-            },
-        ],
-        created_at=datetime.now(UTC),
-    )
+def test_only_independent_linked_sources_make_a_candidate_strong() -> None:
+    first = {"article_url": "https://example.com/a", "source_name": "A", "trust_score": 0.8}
+    second = {"article_url": "https://example.com/b", "source_name": "B", "trust_score": 0.9}
+    snapshot = MarketSignalSnapshot(ticker="NVDA", total_score=82, evidence=[first, second])
+    (independent,) = explain_candidates([snapshot])
+    assert independent.evidence_strength == "strong"
+    assert independent.distinct_source_count == independent.linked_source_count == 2
+    assert independent.max_trust_score == 0.9
 
-    explanation = explain_candidates([snapshot])[0]
-
-    assert explanation.evidence_strength == "developing"
+    snapshot.evidence = [
+        dict(item, evidence_cluster_id="same-wire-story") for item in (first, second)
+    ]
+    (syndicated,) = explain_candidates([snapshot])
+    assert syndicated.evidence_strength == "developing"
 
 
 def test_mention_evidence_payload_includes_article_and_source_links() -> None:

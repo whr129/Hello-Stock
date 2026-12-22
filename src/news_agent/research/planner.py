@@ -46,45 +46,9 @@ class PlannerAgent:
                 command=command,
                 query=message_text,
             )
-        if command == "/research":
+        if command in {"/researchstatus", "/sourcehealth"}:
             return ResearchPlan(
-                task_type="deep_research",
-                entities=entities,
-                research_horizon="30d",
-                agents_to_run=[
-                    "news",
-                    "market",
-                    "macro",
-                    "filings",
-                    "memory",
-                    "analysis",
-                    "report",
-                ],
-                output_format="telegram_summary",
-                constraints=ResearchConstraints(
-                    max_candidates=3,
-                    include_weak_evidence=True,
-                    include_developing_evidence=(
-                        self.settings.signal_allow_developing_default if self.settings else False
-                    ),
-                ),
-                command=command,
-                query=message_text,
-            )
-        if command == "/researchstatus":
-            return ResearchPlan(
-                task_type="alert_review",
-                entities=ResearchEntities(),
-                research_horizon="7d",
-                agents_to_run=["analysis", "report"],
-                output_format="telegram_summary",
-                constraints=ResearchConstraints(max_candidates=3),
-                command=command,
-                query=message_text,
-            )
-        if command == "/sourcehealth":
-            return ResearchPlan(
-                task_type="source_health",
+                task_type="alert_review" if command == "/researchstatus" else "source_health",
                 entities=ResearchEntities(),
                 research_horizon="7d",
                 agents_to_run=["analysis", "report"],
@@ -94,10 +58,14 @@ class PlannerAgent:
                 query=message_text,
             )
         return ResearchPlan(
-            task_type="candidate_ranking",
+            task_type="deep_research" if command == "/research" else "candidate_ranking",
             entities=entities,
             research_horizon="30d",
-            agents_to_run=["analysis", "report"],
+            agents_to_run=(
+                ["news", "market", "macro", "filings", "memory", "analysis", "report"]
+                if command == "/research"
+                else ["analysis", "report"]
+            ),
             output_format="telegram_summary",
             constraints=ResearchConstraints(
                 max_candidates=3,

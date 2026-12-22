@@ -120,13 +120,13 @@ def _evidence_profile(evidence: list[dict[str, object]]) -> _EvidenceProfile:
         for item in evidence
         if item.get("evidence_cluster_id") or item.get("article_url")
     }
-    trust_scores = [_trust_score(item) for item in evidence]
+    trust_scores = [evidence_number(item.get("trust_score")) for item in evidence]
     return {
         "distinct_source_count": len(named_sources),
         "linked_source_count": len(linked_sources),
         "distinct_cluster_count": len(clusters),
         "max_trust_score": max(trust_scores, default=0.0),
-        "has_direct_high_impact": any(_is_direct_high_impact(item) for item in evidence),
+        "has_direct_high_impact": any(is_direct_high_impact(item) for item in evidence),
     }
 
 
@@ -172,8 +172,7 @@ def _suppression_reasons(
     return reasons
 
 
-def _trust_score(item: dict[str, object]) -> float:
-    value = item.get("trust_score")
+def evidence_number(value: object) -> float:
     if not isinstance(value, str | bytes | bytearray | memoryview | SupportsFloat | SupportsIndex):
         return 0.0
     try:
@@ -182,7 +181,7 @@ def _trust_score(item: dict[str, object]) -> float:
         return 0.0
 
 
-def _is_direct_high_impact(item: dict[str, object]) -> bool:
+def is_direct_high_impact(item: dict[str, object]) -> bool:
     source_family = str(item.get("source_family") or "").lower()
     source_provider = str(item.get("source_provider") or "").lower()
     source_name = str(item.get("source_name") or "").lower()

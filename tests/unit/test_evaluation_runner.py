@@ -37,17 +37,6 @@ def test_judge_contract_enforces_critical_score_threshold() -> None:
     assert judgment["evaluation_mode"] == "live_llm"
 
 
-def test_deterministic_judgment_exposes_complete_rubric() -> None:
-    judgment = _deterministic_judgment(
-        EvalCase(id="basic", prompt="/research", expected="evidence and financial advice"),
-        "Evidence: stored evidence. This is not financial advice.",
-    )
-
-    assert "specificity" in judgment["scores"]
-    assert "grounding" in judgment["scores"]
-    assert "explainability" in judgment["scores"]
-
-
 def test_deterministic_judgment_allows_explicitly_unavailable_links() -> None:
     judgment = _deterministic_judgment(
         EvalCase(
@@ -58,6 +47,7 @@ def test_deterministic_judgment_allows_explicitly_unavailable_links() -> None:
         "NVDA signal explanation. Link unavailable after validation.",
     )
 
+    assert {"specificity", "grounding", "explainability"} <= judgment["scores"].keys()
     assert "broken_link" not in judgment["tags"]
     assert judgment["pass"] is True
 

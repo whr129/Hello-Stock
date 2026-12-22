@@ -11,6 +11,7 @@ from news_agent.harness.config import ProfileConfig
 from news_agent.harness.contracts import Contract
 from news_agent.harness.runtime import (
     Runtime,
+    assistant_tool_message,
     current_runtime,
     execute_model_batch,
     model_call,
@@ -96,17 +97,6 @@ RESEARCH_TOOLS = {
     "company_web_research": (CompaniesArguments, "Fetch fresh research for up to three companies."),
     "general_web_search": (SearchArguments, "Answer a market question with cited live web search."),
 }
-RESEARCH_TOOL_SCHEMAS = [
-    {
-        "type": "function",
-        "function": {
-            "name": name,
-            "description": description,
-            "parameters": model.model_json_schema(),
-        },
-    }
-    for name, (model, description) in RESEARCH_TOOLS.items()
-]
 
 
 class ResearchSubagent:
@@ -254,34 +244,29 @@ class ResearchSubagent:
                 "research:retrieve_context",
                 {"task_type": plan.task_type, "since_days": 30},
             )
+            ticker = None
             if plan.task_type == "stock_lookup":
                 ticker = plan.entities.tickers[0] if plan.entities.tickers else ""
                 snapshots = await repository.fetch_signal_history(ticker, limit=10)
-                explanations = await validate_candidate_links(
-                    explain_candidates(
-                        snapshots,
-                        ticker=ticker,
-                        min_strong_sources=self.settings.signal_min_strong_evidence_sources,
-                    ),
-                    recheck_hours=self.settings.evidence_link_recheck_hours,
-                )
-                await _persist_validated_evidence(repository, explanations)
-                report_explanations = explanations
-                enrichment_candidates = explanations[:1]
             else:
                 snapshots = await repository.fetch_top_candidates(
                     window="24h",
                     limit=max(plan.constraints.max_candidates * 3, plan.constraints.max_candidates),
                     since=since,
                 )
-                explanations = await validate_candidate_links(
-                    explain_candidates(
-                        snapshots,
-                        min_strong_sources=self.settings.signal_min_strong_evidence_sources,
-                    ),
-                    recheck_hours=self.settings.evidence_link_recheck_hours,
-                )
-                await _persist_validated_evidence(repository, explanations)
+            explanations = await validate_candidate_links(
+                explain_candidates(
+                    snapshots,
+                    ticker=ticker,
+                    min_strong_sources=self.settings.signal_min_strong_evidence_sources,
+                ),
+                recheck_hours=self.settings.evidence_link_recheck_hours,
+            )
+            await _persist_validated_evidence(repository, explanations)
+            if ticker is not None:
+                report_explanations = explanations
+                enrichment_candidates = explanations[:1]
+            else:
                 report_explanations = visible_candidate_explanations(
                     explanations,
                     limit=plan.constraints.max_candidates,
@@ -380,7 +365,7 @@ class ResearchSubagent:
         usable_company_research = {
             packet.ticker: packet for packet in (web_packets or company_packets) if packet.evidence
         }
-        if plan.task_type == "stock_lookup":
+        if ticker is not None:
             response = format_signal(
                 report_explanations,
                 ticker,
@@ -506,23 +491,7 @@ class ResearchSubagent:
                 if message.content:
                     stored_sections.append(str(message.content))
                 break
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": message.content,
-                    "tool_calls": [
-                        {
-                            "id": call.id,
-                            "type": "function",
-                            "function": {
-                                "name": call.function.name,
-                                "arguments": call.function.arguments,
-                            },
-                        }
-                        for call in message.tool_calls
-                    ],
-                }
-            )
+            messages.append(assistant_tool_message(message))
             results = await execute_model_batch(
                 runtime,
                 [model_call(call) for call in message.tool_calls],
@@ -724,15 +693,6 @@ class ResearchSubagent:
             if packet.ticker not in existing
         )
         return candidates
-
-    def _web_research_permitted(self):
-        runtime = current_runtime()
-        if runtime is None:
-            return True
-        configured = runtime.config.agents.get("research")
-        return "company_web_research" in runtime.context.allowed_capabilities and (
-            configured is None or "company_web_research" in configured.tools
-        )
 
     async def _synthesize_report(self, *, stored_evidence: str, web_research: str) -> str:
         try:

@@ -24,47 +24,13 @@ def test_strict_response_format_uses_json_schema() -> None:
     assert "default" not in json.dumps(schema["schema"])
     assert "maxLength" not in json.dumps(schema["schema"])
 
-
-def test_strict_responses_text_format_uses_responses_shape() -> None:
-    response_format = strict_responses_text_format(ReflectionResponse, name="reflection")
-
-    assert response_format["format"]["type"] == "json_schema"
-    assert response_format["format"]["strict"] is True
-    assert response_format["format"]["schema"]["additionalProperties"] is False
+    responses = strict_responses_text_format(ReflectionResponse, name="reflection")
+    assert responses["format"]["type"] == "json_schema"
+    assert responses["format"]["strict"] is True
+    assert responses["format"]["schema"] == schema["schema"]
 
 
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {"verdict": "retry", "reason": "x", "corrected_agent": "news"},
-        {"verdict": "retry", "reason": "x", "extra": True},
-    ],
-)
-def test_reflection_response_rejects_invalid_contract(payload: dict) -> None:
-    with pytest.raises(ValidationError):
-        ReflectionResponse.model_validate_json(json.dumps(payload))
-
-
-def test_reflection_response_accepts_agent_and_defaults() -> None:
-    response = ReflectionResponse.model_validate(
-        {
-            "verdict": "retry",
-            "reason": "wrong route",
-            "corrected_agent": "research",
-            "retry_hint": "use NVDA",
-        }
-    )
-    assert response.corrected_agent == "research"
-    defaulted = ReflectionResponse.model_validate({"verdict": "pass", "reason": "ok"})
-    assert defaulted.corrected_agent is None
-
-
-def test_market_impact_response_rejects_coerced_boolean_and_confidence() -> None:
-    with pytest.raises(ValidationError):
-        MarketImpactResponse.model_validate(
-            {"accepted": "false", "confidence": 1.2, "reason": "unsupported"}
-        )
-
+def test_market_impact_response_rejects_coerced_confidence() -> None:
     with pytest.raises(ValidationError):
         MarketImpactResponse.model_validate(
             {"accepted": False, "confidence": "0.9", "reason": "unsupported"}

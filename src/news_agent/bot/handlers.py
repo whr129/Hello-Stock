@@ -1,7 +1,8 @@
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
-TELEGRAM_MESSAGE_LIMIT = 4096
+from news_agent.agent.router import COMMAND_INTENTS
+
 TELEGRAM_SAFE_MESSAGE_LIMIT = 3900
 
 
@@ -26,36 +27,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 def register_handlers(application: Application) -> None:
-    commands = [
-        "start",
-        "help",
-        "sources",
-        "addsource",
-        "sourceconfig",
-        "sourcefields",
-        "sourcetest",
-        "sourcepack",
-        "removesource",
-        "refresh",
-        "memory",
-        "forget",
-        "resetmemory",
-        "resources",
-        "runtime",
-        "job",
-        "refreshreport",
-        "trace",
-        "step",
-        "alerts",
-        "research",
-        "candidates",
-        "signals",
-        "researchstatus",
-        "sourcehealth",
-        "skills",
-    ]
-    for command in commands:
-        application.add_handler(CommandHandler(command, handle_message))
+    for command in COMMAND_INTENTS:
+        application.add_handler(CommandHandler(command.removeprefix("/"), handle_message))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     application.add_handler(MessageHandler(filters.COMMAND, handle_message))
 

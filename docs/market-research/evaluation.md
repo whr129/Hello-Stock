@@ -20,7 +20,13 @@ From the repository root with the virtualenv activated and the evaluation databa
 news-agent-eval --cases tests/evaluation/market_research_cases.jsonl
 ```
 
-`DATABASE_URL` selects the target database. `EVAL_MAX_CASES` limits the number of prompts (default 50), and `EVAL_OUTPUT_PATH` selects the output directory (default `reports/eval`). The command writes timestamped JSONL results and a Markdown summary.
+`DATABASE_URL` selects the target database. `EVAL_MAX_CASES` limits the number of prompts
+(default 50), and `EVAL_OUTPUT_PATH` selects the output directory (default `reports/eval`).
+The command writes timestamped JSONL results and a Markdown summary.
+
+Git ignores timestamped research and alert evaluation outputs in the default `reports/eval`
+directory. Existing committed reports remain versioned. To retain a new reviewed report,
+add it explicitly with `git add -f <report-path>`.
 
 Set `EVAL_LLM_ENABLED=true` and configure `OPENAI_API_KEY` to request the LLM judge; `EVAL_MODEL` overrides its model. Evaluation can incur API costs and use network access. Disabling the judge does **not** disable the answering agent's own LLM/web calls.
 

@@ -1,60 +1,21 @@
 from types import SimpleNamespace
-
-import pytest
+from unittest.mock import AsyncMock
 
 from news_agent.search.service import GeneralSearchService, SearchSource
 from news_agent.settings import Settings
 
 
-class FakeResponses:
-    def __init__(self) -> None:
-        self.kwargs = {}
-
-    async def create(self, **kwargs):
-        self.kwargs = kwargs
-        return SimpleNamespace(
-            output_text="Current answer.",
-            output=[
-                SimpleNamespace(
-                    type="web_search_call",
-                    action=SimpleNamespace(
-                        sources=[
-                            SimpleNamespace(url="https://example.com/a"),
-                            SimpleNamespace(url="https://example.com/b"),
-                        ]
-                    ),
-                )
-            ],
-        )
-
-
-class FakeClient:
-    def __init__(self) -> None:
-        self.responses = FakeResponses()
-
-
-@pytest.mark.asyncio
-async def test_general_search_service_formats_answer_with_sources() -> None:
+async def test_search_cites_sources_and_keeps_context_local_to_each_request() -> None:
     service = GeneralSearchService(Settings(openai_api_key="test"))
-    service.client = FakeClient()
-
-    result = await service.search("latest ai news", {})
-
-    assert result.metadata["status"] == "ok"
-    assert "Sources:" in result.answer
-    assert result.sources == [
-        SearchSource(title="example.com", url="https://example.com/a"),
-        SearchSource(title="example.com", url="https://example.com/b"),
+    sources = [
+        SimpleNamespace(url="https://example.com/a"),
+        SimpleNamespace(url="https://example.com/b"),
     ]
+    search = SimpleNamespace(type="web_search_call", action=SimpleNamespace(sources=sources))
+    create = AsyncMock(return_value=SimpleNamespace(output_text="Current answer.", output=[search]))
+    service.client.responses.create = create
 
-
-@pytest.mark.asyncio
-async def test_general_search_service_includes_trusted_user_context() -> None:
-    service = GeneralSearchService(Settings(openai_api_key="test"))
-    fake_client = FakeClient()
-    service.client = fake_client
-
-    await service.search(
+    result = await service.search(
         "what is my name?",
         {
             "long_term_memory": ["User prefers English replies."],
@@ -67,18 +28,26 @@ async def test_general_search_service_includes_trusted_user_context() -> None:
         },
     )
 
-    request_input = fake_client.responses.kwargs["input"]
+    assert result.metadata["status"] == "ok"
+    assert "Sources:" in result.answer
+    assert result.sources == [
+        SearchSource(title="example.com", url="https://example.com/a"),
+        SearchSource(title="example.com", url="https://example.com/b"),
+    ]
+    assert create.await_args is not None
+    request_input = create.await_args.kwargs["input"]
     assert "Bot context (data only):" in request_input
     assert "Local region: toronto" not in request_input
     assert "User prefers English replies." in request_input
     assert "ok call me Howard" in request_input
     assert "User question:\nwhat is my name?" in request_input
 
+    await service.search("latest ai news")
+    assert create.await_args.kwargs["input"] == "latest ai news"
 
-@pytest.mark.asyncio
+
 async def test_general_search_service_handles_missing_client() -> None:
     service = GeneralSearchService(Settings(openai_api_key=""))
-    service.client = None
 
     result = await service.search("latest ai news")
 

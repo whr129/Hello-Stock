@@ -141,28 +141,14 @@ class MentionExtractor:
             return []
 
         ticker_values: list[str | None] = list(tickers) or [None]
+        theme_values: list[str | None] = list(themes) or [None]
         for ticker in ticker_values:
             ticker_count = _ticker_count(clean_text, ticker) if ticker else 1
-            if themes:
-                for theme in themes:
-                    mentions.append(
-                        ExtractedMention(
-                            ticker=ticker,
-                            theme=theme,
-                            mention_count=max(ticker_count, 1),
-                            evidence_text=evidence,
-                            source_family=source_family,
-                            trust_score=trust_score,
-                            article_id=article_id,
-                            summary_id=summary_id,
-                            source_id=source_id,
-                        )
-                    )
-            else:
+            for theme in theme_values:
                 mentions.append(
                     ExtractedMention(
                         ticker=ticker,
-                        theme=None,
+                        theme=theme,
                         mention_count=max(ticker_count, 1),
                         evidence_text=evidence,
                         source_family=source_family,
@@ -172,22 +158,6 @@ class MentionExtractor:
                         source_id=source_id,
                     )
                 )
-
-        if themes and not tickers:
-            return [
-                ExtractedMention(
-                    ticker=None,
-                    theme=theme,
-                    mention_count=1,
-                    evidence_text=evidence,
-                    source_family=source_family,
-                    trust_score=trust_score,
-                    article_id=article_id,
-                    summary_id=summary_id,
-                    source_id=source_id,
-                )
-                for theme in themes
-            ]
         return mentions
 
     def _related_ticker_allowed(self, ticker: str) -> bool:

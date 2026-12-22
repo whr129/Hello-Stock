@@ -1,9 +1,7 @@
-from news_agent.ingestion.dedupe import content_hash, normalize_title
+from news_agent.ingestion.dedupe import content_hash
 
 
-def test_normalize_title_collapses_spaces_and_case() -> None:
-    assert normalize_title("  Big   News Today ") == "big news today"
-
-
-def test_content_hash_is_stable() -> None:
-    assert content_hash("A", "B") == content_hash(" a ", " b ")
+def test_content_hash_ignores_formatting_but_detects_revisions() -> None:
+    original = content_hash("Big News", "First report")
+    assert content_hash("  BIG   News ", "first report ") == original
+    assert content_hash("Big News", "Corrected report") != original

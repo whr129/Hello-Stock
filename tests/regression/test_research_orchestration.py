@@ -7,12 +7,10 @@ from news_agent.research.orchestration import (
     CompanyResearchCoordinator,
     should_enrich_research,
 )
+from news_agent.research.planner import PlannerAgent
 from news_agent.research.schemas import (
     CandidateExplanation,
     CompanyResearchPacket,
-    ResearchConstraints,
-    ResearchEntities,
-    ResearchPlan,
 )
 from news_agent.settings import Settings
 
@@ -73,30 +71,15 @@ async def test_company_research_fanout_is_bounded_and_preserves_candidate_order(
 def test_research_web_trigger_policy() -> None:
     settings = Settings(openai_api_key="test", research_web_enabled=True)
     candidate = _candidate("NVDA", 1)
-    research = ResearchPlan(
-        task_type="deep_research",
-        entities=ResearchEntities(),
-        research_horizon="30d",
-        agents_to_run=[],
-        output_format="telegram_summary",
-        constraints=ResearchConstraints(),
-        command="/research",
-        query="/research",
-    )
-    candidates = ResearchPlan(
-        task_type="candidate_ranking",
-        entities=ResearchEntities(),
-        research_horizon="30d",
-        agents_to_run=[],
-        output_format="telegram_summary",
-        constraints=ResearchConstraints(),
-        command="/candidates",
-        query="/candidates",
-    )
+    planner = PlannerAgent(settings)
+    research = planner.plan(command="/research", args=["AI"], message_text="/research AI")
+    candidates = planner.plan(command="/candidates", args=[], message_text="/candidates")
+    latest = planner.plan(command="/candidates", args=[], message_text="latest company financials")
 
+    assert research.entities.tickers == []
+    assert "AI" in research.entities.sectors
     assert should_enrich_research(research, [candidate], settings)
     assert not should_enrich_research(candidates, [candidate], settings)
-    latest = ResearchPlan(**{**candidates.__dict__, "query": "latest company financials"})
     assert should_enrich_research(latest, [candidate], settings)
     assert not should_enrich_research(
         research,

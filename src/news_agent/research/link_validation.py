@@ -4,10 +4,15 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import SupportsFloat, SupportsIndex, TypeAlias
+from typing import TypeAlias
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from news_agent.research.analysis import (
+    HIGH_TRUST_DIRECT_SOURCE_THRESHOLD,
+    evidence_number,
+    is_direct_high_impact,
+)
 from news_agent.research.schemas import CandidateExplanation
 
 LinkChecker: TypeAlias = Callable[[str], bool | Awaitable[bool]]
@@ -118,40 +123,10 @@ def _default_check_url(url: str) -> bool:
 def _has_available_high_trust_direct_evidence(evidence: list[dict[str, object]]) -> bool:
     return any(
         item.get("article_url_status") == "available"
-        and _trust_score(item) >= 0.95
-        and _is_direct_high_impact(item)
+        and evidence_number(item.get("trust_score")) >= HIGH_TRUST_DIRECT_SOURCE_THRESHOLD
+        and is_direct_high_impact(item)
         for item in evidence
     )
-
-
-def _trust_score(item: dict[str, object]) -> float:
-    value = item.get("trust_score")
-    if not isinstance(value, str | bytes | bytearray | memoryview | SupportsFloat | SupportsIndex):
-        return 0.0
-    try:
-        return float(value or 0.0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _is_direct_high_impact(item: dict[str, object]) -> bool:
-    source_family = str(item.get("source_family") or "").lower()
-    source_provider = str(item.get("source_provider") or "").lower()
-    source_name = str(item.get("source_name") or "").lower()
-    title = str(item.get("article_title") or "").lower()
-    direct_markers = {
-        "filings",
-        "filing",
-        "regulatory",
-        "macro",
-        "company",
-        "official",
-        "earnings",
-    }
-    if source_family in direct_markers or source_provider in direct_markers:
-        return True
-    direct_names = ("sec", "nvidia", "federal reserve", "treasury", "bls", "bea")
-    return any(marker in source_name or marker in title for marker in direct_names)
 
 
 def _recently_checked(item: dict[str, object], *, recheck_hours: int) -> bool:

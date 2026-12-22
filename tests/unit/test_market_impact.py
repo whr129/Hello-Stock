@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -56,60 +57,42 @@ def test_deterministic_classifier_rejects_personal_finance_before_category_accep
     assert decision.method == "deterministic_reject"
 
 
-@pytest.mark.asyncio
-async def test_llm_classification_accepts_uncertain_market_impact() -> None:
+@pytest.mark.parametrize(
+    "content,error,accepted,method",
+    [
+        pytest.param(
+            '{"accepted": true, "confidence": 0.91, "reason": "supplier risk"}',
+            None,
+            True,
+            "llm",
+            id="accept",
+        ),
+        pytest.param(
+            '{"accepted": false, "confidence": 0.88, "reason": "no stock relevance"}',
+            None,
+            False,
+            "llm",
+            id="reject",
+        ),
+        pytest.param(
+            '{"accepted": "false", "confidence": 0.91, "reason": "not relevant"}',
+            None,
+            False,
+            "deterministic_uncertain",
+            id="invalid-boolean",
+        ),
+        pytest.param("", TimeoutError("timeout"), False, "llm_fallback", id="provider-failure"),
+    ],
+)
+async def test_llm_classifies_uncertain_items(content, error, accepted, method) -> None:
     classifier = MarketImpactClassifier(
-        Settings(
-            openai_api_key="test",
-            llm_market_impact_classification_enabled=True,
-        )
+        Settings(openai_api_key="test", llm_market_impact_classification_enabled=True)
     )
-    classifier.client = _FakeClient(
-        '{"accepted": true, "confidence": 0.91, "reason": "supplier risk"}'
-    )
-
-    decision = await classifier.classify(
-        title="Factory shutdown affects a major supplier",
-        text="The supplier disruption could affect several listed manufacturers.",
-        category="general",
-    )
-
-    assert decision.accepted is True
-    assert decision.method == "llm"
-
-
-@pytest.mark.asyncio
-async def test_llm_classification_rejects_uncertain_non_market_item() -> None:
-    classifier = MarketImpactClassifier(
-        Settings(
-            openai_api_key="test",
-            llm_market_impact_classification_enabled=True,
-        )
-    )
-    classifier.client = _FakeClient(
-        '{"accepted": false, "confidence": 0.88, "reason": "no stock relevance"}'
-    )
-
-    decision = await classifier.classify(
-        title="Museum announces a new weekend exhibit",
-        text="The exhibit opens Saturday.",
-        category="general",
-    )
-
-    assert decision.accepted is False
-    assert decision.method == "llm"
-
-
-@pytest.mark.asyncio
-async def test_llm_classification_rejects_invalid_boolean_contract() -> None:
-    classifier = MarketImpactClassifier(
-        Settings(
-            openai_api_key="test",
-            llm_market_impact_classification_enabled=True,
-        )
-    )
-    classifier.client = _FakeClient(
-        '{"accepted": "false", "confidence": 0.91, "reason": "not relevant"}'
+    classifier.client.chat.completions.create = AsyncMock(
+        return_value=SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=content))]
+        ),
+        side_effect=error,
     )
 
     decision = await classifier.classify(
@@ -118,40 +101,6 @@ async def test_llm_classification_rejects_invalid_boolean_contract() -> None:
         category="general",
     )
 
-    assert decision.accepted is False
-    assert decision.method == "deterministic_uncertain"
-
-
-@pytest.mark.asyncio
-async def test_llm_classification_failure_rejects_uncertain_item() -> None:
-    classifier = MarketImpactClassifier(
-        Settings(
-            openai_api_key="test",
-            llm_market_impact_classification_enabled=True,
-        )
-    )
-    classifier.client = _FakeClient(error=TimeoutError("timeout"))
-
-    decision = await classifier.classify(
-        title="Supplier update has unclear public company impact",
-        text="Details were sparse.",
-        category="general",
-    )
-
-    assert decision.accepted is False
-    assert decision.method == "llm_fallback"
-
-
-class _FakeClient:
-    def __init__(self, content: str = "", error: Exception | None = None) -> None:
-        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
-        self.content = content
-        self.error = error
-
-    async def _create(self, **kwargs):
-        del kwargs
-        if self.error:
-            raise self.error
-        return SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content=self.content))]
-        )
+    classifier.client.chat.completions.create.assert_awaited_once()
+    assert decision.accepted is accepted
+    assert decision.method == method

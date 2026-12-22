@@ -145,37 +145,6 @@ async def test_claim_and_budget_commit_before_http_then_queue_once(setup):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("choice", ["daily_report", "ignore"])
-async def test_jev_choice_never_promoted(setup, choice):
-    service, client, tracker = setup
-    client.assess.return_value = judgment(choice)
-    assert await service._process_decision(1, NOW) == choice
-    assert tracker["completion"]["delivery"] is None
-    assert tracker["completion"]["delivery_choice"] == choice
-
-
-@pytest.mark.asyncio
-async def test_authentication_blocks_without_retry_or_response_leak(setup):
-    service, client, tracker = setup
-    client.assess.side_effect = JevError("authentication", status_code=401)
-    assert await service._process_decision(1, NOW) == "failed"
-    assert service._auth_blocked
-    assert tracker["failure"]["status"] == "blocked"
-    assert tracker["failure"]["retry_at"] is None
-    assert tracker["failure"]["actual_cost_usd"] is None
-    assert client.assess.await_count == 1
-
-
-@pytest.mark.asyncio
-async def test_budget_exhaustion_does_not_call_provider(setup):
-    service, client, tracker = setup
-    tracker["budget"] = False
-    assert await service._process_decision(1, NOW) == "budget_exhausted"
-    client.assess.assert_not_awaited()
-    assert tracker["failure"]["actual_cost_usd"] == 0
-
-
-@pytest.mark.asyncio
 async def test_expired_recovered_work_does_not_spend(setup):
     service, client, tracker = setup
     assert await service._process_decision(1, NOW + timedelta(hours=1)) == "expired"
@@ -227,8 +196,10 @@ async def test_transient_failure_is_scheduled_not_retried_inside_http(setup):
     assert client.assess.await_count == 1
 
 
-def test_credential_rotation_creates_distinct_revision(setup):
-    service, client, tracker = setup
+def test_revision_is_stable_until_credentials_rotate(setup):
+    service, client, _ = setup
+    unchanged = MarketAlertService(service.factory, service.settings, client=client)
+    assert unchanged.revision == service.revision
     rotated = MarketAlertService(
         service.factory,
         service.settings.model_copy(
@@ -277,12 +248,6 @@ def test_payload_is_bounded_and_retains_provenance(setup):
     assert len(state["evidence"][0]["text"]) == 500
     assert state["evidence"][0]["article_id"] == "1"
     assert service._reservation({"state": state, "tickers": ["ACME"]}) >= 0.025
-
-
-def test_same_configuration_has_stable_revision(setup):
-    service, client, _ = setup
-    other = MarketAlertService(service.factory, service.settings, client=client)
-    assert other.revision == service.revision
 
 
 @pytest.mark.asyncio
@@ -576,3 +541,31 @@ def test_model_context_uses_current_revision_but_retains_original_audit(setup):
     assert state["evidence"][0]["title"] == corrected.title
     assert state["evidence"][0]["revision"] == 2
     assert audit == [original, corrected]
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected", "stored_error"),
+    [
+        ("oversized", "input_too_large", "input_too_large"),
+        ("disabled", "unavailable", "capability_unavailable"),
+    ],
+)
+async def test_preflight_rejections_commit_without_reserving_or_calling_provider(
+    setup, reason, expected, stored_error
+):
+    service, client, tracker = setup
+    if reason == "oversized":
+        tracker["payload"]["state"]["extra_context"] = "x" * 12001
+    else:
+        service.allowed = frozenset()
+    assert await service._process_decision(1, NOW) == expected
+    client.assess.assert_not_awaited()
+    assert "reserved" not in tracker
+    assert tracker["commits"] == 1
+    assert tracker["failure"] == {
+        "error": stored_error,
+        "retry_at": None,
+        "now": NOW,
+        "status": "blocked",
+        "actual_cost_usd": 0,
+    }

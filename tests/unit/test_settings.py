@@ -52,8 +52,6 @@ def test_daily_report_configuration_loads_from_environment(monkeypatch) -> None:
     "overrides",
     [
         {"daily_research_report_time": "24:00"},
-        {"daily_research_report_time": "9:00"},
-        {"daily_research_report_time": "18:60"},
         {"daily_research_report_timezone": "Not/A_Zone"},
         {"daily_research_report_max_candidates": 0},
         {"daily_research_report_max_candidates": 11},

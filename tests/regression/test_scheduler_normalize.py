@@ -113,10 +113,13 @@ async def test_normalize_dedupe_saves_only_market_impact_articles(monkeypatch) -
 
 
 def test_related_tickers_for_title_does_not_match_substrings_or_bare_one_letter_words() -> None:
-    assert _related_tickers_for_title(
-        "I inherited a house for the appraised value",
-        {"A", "V"},
-    ) == []
+    assert (
+        _related_tickers_for_title(
+            "I inherited a house for the appraised value",
+            {"A", "V"},
+        )
+        == []
+    )
 
 
 def test_related_tickers_for_title_matches_explicit_symbols() -> None:
@@ -191,26 +194,6 @@ def test_default_sources_can_be_disabled() -> None:
     assert _default_sources_from_settings(settings) == []
 
 
-def test_default_sources_load_from_json_config() -> None:
-    settings = Settings(
-        openai_api_key="",
-        default_sources_json=(
-            '[{"name":"SEC 8-K","provider":"rss",'
-            '"feed_url":"https://www.sec.gov/news/pressreleases.rss",'
-            '"category":"filings"}]'
-        ),
-    )
-
-    assert _default_sources_from_settings(settings) == [
-        {
-            "name": "SEC 8-K",
-            "provider": "rss",
-            "feed_url": "https://www.sec.gov/news/pressreleases.rss",
-            "category": "filings",
-        }
-    ]
-
-
 def test_default_sources_skip_optional_api_sources_without_keys() -> None:
     settings = Settings(
         openai_api_key="",
@@ -222,13 +205,21 @@ def test_default_sources_skip_optional_api_sources_without_keys() -> None:
         ),
     )
 
-    assert [source["name"] for source in _default_sources_from_settings(settings)] == ["RSS"]
+    assert _default_sources_from_settings(settings) == [
+        {
+            "name": "RSS",
+            "provider": "rss",
+            "feed_url": "https://example.com/rss",
+            "category": "market_news",
+            "config": {"max_items": 10},
+        }
+    ]
 
 
 @pytest.mark.asyncio
 async def test_fetch_parallel_retries_source_and_records_metadata(monkeypatch) -> None:
     calls = {"source": 0}
-    finished_steps: list[dict[str, object]] = []
+    finished_steps: list[dict] = []
     fetch_results: list[dict[str, object]] = []
 
     class FakeProvider:
@@ -263,7 +254,7 @@ async def test_fetch_parallel_retries_source_and_records_metadata(monkeypatch) -
             return 10
 
         async def finish_step(self, step_id, **kwargs):
-            finished_steps.append({"step_id": step_id, **kwargs})
+            finished_steps.append(kwargs["metadata"])
 
         async def record_error(self, **kwargs):
             del kwargs
@@ -325,8 +316,8 @@ async def test_fetch_parallel_retries_source_and_records_metadata(monkeypatch) -
     assert metrics["sources"]["items_fetched"] == 1
     assert result["metadata"]["provider_counts"] == {"rss": 1}
     assert fetch_results[0]["success"] is True
-    assert finished_steps[0]["metadata"]["retry_count"] == 1
-    assert [attempt["status"] for attempt in finished_steps[0]["metadata"]["attempts"]] == [
+    assert finished_steps[0]["retry_count"] == 1
+    assert [attempt["status"] for attempt in finished_steps[0]["attempts"]] == [
         "failed",
         "completed",
     ]

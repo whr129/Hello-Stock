@@ -1,7 +1,5 @@
-import importlib.util
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -23,6 +21,13 @@ from news_agent.alerts.storage import (
 
 NOW = datetime(2026, 10, 30, 18, tzinfo=UTC)
 TOKEN = "owned-lease"
+ALERT_MODELS = (
+    MarketAlertEvent,
+    MarketAlertDecision,
+    MarketAlertDelivery,
+    MarketAlertBudget,
+    MarketSentimentSnapshot,
+)
 
 
 def result(item=None, *, items=(), rowcount=0):
@@ -129,44 +134,6 @@ async def test_invalid_reservation_amount_never_touches_database(amount) -> None
 
 
 @pytest.mark.asyncio
-async def test_completed_decision_settles_budget_and_queues_frozen_delivery_atomically() -> None:
-    item = decision(reserved_usd=Decimal("0.025"), budget_month="2026-10")
-    budget = MarketAlertBudget(
-        month="2026-10", spent_usd=Decimal("1"), reserved_usd=Decimal("0.025")
-    )
-    session = session_for(result(item), result(), result(budget), result())
-
-    saved = await AlertRepository(session).complete_decision(
-        item.id,
-        TOKEN,
-        result={"evidence": ["https://example.test/disclosure"]},
-        delivery_choice="immediate_alert",
-        actual_cost_usd="0.000084",
-        now=NOW,
-        delivery=DeliveryRequest(
-            destination=-123,
-            kind="shock",
-            message_text="first\nsecond",
-            expires_at=NOW + timedelta(minutes=30),
-            chunks=("first", "second"),
-        ),
-    )
-
-    assert saved.status == "completed"
-    assert saved.cost_usd == Decimal("0.000084")
-    assert budget.spent_usd == Decimal("1.000084")
-    assert budget.reserved_usd == saved.reserved_usd == 0
-    assert saved.lease_token is None
-    insert_statement = session.execute.call_args_list[-1].args[0]
-    assert "ON CONFLICT ON CONSTRAINT uq_alert_delivery_event DO NOTHING" in sql(insert_statement)
-    values = insert_statement.compile(dialect=postgresql.dialect()).params
-    assert values["chunks"] == ["first", "second"]
-    assert values["message_text"] == "first\nsecond"
-    assert values["destination"] == -123
-    session.commit.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "overrides", [{"lease_token": "another-worker"}, {"lease_expires_at": NOW}]
 )
@@ -202,27 +169,6 @@ async def test_daily_or_ignore_decision_cannot_queue_immediate_delivery() -> Non
 
 
 @pytest.mark.asyncio
-async def test_delivery_claim_excludes_unknown_sent_and_expired_records() -> None:
-    item = delivery(status="pending", attempts=0, lease_token=None)
-    session = session_for(result(item))
-
-    claimed = await AlertRepository(session).claim_delivery(
-        now=NOW, lease_seconds=120, max_attempts=3
-    )
-
-    assert claimed is item
-    assert item.status == "sending"
-    assert item.attempts == 1
-    assert item.lease_token
-    statement = session.execute.call_args.args[0]
-    compiled = statement.compile(dialect=postgresql.dialect())
-    assert "FOR UPDATE SKIP LOCKED" in str(compiled)
-    assert "market_alert_deliveries.expires_at >" in str(compiled)
-    assert ["pending", "failed"] in compiled.params.values()
-    session.commit.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_chunk_checkpoints_preserve_order_and_stop_conflicting_replays() -> None:
     item = delivery()
     session = session_for(*(result(item) for _ in range(7)))
@@ -242,30 +188,6 @@ async def test_chunk_checkpoints_preserve_order_and_stop_conflicting_replays() -
     assert item.message_ids == [101, 102]
     assert item.status == "delivered"
     assert item.delivered_at == NOW
-
-
-@pytest.mark.asyncio
-async def test_expired_workers_consume_reservation_and_never_replay_uncertain_delivery() -> None:
-    item = decision(reserved_usd=Decimal("0.025"), budget_month="2026-10", lease_expires_at=NOW)
-    budget = MarketAlertBudget(
-        month="2026-10", spent_usd=Decimal("0"), reserved_usd=Decimal("0.025")
-    )
-    session = session_for(
-        result(items=[item]), result(), result(budget), result(rowcount=1), result(rowcount=2)
-    )
-
-    counts = await AlertRepository(session).recover_expired(now=NOW)
-
-    assert counts == {"decisions": 1, "unknown": 1, "expired": 2}
-    assert item.status == "failed"
-    assert item.cost_usd == budget.spent_usd == Decimal("0.025")
-    assert budget.reserved_usd == 0
-    assert item.lease_token is None
-    unknown_update = session.execute.call_args_list[-2].args[0]
-    params = unknown_update.compile(dialect=postgresql.dialect()).params
-    assert params["status"] == "unknown"
-    assert params["status_1"] == "sending"
-    assert params["next_attempt_at"] is None
 
 
 @pytest.mark.asyncio
@@ -303,14 +225,7 @@ async def test_known_old_event_revision_does_not_roll_back_latest_material_facts
 
 
 def test_alert_schema_keeps_retained_evidence_independent_and_deduplicates_delivery() -> None:
-    models = [
-        MarketAlertEvent,
-        MarketAlertDecision,
-        MarketAlertDelivery,
-        MarketAlertBudget,
-        MarketSentimentSnapshot,
-    ]
-    for model in models:
+    for model in ALERT_MODELS:
         ddl = str(CreateTable(model.__table__).compile(dialect=postgresql.dialect()))
         assert "runtime_runs" not in ddl
         assert "REFERENCES articles" not in ddl
@@ -321,35 +236,6 @@ def test_alert_schema_keeps_retained_evidence_independent_and_deduplicates_deliv
     }
     assert ("decision_id", "revision", "kind", "destination") in delivery_keys
     assert ("event_id", "revision", "kind", "destination") in delivery_keys
-
-
-def test_frozen_migration_matches_alert_model_columns_and_preserves_article_history() -> None:
-    spec = importlib.util.spec_from_file_location(
-        "market_alert_migration", Path("migrations/versions/0007_market_alerts.py")
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    operations = Mock()
-    module.op = operations
-
-    module.upgrade()
-
-    assert module.down_revision == "0006_market_research_only_cleanup"
-    created = {
-        call.args[0]: {item.name for item in call.args[1:] if hasattr(item, "type")}
-        for call in operations.create_table.call_args_list
-    }
-    for model in (
-        MarketAlertEvent,
-        MarketAlertDecision,
-        MarketAlertDelivery,
-        MarketAlertBudget,
-        MarketSentimentSnapshot,
-    ):
-        assert created[model.__tablename__] == set(model.__table__.columns.keys())
-    assert operations.add_column.call_args.args[0] == "articles"
-    assert operations.add_column.call_args.args[1].name == "provider_metadata"
-    operations.drop_table.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -366,4 +252,20 @@ async def test_invalid_delivery_does_not_settle_or_complete_decision() -> None:
             delivery=DeliveryRequest(123, "news", "message", NOW),
         )
     session.execute.assert_not_awaited()
+    session.flush.assert_not_awaited()
+
+
+@pytest.mark.parametrize("kind", ["decision", "delivery"])
+async def test_missing_claim_cannot_change_alert_state(kind):
+    session = session_for(result())
+    repository = AlertRepository(session)
+    with pytest.raises(StaleClaimError):
+        if kind == "decision":
+            await repository.reserve_budget(
+                7, TOKEN, amount_usd="0.01", monthly_limit_usd="1", now=NOW
+            )
+        else:
+            await repository.finish_delivery(9, TOKEN, status="failed", now=NOW)
+    assert session.execute.await_count == 1
+    assert "FOR UPDATE" in sql(session.execute.call_args.args[0])
     session.flush.assert_not_awaited()

@@ -60,11 +60,22 @@ def result_text(result) -> str:
     )
 
 
-def record_usage(response: Any, context: RunContext) -> None:
-    usage = getattr(response, "usage", None)
-    tokens = getattr(usage, "total_tokens", 0)
-    if isinstance(tokens, int) and tokens > 0:
-        context.record_tokens(tokens)
+def assistant_tool_message(message: Any) -> dict[str, Any]:
+    return {
+        "role": "assistant",
+        "content": message.content,
+        "tool_calls": [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {
+                    "name": call.function.name,
+                    "arguments": call.function.arguments,
+                },
+            }
+            for call in message.tool_calls
+        ],
+    }
 
 
 async def execute_model_batch(runtime, calls, context, exposed):

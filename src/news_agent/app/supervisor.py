@@ -126,18 +126,11 @@ class SupervisorNodes:
 
     async def classify_request(self, state: SupervisorState) -> SupervisorState:
         command, args, intent = parse_message(state.get("message_text", ""))
-        requested_symbols = state.get("requested_symbols", [])
-        if not requested_symbols:
-            requested_symbols = [
-                item.upper() for item in args if item.isalpha() and 1 <= len(item) <= 5
-            ]
-
         return {
             **state,
             "command": command,
             "args": args,
             "intent": intent,
-            "requested_symbols": requested_symbols,
         }
 
     async def route_request(self, state: SupervisorState) -> SupervisorState:
@@ -246,9 +239,9 @@ class SupervisorNodes:
 
     async def guardrail_check(self, state: SupervisorState) -> SupervisorState:
         response = state.get("final_response", "")
-        if state.get("research_result", {}).get("response"):
-            response = enforce_financial_guardrails(response)
-        elif state.get("main_agent_result", {}).get("response"):
+        if state.get("research_result", {}).get("response") or state.get(
+            "main_agent_result", {}
+        ).get("response"):
             response = enforce_financial_guardrails(response)
         return {**state, "final_response": response, "response": response}
 

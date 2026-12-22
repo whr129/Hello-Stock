@@ -81,3 +81,15 @@ Thumbs.db
 *.orig
 *.rej
 .state/mcp-oauth/
+
+# Local agent state
+.omx/
+.omx-state-locks/
+.omx-state-locks.identity.json
+
+# Timestamped evaluation runs (tracked evidence remains versioned)
+/reports/eval/market_research_eval_[0-9]*T[0-9]*Z.jsonl
+/reports/eval/market_research_eval_[0-9]*T[0-9]*Z.md
+/reports/eval/market_alert_eval_[0-9]*T[0-9]*Z.json
+/reports/eval/market_alert_eval_[0-9]*T[0-9]*Z.jsonl
+/reports/eval/market_alert_eval_[0-9]*T[0-9]*Z.md

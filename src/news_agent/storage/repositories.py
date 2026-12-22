@@ -854,37 +854,6 @@ class MarketThemeMemoryRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def upsert(
-        self,
-        *,
-        theme: str,
-        summary: str,
-        related_tickers: Sequence[str] | None = None,
-        related_sectors: Sequence[str] | None = None,
-        evidence_count: int = 1,
-        confidence: float = 0.5,
-        seen_at: datetime | None = None,
-    ) -> MarketThemeMemory:
-        normalized = theme.strip().lower()
-        result = await self.session.execute(
-            select(MarketThemeMemory).where(MarketThemeMemory.theme == normalized)
-        )
-        memory = result.scalar_one_or_none()
-        if memory is None:
-            memory = MarketThemeMemory(
-                theme=normalized,
-                first_seen_at=seen_at or datetime.now(UTC),
-            )
-            self.session.add(memory)
-        memory.summary = summary
-        memory.related_tickers = sorted({item.upper() for item in related_tickers or []})
-        memory.related_sectors = sorted({item for item in related_sectors or []})
-        memory.evidence_count = evidence_count
-        memory.confidence = confidence
-        memory.last_seen_at = seen_at or datetime.now(UTC)
-        await self.session.flush()
-        return memory
-
     async def list_recent(self, *, limit: int = 10) -> list[MarketThemeMemory]:
         result = await self.session.execute(
             select(MarketThemeMemory)
