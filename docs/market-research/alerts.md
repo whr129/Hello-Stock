@@ -1,0 +1,117 @@
+# Market alert runbook
+
+[Architecture](../architecture.md#fast-market-alerts) · [Research guide](index.md) · [Deployment](../ci-cd.md)
+
+The scheduler collects events and indicator changes from existing sources. The selected
+model classifies the evidence. Application policy decides whether an immediate message
+may be sent. The daily research report and operator error notifications have separate
+switches.
+
+## Start in shadow mode
+
+1. Apply `alembic upgrade head` before starting the scheduler. Migration
+   `0007_market_alerts` adds article revisions and provider metadata, events, decisions,
+   budget reservations, sentiment snapshots, and a delivery queue.
+2. Pick one assessment provider. Keep its key in `.env` or the process environment.
+   Never include it in source configuration, command output, or a report.
+3. Choose the destination and budget, enable assessment, and restart the scheduler.
+   Keep shadow mode on while reviewing the first decisions.
+
+| `MARKET_ALERT_DECISION_PROVIDER` | Credential | Decision model |
+| --- | --- | --- |
+| `jev` (default) | `OPENROUTER_API_KEY` | `JEV_MODEL` defaults to `typesafe/jev-1.14` |
+| `openai` | `OPENAI_API_KEY` | The native adapter uses `gpt-6-luna` |
+
+This example opts into OpenAI assessment. **Shadow assessments can incur charges.**
+Leave `MARKET_ALERTS_ENABLED=false` to keep the alert tasks off.
+
+```dotenv
+MARKET_ALERT_DECISION_PROVIDER=openai
+MARKET_ALERTS_ENABLED=true
+MARKET_ALERT_SHADOW_MODE=true
+MARKET_ALERT_CHAT_ID=0
+JEV_MONTHLY_BUDGET_USD=5
+JEV_REQUEST_RESERVE_USD=0.025
+```
+
+Exported environment variables take precedence over `.env`. Both override the
+corresponding [harness profile settings](../harness.md). Restart the affected processes
+after configuration changes. For Compose, recreate the services with the new environment.
+
+## Check credentials and inspect decisions
+
+```bash
+news-agent-alerts check-credentials
+news-agent-alerts inspect
+```
+
+The credential check uses the configured alerts profile. `--provider openai` or
+`--provider jev` changes only this check. Both checks omit the key and raw response.
+
+- **OpenAI** makes one small paid synthetic decision outside the monthly alert budget.
+  It checks model access and prints estimated cost. It creates no alert event or Telegram
+  delivery. Verify API billing separately from any ChatGPT subscription.
+- **Jev** checks the OpenRouter [current-key endpoint](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key).
+  It makes no paid decision request and does not establish model access.
+
+`inspect` reads counts and statuses without printing article text or Telegram payloads.
+Use `/alerts` to inspect recent decisions and deliveries. `news-agent-alerts once` runs
+a collection, assessment, and dispatch cycle when alerts are enabled. It respects the
+same budget, shadow, and delivery settings as the scheduler and can send real messages.
+
+## Collection and policy
+
+| Control | Default | Effect |
+| --- | --- | --- |
+| `MARKET_ALERT_POLL_SECONDS` | 60 | Interval for checking due global sources |
+| `MARKET_ALERT_DISPATCH_SECONDS` | 5 | Interval for the separate assessment and delivery tasks |
+| `MARKET_ALERT_MAX_AGE_MINUTES` | 30 | Freshness limit for urgent evidence |
+| `MARKET_ALERT_MIN_CONFIDENCE` | 0.70 | Confidence threshold for delivery |
+| `MARKET_ALERT_COOLDOWN_MINUTES` | 60 | Cooldown between related alerts |
+| `MARKET_ALERT_MAX_PER_HOUR` | 5 | Delivery cap per hour |
+
+Globally owned breaking sources are eligible by default. Source settings
+`alert_enabled`, `alert_poll_seconds`, and `provider_min_interval_seconds` control
+eligibility and pacing. Paid providers also retain `fetch_interval_seconds`.
+Alert timestamps are independent of bulk refresh timestamps. Missing publication
+times cannot establish urgent freshness.
+
+Configure `MARKET_ALERT_QUIET_START` and `MARKET_ALERT_QUIET_END` together in `HH:MM`
+using `MARKET_ALERT_TIMEZONE`. With `MARKET_ALERT_CRITICAL_OVERRIDE=true`, qualifying
+Jev decisions may bypass quiet hours. OpenAI decisions observe quiet hours.
+
+The two providers share monthly assessment reservations across workers. Both use the
+`JEV_*` budget settings. Exhaustion blocks paid assessment. Unknown costs consume the
+reservation conservatively. These limits exclude research calls and other providers’ fees.
+
+## Enable delivery or roll back
+
+Set `MARKET_ALERT_CHAT_ID` to the intended chat and confirm the bot has access.
+With a zero override, the scheduler uses `DAILY_RESEARCH_REPORT_CHAT_ID` and then
+the latest known user chat if both are zero. See [daily report settings](../../README.md#daily-research-report).
+
+Review recent decisions in shadow mode. Set `MARKET_ALERT_SHADOW_MODE=false` and
+restart the scheduler to enable immediate delivery. Verify a **fresh event**. Enabling
+delivery does not replay old shadow decisions. To stop assessment, disable alerts.
+To switch back to Jev, explicitly select `jev` and configure a working OpenRouter key.
+A failed model call never triggers a switch to the other provider.
+
+## Diagnose failures
+
+| Symptom | Check first |
+| --- | --- |
+| Missing events | Inspect `/sourcehealth`, publication times, source ownership, and polling settings. |
+| Blocked assessments | Inspect the chosen provider, credential status, permissions, input size, freshness, and available monthly budget. |
+| Immediate decision with no delivery | Check shadow mode, destination, confidence, corroboration, quiet hours, cooldown, and hourly limits. |
+| Delivery marked `unknown` | Check the destination chat before taking action. Automatic replay could duplicate an accepted message. |
+| HTTP 401 from the model provider | Repair the selected model credential. Changing news sources cannot resolve this. |
+
+Repeated HTTP 401 responses from a **news source** can quarantine it automatically.
+Preview the affected sources with `news-agent-alerts cleanup-unauthorized`. Add
+`--write` only after reviewing the result. The command disables confirmed sources in
+the database and preserves article history.
+
+See the [delivery policy](../../src/news_agent/alerts/policy.py),
+[database flow tests](../../tests/regression/test_market_alert_flow_postgres.py), and
+[historical OpenAI evaluation](../../reports/eval/openai_decisions_migration_20261124.md)
+for the implementation, failure scenarios, and limits of synthetic evidence.

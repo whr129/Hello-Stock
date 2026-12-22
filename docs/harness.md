@@ -1,9 +1,27 @@
 # Stock/news harness
 
-The Telegram graph, CLI, and daily report use one typed capability registry and executor.
-`research.report` returns the same structured daily candidates, evidence and alert context
-for a fixed `RunContext.as_of`; profiles control permissions and memory. `/research` keeps
-its existing ordered extraction/scoring transaction before report retrieval.
+[System design](architecture.md) · [Visual walkthrough](../reports/hello-stock-architecture.html)
+
+The Telegram graph, CLI, and daily report use the same capability definitions and
+[executor](../src/news_agent/harness/executor.py). Each run has its own permissions,
+context, and budget. A capability is a named operation with validated inputs, a handler,
+and a declared effect, such as reading data or updating cached evidence.
+
+| Profile | Default behavior |
+| --- | --- |
+| `interactive` | Telegram uses conversation memory and can invoke domain commands and model-visible tools. |
+| `cli` | Ephemeral identity by default. Memory search and news administration are excluded. |
+| `scheduled` | The daily report uses `research.report` without a chat transcript or user memory. |
+| `alerts` | The alert service owns `alerts.assess`. It checks claims and reserves budget before a paid decision. No model-visible tools are exposed. |
+
+The [daily report capability](../src/news_agent/research/service.py) uses
+`RunContext.as_of` to bound the retrieval window and determine the report date unless
+a date is supplied. Results also depend on the current database rows and live link
+checks. Running the capability can update cached link status. Only the scheduler owns
+scheduled Telegram delivery. Interactive `/research` runs extraction and scoring
+before report retrieval.
+
+## Configuration
 
 Set `HARNESS_CONFIG_FILE=config/harness.example.toml` to enable the example. The file is
 TOML with `schema_version = 1`. Defaults retain the existing tools. Unknown keys, unknown
@@ -75,8 +93,8 @@ Generate a Fernet key with `cryptography.fernet.Fernet.generate_key()`, save its
 value in the named environment variable, and keep it backed up securely. Enroll explicitly:
 
 ```bash
-news-agent-harness oauth-enroll --server market --principal service:daily-report
-news-agent-harness oauth-revoke --server market --principal service:daily-report
+news-agent-harness oauth-enroll --server market --principal daily-research-report
+news-agent-harness oauth-revoke --server market --principal daily-research-report
 ```
 
 Enrollment opens the authorization URL in the browser and asks for the final redirect URL
