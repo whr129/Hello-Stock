@@ -1,120 +1,212 @@
 # Architecture and operations
 
+[Open the visual walkthrough](../reports/hello-stock-architecture.html) ·
+[Run locally](../README.md#local-setup) · [Harness configuration](harness.md) ·
+[Alert operations](market-research/alerts.md)
+
+Hello Stock runs a Telegram bot and a scheduler. They share PostgreSQL and the same
+Python domain code. LangGraph coordinates chat and refresh in separate graphs.
+Each process owns its own SQLAlchemy connection pool. A manual
+`/refresh` invokes the refresh graph from the bot process. It does not send a job
+to a separate scheduler service.
+
 ## Processes and storage
 
-`news-agent` starts Telegram polling in `src/news_agent/main.py`. `news-agent-scheduler` starts the independent tick loop in `scheduler/jobs.py`. Each process shares one SQLAlchemy connection pool across its jobs. The scheduler reuses that pool for every refresh, memory job, report, and alert, then disposes it on shutdown. Both processes use PostgreSQL with pgvector. Alembic owns schema evolution.
+| Owner | Entry point | Work |
+| --- | --- | --- |
+| Telegram bot | [main.py](../src/news_agent/main.py) | Poll Telegram, invoke the chat graph, send replies |
+| Scheduler | [scheduler/jobs.py](../src/news_agent/scheduler/jobs.py) | Run bulk refresh, memory jobs, daily delivery, cleanup, and optional alert tasks |
+| Operator CLI | [harness/cli.py](../src/news_agent/harness/cli.py) and [alerts/cli.py](../src/news_agent/alerts/cli.py) | Inspect or run a single operation using the selected profile |
+| PostgreSQL with pgvector | [Application models](../src/news_agent/storage/models.py) and [alert tables](../src/news_agent/alerts/storage.py) | Persist evidence, vectors, chat state, jobs, traces, budgets, and pending deliveries |
 
-Storage includes sources, articles, summaries and embeddings; market snapshots, entities, mentions, signal snapshots and theme memory; users, conversation events, short-term sessions, durable memories and consolidation jobs; refresh jobs, runtime runs, steps, errors and alert deliveries. The database is shared application state, not merely a disposable search cache.
+The scheduler creates its [session factory](../src/news_agent/storage/database.py)
+once and passes it to every tick, report, and alert task. Jobs open separate sessions.
+The process disposes its engine at shutdown. Reuse the factory when adding a periodic
+task. Creating an engine per tick would multiply connection pools.
+
+Schema changes belong in [Alembic migrations](../migrations/versions/). Application
+data survives process restarts. An empty database loses delivery checkpoints, user
+memory, and historical evidence even if the applications start successfully.
 
 ## Chat flow
 
-1. `bot/handlers.py` passes Telegram user/chat IDs and message text to `app/supervisor.py`.
-2. The supervisor loads the chat's rolling message state and semantically relevant long-term memories.
-3. `agent/router.py` parses explicit commands. Known commands dispatch directly to research, source administration, or runtime inspection. Other messages go to `agent/main_agent.py`.
-4. The main agent uses a bounded tool loop defined in `agent/tools.py`: web search, research, runtime inspection, source/refresh/memory administration, and memory search. `search/service.py` performs general web search. Natural-language source administration is limited; use explicit commands to add, configure, or remove sources.
-5. Research/main-agent answers pass financial guardrails. Answer reflection can pass, retry with a correction, or fail; retries are bounded by `ANSWER_REFLECTION_MAX_RETRIES` (default one). Exhaustion returns the available answer with a note and records the failure.
-6. The supervisor persists the transcript and rolling session, queues due memory work, and completes the runtime trace. The Telegram handler splits long replies into safe message chunks.
+The [Telegram handler](../src/news_agent/bot/handlers.py) passes the user ID, chat ID,
+and text into the [supervisor](../src/news_agent/app/supervisor.py). One harness scope
+spans the graph, including any reflection retry.
 
-`research/` combines deterministic planning, mention extraction, weighted scoring, evidence-strength filtering, link checking, and report formatting. Optional company web research and LLM synthesis are controlled by `RESEARCH_WEB_ENABLED` (default false); they supplement stored research. General main-agent web search is a separate capability.
+| Stage | What happens |
+| --- | --- |
+| Load | With interactive memory enabled, load the chat window and retrieve relevant memories scoped to the user. Fall back to recent memories when semantic search returns none. |
+| Route | The [router](../src/news_agent/agent/router.py) supplies the command catalog for Telegram and classifies input. Known commands invoke a domain handler. Free text and unknown commands go to the main agent. |
+| Execute | The harness resolves allowed capabilities, validates arguments, and records results. The model can request work through exposed tools. |
+| Review | Apply financial guardrails to research and main-agent replies. Optional reflection can accept the reply, request a corrected route, or report failure. One retry is allowed by default. Failure or exhaustion leaves an explicit note. |
+| Persist | With memory enabled, save conversation events and the rolling session, then enqueue eligible consolidation work. The handler splits the resulting reply into Telegram messages. |
+
+### Two ways to ask about NVDA
+
+- **`/signals NVDA`** goes to `command.research`. The handler retrieves ticker
+  history, checks the evidence links, saves updated link status, and formats a signal
+  explanation. A missing symbol returns usage. An empty history returns an explicit gap.
+- **“What changed for Nvidia?”** goes to [MainAgent](../src/news_agent/agent/main_agent.py).
+  If it selects `research_agent`, the [adapter](../src/news_agent/agent/tools.py)
+  uses `/signals` for one ticker and `/research` otherwise. The tool result returns
+  to the model with the original call ID. Without a usable model response, the agent
+  can use deterministic routing through the same executor.
+
+### Who decides what runs?
+
+The supervisor owns control flow. The [harness](../src/news_agent/harness/service.py)
+builds the registry and resolves profiles. The [executor](../src/news_agent/harness/executor.py)
+applies permissions, input validation, execution order, deadlines, and budgets.
+Independent reads can overlap. Writes impose an ordering boundary. Child agents share
+their parent’s limits and cannot expand the caller’s permissions.
+
+| Component | Responsibility |
+| --- | --- |
+| [ResearchSubagent](../src/news_agent/research/agents.py) | Plan the request, retrieve or recompute signals, validate evidence, and optionally enrich the report |
+| [NewsSubagent](../src/news_agent/domains/news/subagent.py) | Manage sources, memory commands, refreshes, resources, and help |
+| [RuntimeSubagent](../src/news_agent/domains/runtime/subagent.py) | Read runs, traces, errors, refresh reports, and alert history |
+| [GeneralSearchService](../src/news_agent/search/service.py) | Answer general web questions with sources returned by the provider |
+
+The [research planner](../src/news_agent/research/planner.py) is deterministic.
+Its role names describe a plan recorded in traces. Extra model delegates require
+explicit harness configuration. See [profiles, remote MCP, and OAuth](harness.md).
 
 ## Refresh and memory flow
 
-The scheduler checks due pipelines every `SCHEDULER_TICK_SECONDS` (default 60 seconds):
+The [bulk tick](../src/news_agent/scheduler/service.py) runs due pipelines sequentially
+when a refresh can start. It then processes memory jobs, checks daily delivery, and
+performs retention cleanup. The loop sleeps for `SCHEDULER_TICK_SECONDS` (60 by
+default) **after** the tick finishes. A slow refresh can delay later work.
 
-| Pipeline | Default interval | Scope |
+| Pipeline | Default interval | Eligible work |
 | --- | --- | --- |
-| `market_prices` | 600 seconds, during regular US market hours | Configured market universe snapshots |
-| `breaking_resources` | 1,800 seconds | Breaking-tier sources |
-| `daily_resources` | 86,400 seconds | Daily-tier sources |
+| `market_prices` | 10 minutes | Market snapshots during US trading hours |
+| `breaking_resources` | 30 minutes | Due breaking-tier feeds |
+| `daily_resources` | 24 hours | Due daily-tier feeds |
 
-`graph/scheduler_graph.py` and `graph/nodes.py` load due sources, fetch source/market data, apply the market-impact gate and deduplication, store embeddings, precompute summaries, extract mentions, count sector context, backfill evidence, score signals, count confident-signal context, and prune research data. Candidate filtering happens later in `research/analysis.py` when preparing answers. The final stage records job completion and errors. Individual source and ticker fetches retry with configured attempt limits and linear backoff; errors remain visible while other sources continue.
+The [refresh graph](../src/news_agent/graph/scheduler_graph.py) orders the
+[ingestion steps](../src/news_agent/graph/nodes.py). Source and ticker fetches run in
+parallel with bounded retries. A failed fetch is recorded while other sources continue.
+The graph filters for market relevance, normalizes and deduplicates articles, stores
+embeddings and summaries, extracts mentions, enriches sector context, backfills
+evidence links, scores signals, counts confident signals, and prunes old data.
 
-Each tick also drains queued long-term-memory jobs, delivers any due daily research report,
-and runs retention cleanup. By default, every 20 new user messages makes a consolidation
-batch eligible: the memory service extracts durable candidates, compares vector memories,
-and adds, updates, or skips them. The short-term window defaults to 20 messages and expires
-after 30 days; these values are configurable.
+**Ranking and publication are separate decisions.** The [scorer](../src/news_agent/research/scoring.py)
+computes attention scores. [Evidence analysis](../src/news_agent/research/analysis.py)
+checks source independence and trust. [Link validation](../src/news_agent/research/link_validation.py)
+can downgrade the result. Strong evidence is the default threshold for candidate lists.
+A ticker lookup can still explain a weak signal. See [evidence grounding](market-research/evidence-grounding.md).
 
-## Runtime visibility
+| Request | Source of the result |
+| --- | --- |
+| `/refresh all` | Fetch and process new data using the refresh graph |
+| `/research` | Recompute analysis from stored content before retrieving candidates |
+| `/candidates` | Retrieve ranked snapshots without running the scoring pipeline |
+| `/signals <ticker>` | Read the selected ticker’s history and explain score movement |
+| `research.report` | Build the daily report from recently updated 24-hour signals |
 
-`observability/runtime.py` records runs, ordered steps, errors, and refresh reports. `/runtime`, `/job`, `/trace`, and `/step` inspect this history; `/refreshreport` shows structured refresh counts, retries, failures, and delivery status.
+`RESEARCH_WEB_ENABLED` defaults to false. When enabled, company research may supplement
+stored evidence without changing the stored score. General web search is separately available.
 
-Refresh reports are stored in runtime-run metadata without automatic Telegram delivery.
-`scheduler/reports.py` sends a daily research report using recent stored 24-hour signals,
-the existing evidence gates and link checks, and the candidate formatter. Configure
-`DAILY_RESEARCH_REPORT_ENABLED`, `DAILY_RESEARCH_REPORT_TIME` (default `18:00`),
-`DAILY_RESEARCH_REPORT_TIMEZONE` (default `America/Toronto`),
-`DAILY_RESEARCH_REPORT_CHAT_ID` (`0` selects the latest user chat), and
-`DAILY_RESEARCH_REPORT_MAX_CANDIDATES` (default `3`). A missing bot token or destination skips
-delivery. No chat transcripts or personal memories are included.
+The [chat window](../src/news_agent/memory/short_term.py) defaults to 20 messages per chat
+and expires after 30 days. By default, 20 new user messages make a [consolidation job](../src/news_agent/memory/consolidation.py)
+eligible. The job extracts durable facts, compares existing memories for that user,
+and adds, updates, or skips candidates. Scheduled and CLI profiles disable conversation
+memory by default.
 
-The configured local date is the report key in `runtime_runs`; completed reports survive
-scheduler restarts. A PostgreSQL transaction advisory lock prevents overlapping schedulers
-from sending simultaneously. Each successful message chunk is checkpointed, so normal
-retries resume with the remaining chunks. Failed generation or delivery is recorded, with
-up to `DAILY_RESEARCH_REPORT_MAX_ATTEMPTS` (default `3`) attempts and a minimum
-`DAILY_RESEARCH_REPORT_RETRY_SECONDS` (default `300`) delay. A crash between Telegram accepting
-a message and its database checkpoint can repeat that chunk; Telegram delivery and database
-writes are not atomic. Missed previous days are not replayed. Operator alerts are separate:
-set `RUNTIME_ALERT_TELEGRAM_CHAT_ID` to a nonzero chat ID to enable them; `/alerts` lists alerts.
+## Daily research report
 
-## Configuration
+The [daily delivery service](../src/news_agent/scheduler/reports.py) checks the configured
+local date and time on each bulk tick. The default is 18:00 in `America/Toronto`. A
+missing token or destination skips delivery. A zero destination selects the latest
+user chat when a new report starts. The scheduler retains that destination across retries.
 
-`src/news_agent/settings.py` is the complete settings reference; `.env.example` contains common overrides. The main controls are:
+A transaction-scoped PostgreSQL advisory lock prevents simultaneous delivery by two
+schedulers. The local date identifies the run in `runtime_runs`. The scheduled profile
+calls [research.report](../src/news_agent/research/service.py) with an explicit reference
+time. It selects 24-hour signals updated within the preceding day, validates links,
+filters eligible candidates, and adds available alert context when enabled.
+It does not load a user’s conversation or replay missed days.
 
-- Credentials: `TELEGRAM_BOT_TOKEN`, `DATABASE_URL`, `OPENAI_API_KEY`, optional provider API keys.
-- Models and limits: `OPENAI_MODEL`, `MAIN_AGENT_MODEL`, `MAIN_AGENT_MAX_TOOL_ITERATIONS`, `GENERAL_SEARCH_*`, `RESEARCH_WEB_*`, `ANSWER_REFLECTION_*`.
-- Sources and scheduling: `DEFAULT_SOURCE_PACK_ENABLED`, `DEFAULT_SOURCES_JSON`, market universe, pipeline intervals, provider timeouts/retries, and per-source config.
-- Research: market-impact rules, entity/theme aliases, score weights, evidence gates, source-health threshold, and retention.
-- Memory and operations: short-term window/expiry, consolidation batch/retries, runtime retention, report delivery, and alert destination.
-
-Do not confuse live-service fallback output with a successful network call. Missing credentials and provider failures can yield limited deterministic answers; runtime traces and evaluation metadata distinguish those cases.
-
-## Maintenance
-
-Run from the repository root with the virtualenv activated:
-
-```bash
-# Repair recoverable article/source links in historical signal snapshots.
-news-agent-backfill-evidence --limit 500
-
-# Probe source-pack feeds over the network; no write unless --write is supplied.
-news-agent-validate-sources
-```
-
-The following commands delete database rows; verify the target database and back up needed data first:
-
-```bash
-# Delete generated research/runtime data, preserving users, sources, and memory.
-news-agent-reset-data --scope generated
-
-# Delete all application data while retaining the schema.
-news-agent-reset-data --scope all
-```
-
-Deployment-specific instructions remain in [the CI/CD guide](ci-cd.md). Root design/planning documents are historical or proposed work; executable code and these current-operation references define implemented behavior.
+The default retry policy allows three attempts at least 300 seconds apart
+(`DAILY_RESEARCH_REPORT_MAX_ATTEMPTS` and `DAILY_RESEARCH_REPORT_RETRY_SECONDS`).
+Each sent chunk has a database checkpoint. Normal retries resume at the next chunk.
+A crash after Telegram accepts a chunk but before the checkpoint can duplicate that chunk.
 
 ## Fast market alerts
 
-The scheduler's fast collector claims due, globally owned alert sources in PostgreSQL, commits
-the lease, and then fetches providers with bounded concurrency. Deterministic market relevance
-filtering precedes atomic article URL insertion. Provider metadata and unknown publication times
-are preserved. Separate alert fetch timestamps leave bulk refresh scheduling independent; the
-normal embedding stage drains a bounded backlog of unembedded articles.
+When enabled, three independent tasks run alongside the bulk loop. They share the
+scheduler’s pool and coordinate through durable records.
 
-`alerts/service.py` groups evidence into revisioned events, computes sentiment context, and asks
-the configured provider whether to deliver immediately, include in the daily report, or ignore.
-`MARKET_ALERT_DECISION_PROVIDER=openai` uses the native OpenAI `gpt-6-luna` decision API
-with `OPENAI_API_KEY`; the compatibility default `jev` uses OpenRouter. Provider selection is
-explicit, with no automatic fallback. Both normalize into the same stored judgment contract,
-share the existing `JEV_*` budget limits, and record provider identity for runtime inspection.
-The harness provides the assessment capability boundary. Freshness, confidence, quiet hours,
-cooldowns, and rate limits still gate delivery. Shadow mode records assessments without sending.
-Decision models are not news sources and cannot replace ingestion.
+1. **Collect.** The [collector](../src/news_agent/alerts/collector.py) claims eligible
+   global sources, commits the lease, then fetches them. Alert polling uses separate
+   timestamps. Bulk ingestion later handles embeddings and summaries.
+2. **Assess.** The [service](../src/news_agent/alerts/service.py) groups revisions and
+   sentiment evidence. It checks freshness, input size, permission, credentials, and
+   budget before calling the selected decision provider. The alert executor owns
+   `alerts.assess`. Ordinary chat tools cannot invoke that paid operation directly.
+3. **Deliver.** A decision can request `immediate_alert`, `daily_report`, or `ignore`.
+   Host [policy](../src/news_agent/alerts/policy.py) checks eligibility. A completed
+   decision and any delivery request commit together. The [dispatcher](../src/news_agent/alerts/delivery.py)
+   claims queued work, rechecks eligibility, sends chunks, and records progress.
 
-Migration `0007_market_alerts` stores events/evidence snapshots, decisions, monthly budget
-reservations, sentiment series, and an outbox independently of runtime-log retention. Claims and
-budget changes use short database transactions; network work occurs after commit. Decision and
-outbox creation are atomic. Telegram chunk checkpoints support known-failure retries; uncertain
-send outcomes become `unknown` and are never automatically replayed. See the
-[operator runbook](../README.md#market-news-and-sentiment-alerts) for configuration and diagnostics.
+The outbox and budget records survive trace cleanup. Known failures can retry.
+If Telegram acceptance is uncertain, delivery becomes `unknown` and automatic replay
+stops. This differs from the daily report’s checkpoint behavior. See the
+[alert runbook](market-research/alerts.md) for provider selection and recovery.
+
+## Runtime visibility
+
+| Symptom | First check | Follow-up |
+| --- | --- | --- |
+| Empty candidate list | `/refreshreport` | Check `/sourcehealth` and `/signals <ticker>` for evidence gaps. |
+| Unexpected answer | `/trace <run-id>` | Inspect `/step <run-id> <step-name>` for routing, failures, and retries. |
+| Missing daily report | `/runtime` and `/job <run-id>` | Check local date, destination, refresh duration, and chunk progress. |
+| Missing market alert | `/alerts` and `news-agent-alerts inspect` | Check the decision, shadow mode, delivery policy, and queue state. |
+
+[Runtime tracing](../src/news_agent/observability/runtime.py) records runs, ordered steps,
+and errors. Refresh diagnostics stay in run metadata. `RUNTIME_ALERT_TELEGRAM_CHAT_ID`
+controls separate operator notifications about failures. A deterministic fallback
+can still return a reply when a provider is unavailable. Check the trace and
+evaluation metadata to confirm whether a live request succeeded.
+
+## Configuration
+
+[Settings](../src/news_agent/settings.py) defines defaults. [.env.example](../.env.example)
+lists common overrides. The [harness guide](harness.md) covers profile precedence,
+model limits, and tool access. Keep credentials in the process environment or a private
+`.env` file. Use [CI/CD and deployment](ci-cd.md) for container and rollback procedures.
+
+| To change | Start with |
+| --- | --- |
+| Model choice and tool limits | `OPENAI_MODEL`, `MAIN_AGENT_MODEL`, `MAIN_AGENT_MAX_TOOL_ITERATIONS` |
+| Web search and answer review | `GENERAL_SEARCH_*`, `RESEARCH_WEB_*`, `ANSWER_REFLECTION_*` |
+| Feed coverage | `DEFAULT_SOURCE_PACK_ENABLED`, `DEFAULT_SOURCES_JSON`, [per-source settings](market-research/index.md#sources) |
+| Ranking and eligibility | `SIGNAL_WEIGHT_*`, `SOURCE_HEALTH_MIN_SCORE`, [evidence rules](market-research/evidence-grounding.md) |
+
+## Maintenance
+
+| Command | Effect |
+| --- | --- |
+| `news-agent-validate-sources` | Probe the source pack over the network. Writes require `--write`. |
+| `news-agent-backfill-evidence --limit 500` | Update recoverable evidence links in historical snapshots. |
+| `news-agent-reset-data --scope generated` | Truncate generated research and runtime tables, preserving users, sources, and memory. |
+| `news-agent-reset-data --scope all` | Truncate all application tables while retaining the schema. |
+
+**Both reset commands delete rows.** Verify the target database and back up required
+data first. The [test guide](../tests/README.md) explains the disposable database
+required for transaction and migration tests.
+
+## Maintaining the architecture review
+
+Update this document and the [standalone walkthrough](../reports/hello-stock-architecture.html)
+in the same change when routing, data ownership, scheduling, or delivery behavior changes.
+Edit the matching flow in the HTML file directly. Its diagrams, styles, and controls
+are inline. Use relative paths to source files so links follow the checked-out branch.
+Open the file locally, try each flow and its links, then check the narrow layout and
+print preview. Keep deployment-specific results in dated evaluation reports.
+
+The [harness proposal](stock-news-harness-proposal.md) and
+[migration plan](market-intelligence-migration-plan.md) preserve the original design
+discussions. Use this page for implemented behavior.

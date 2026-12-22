@@ -1,14 +1,11 @@
 # Unified plan: architecture migration, shock alerts, and sentiment
 
-Status: original combined roadmap, 2026-10-22; implementation authorized 2026-10-30,
-superseding the earlier hold. The Jev alert pipeline and shared harness are implemented
-on `feat-build-alerts`, with PostgreSQL, controlled MCP, and isolated live Jev validation.
-Production deployment and real Telegram delivery have not been validated. See the
-[alert runbook](../README.md#market-news-and-sentiment-alerts), [current harness documentation](harness.md),
-and [evaluation report](../reports/eval/market_alert_eval_comparison_20261031.md).
-The roadmap and repository observations below retain the original design baseline.
-Existing supported commands, memory, general web questions, and quiet refresh diagnostics
-remain part of the product.
+> **Historical migration and alert design.** The October 22, 2026 roadmap builds on the
+> [harness proposal](stock-news-harness-proposal.md). Implementation was authorized on
+> October 30. The [October 31 evaluation](../reports/eval/market_alert_eval_comparison_20261031.md)
+> records the initial alert checks. For current behavior see [system design](architecture.md),
+> the [visual walkthrough](../reports/hello-stock-architecture.html), and
+> [alert operations](market-research/alerts.md).
 
 ## Recommendation and current gaps
 

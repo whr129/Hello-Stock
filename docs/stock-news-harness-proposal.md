@@ -1,14 +1,10 @@
 # Proposal: a configurable stock-and-news agent harness
 
-Status: historical architecture proposal, 2026-09-21. The user authorized implementation
-on 2026-10-30, superseding the earlier hold. The shared harness, including remote MCP,
-is implemented on `feat-build-alerts`; see [current harness documentation](harness.md)
-and the [alert runbook](../README.md#market-news-and-sentiment-alerts) for supported behavior.
-The observations and proposed interfaces below describe the original design baseline.
-
-The [unified migration and market-alert plan](market-intelligence-migration-plan.md) is the
-current combined roadmap as of 2026-10-22. This document supplies its detailed harness
-contracts and C1–H3 acceptance criteria; shock-news and sentiment delivery use that shared core.
+> **Historical harness design.** This September 21, 2026 proposal supplies the detailed
+> contracts and acceptance criteria for the [combined migration plan](market-intelligence-migration-plan.md).
+> Implementation was authorized on October 30. For current behavior see
+> [harness profiles](harness.md), [system design](architecture.md), and the
+> [visual walkthrough](../reports/hello-stock-architecture.html).
 
 ## Recommendation
 

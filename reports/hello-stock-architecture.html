@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hello Stock · System architecture</title>
+  <meta name="description" content="Explore Telegram requests, evidence processing, daily reports and market alerts in Hello Stock.">
+  <style>
+    :root {
+      --paper: #f7f8f4;
+      --ink: #152e26;
+      --muted: #52675f;
+      --line: #d3dfd7;
+      --green: #116247;
+      --night: #0c3028;
+      --mint: #a6edb9;
+      --gold: #f6ce87;
+      --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+      --serif: Georgia, "Times New Roman", serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-padding-top: 20px; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 system-ui, sans-serif; }
+    h1, h2, h3, p, ol, ul, figure { margin: 0; }
+    h1, h2, h3 { text-wrap: balance; line-height: 1.12; }
+    h1, h2 { font-family: var(--serif); font-weight: 500; letter-spacing: -.04em; }
+    h1 { font-size: clamp(2.7rem, 5.2vw, 4.7rem); }
+    h2 { font-size: clamp(2rem, 3vw, 2.7rem); }
+    h3 { font-size: 1.32rem; letter-spacing: -.03em; }
+    p, li { text-wrap: pretty; }
+    a { color: var(--green); text-underline-offset: .22em; }
+    a:hover { text-decoration-thickness: 2px; }
+    :focus-visible { outline: 3px solid #d88922; outline-offset: 4px; }
+    code { font: .9em/1.4 var(--mono); overflow-wrap: anywhere; }
+    .wrap { width: min(1160px, calc(100% - 104px)); margin-inline: auto; }
+    .label { font: 600 .71rem/1.5 var(--mono); letter-spacing: .105em; text-transform: uppercase; }
+    .skip { position: absolute; top: -120px; padding: 12px; background: white; }
+    .skip:focus { top: 0; }
+    header { border-bottom: 1px solid var(--line); }
+    .bar, .brand, .bar nav, .print, .legend, .legend span, .fighead, .section-head, footer .wrap {
+      display: flex; align-items: center;
+    }
+    .bar, .fighead, .section-head, footer .wrap { justify-content: space-between; gap: 20px; }
+    .bar { min-height: 78px; }
+    .brand { gap: 11px; color: var(--ink); font-weight: 710; font-size: 1.22rem; letter-spacing: -.045em; }
+    .bar a, .paths a, .node { text-decoration: none; }
+    .mark { width: 35px; height: 35px; }
+    .bar nav { gap: 30px; font-size: .87rem; font-weight: 550; }
+    .bar nav a { color: var(--muted); }
+    .bar nav a:hover { color: var(--green); text-decoration: underline; }
+    .print { gap: 8px; background: transparent; color: var(--ink); font: inherit; font-size: .85rem;
+      border: 1px solid #b1c4b8; border-radius: 8px; padding: 9px 14px; cursor: pointer; }
+    .print:hover, summary:hover { color: var(--green); }
+    .print[hidden] { display: none; }
+    .intro { padding: clamp(32px, 4vw, 55px) 0 32px; }
+    .intro p { color: var(--muted); margin-top: 14px; font-size: 1.08rem; max-width: 760px; }
+    .map { border-radius: 18px; padding: 24px 32px 32px; color: white; background-color: var(--night);
+      background-image: radial-gradient(#ffffff12 .9px, transparent .95px); background-size: 17px 17px; }
+    .fighead { margin-bottom: 24px; }
+    .fighead .label { color: #d5e9df; }
+    .legend { gap: 20px; font-size: .8rem; color: #e5f0e9; }
+    .legend span { gap: 7px; }
+    .legend span::before { content: ""; width: 12px; height: 3px; background: var(--lane); }
+    .interactive { --lane: var(--mint); }
+    .background { --lane: var(--gold); }
+    .network { display: grid; container-type: inline-size; grid-template-columns: 20fr 23fr 25fr 22fr; gap: 20px 4.7%; }
+    .node { --gap: 4.7cqw; min-width: 0; position: relative; display: flex; flex-direction: column; justify-content: center;
+      padding: 18px; background: #173d34; border: 1px solid #436158; border-radius: 11px; color: white; }
+    .node:hover, .node:focus-visible { border-color: var(--lane); background: #204a40; }
+    .node strong { display: block; font-size: 1.03rem; line-height: 1.35; letter-spacing: -.018em; }
+    .node small { font-size: .81rem; line-height: 1.45; color: #d0e1d9; margin-top: 4px; }
+    .node svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+      color: var(--lane); width: 24px; height: 24px; margin-bottom: 12px; }
+    .node:not(.store)::after { content: ""; position: absolute; left: calc(100% + 1px); top: calc(50% - 5px);
+      width: var(--gap); height: 10px; background: var(--lane);
+      clip-path: polygon(0 43%,calc(100% - 7px) 43%,calc(100% - 7px) 0,100% 50%,calc(100% - 7px) 100%,calc(100% - 7px) 57%,0 57%); }
+    .store { grid-area: 1 / 4 / 3 / 5; background: #214b3f; border-color: #719487; --lane: #e0f4e9; }
+    .store svg { width: 34px; height: 34px; margin-bottom: 18px; }
+    .store .label { color: #c8e0d4; margin-bottom: 7px; font-size: .66rem; }
+    .store small { margin-top: 12px; line-height: 1.7; }
+    .map figcaption { margin-top: 21px; color: #c5dbd2; font-size: .84rem; }
+    .map figcaption a { color: white; }
+    .chapter { margin-top: 54px; }
+    .section-head { margin-bottom: 22px; }
+    .section-head a { font-size: .9rem; }
+    .paths { display: flex; gap: 26px; border-bottom: 1px solid var(--line); }
+    .paths a { color: var(--muted); padding: 12px 0; position: relative; font-weight: 600; font-size: .93rem; }
+    .paths a:hover, .paths a[aria-current] { color: var(--green); }
+    .paths a[aria-current]::after { content: ""; position: absolute; bottom: -1px; inset-inline: 0;
+      background: var(--green); height: 3px; border-radius: 3px; }
+    .flow { display: grid; grid-template-columns: 32% 1fr; gap: 7%; padding: 34px 0 26px; }
+    .flow[hidden] { display: none; }
+    .flow .label { color: var(--green); }
+    .flow h3 { margin: 10px 0 14px; font-size: clamp(1.5rem, 2.1vw, 1.95rem); }
+    .flow p { color: var(--muted); }
+    .example { display: block; padding: 11px 14px; color: var(--green); background: #e5efe6;
+      border-radius: 7px; margin-top: 20px; width: fit-content; font-size: .84rem; }
+    .flow ol { list-style: none; padding: 0; counter-reset: steps; }
+    .flow li { position: relative; padding: 0 0 19px 48px; counter-increment: steps; }
+    .flow li:not(:last-child)::after { content: ""; position: absolute; top: 31px; bottom: 0; left: 15px; border-left: 1px solid #b9cebe; }
+    .flow li::before { content: counter(steps, decimal-leading-zero); position: absolute; left: 0; top: 0;
+      width: 29px; height: 29px; display: grid; place-items: center; border-radius: 50%;
+      border: 1px solid #b9cebe; color: var(--green); font: 600 .76rem var(--mono); }
+    .flow li:last-child { padding-bottom: 0; }
+    .flow li a { font-weight: 650; }
+    .flow li p { font-size: .94rem; margin-top: 3px; }
+    .split { display: grid; grid-template-columns: 32% 1fr; gap: 7%; border-top: 1px solid var(--line); padding-top: 38px; }
+    .split h2 + p { margin-top: 14px; color: var(--muted); }
+    .split h3 { font-size: 1.04rem; }
+    .split article + article { margin-top: 24px; }
+    .split article p, details p { margin-top: 7px; color: var(--muted); font-size: .96rem; }
+    details { border-bottom: 1px solid var(--line); }
+    details:first-child { border-top: 1px solid var(--line); }
+    summary { list-style: none; cursor: pointer; font-weight: 620; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 17px 0; }
+    summary::-webkit-details-marker { display: none; }
+    summary::after { content: "+"; color: var(--green); font-size: 1.4rem; line-height: 1; }
+    details[open] summary::after { content: "−"; }
+    details p { margin: 0 0 20px; }
+    footer { margin-top: 64px; border-top: 1px solid var(--line); color: var(--muted); font-size: .87rem; }
+    footer .wrap { padding-block: 26px; flex-wrap: wrap; }
+    footer a + a { margin-left: 16px; }
+    @media (max-width: 980px) {
+      .wrap { width: calc(100% - 56px); }
+      .map { padding: 22px; }
+      .node { padding: 14px 12px; }
+      .node strong { font-size: .95rem; }
+      .legend { gap: 12px; }
+      .bar nav { gap: 20px; }
+    }
+    @media screen and (max-width: 760px) {
+      .wrap { width: calc(100% - 36px); }
+      .bar { padding: 14px 0 10px; gap: 12px; flex-wrap: wrap; }
+      .bar nav { order: 3; flex-basis: 100%; justify-content: space-between; gap: 8px; }
+      .bar nav a { padding-block: 5px; }
+      .intro { padding: 28px 0 22px; }
+      .intro p { font-size: 1rem; }
+      .network { grid-template-columns: 1fr 1fr; gap: 21px 12px; }
+      .node.interactive { grid-column: 1; }
+      .node.background { grid-column: 2; }
+      .node:nth-child(4) { grid-row: 1; }
+      .node:nth-child(5) { grid-row: 2; }
+      .node:nth-child(6) { grid-row: 3; }
+      .node:not(.store)::after { width: 20px; transform: rotate(90deg); left: calc(50% - 10px); top: calc(100% + 6px); }
+      .store { grid-area: 4 / 1 / 5 / 3; }
+      .store svg, .node svg { width: 20px; height: 20px; margin-bottom: 7px; }
+      .store .label { display: none; }
+      .store small { margin-top: 4px; }
+      .map { padding: 17px; }
+      .fighead { display: block; margin-bottom: 15px; }
+      .legend { display: grid; grid-template-columns: 1fr 1fr; margin-top: 10px; }
+      .map figcaption { margin-top: 14px; }
+      .paths { flex-wrap: wrap; gap: 4px 18px; }
+      .paths a { padding: 9px 0; font-size: .87rem; }
+      .flow, .split { grid-template-columns: 1fr; gap: 24px; }
+      .chapter { margin-top: 36px; }
+      .section-head { flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+      .split { padding-top: 25px; }
+      .flow { padding: 24px 0 6px; }
+    }
+    @media print {
+      @page { margin: 14mm; }
+      body { background: white; font-size: 10pt; }
+      .wrap { width: 100%; }
+      .print, .bar nav, .paths, .section-head a, .skip, summary::after, footer { display: none; }
+      .bar { min-height: 40px; }
+      .intro { padding-block: 16px; }
+      .intro p, .flow li p, .split article p, details p { font-size: 10pt; }
+      h1 { font-size: 30pt; }
+      h2 { font-size: 20pt; }
+      h2, h3, summary { break-after: avoid; }
+      .map { print-color-adjust: exact; -webkit-print-color-adjust: exact; break-inside: avoid; }
+      .network { row-gap: 14px; }
+      .flow, .flow[hidden], .split { display: block; }
+      .flow, .split, details, .split article { break-inside: avoid; }
+      .flow { padding: 12px 0; border-top: 1px solid var(--line); }
+      .flow h3 { margin: 5px 0; font-size: 14pt; }
+      .flow li { padding: 0 0 7px 38px; }
+      .flow ol, .split > div + div { margin-top: 12px; }
+      .chapter, .split { margin-top: 20px; padding-top: 10px; }
+      summary { padding: 10px 0; }
+      details p { margin-bottom: 12px; }
+      .example { padding: 0; margin-top: 6px; }
+      a { color: inherit; text-decoration: none; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#main">
+        <svg class="mark" viewBox="0 0 36 36" aria-hidden="true">
+          <rect width="36" height="36" rx="10" fill="#0c3028"/>
+          <path d="M7 24l7-9 6 5 9-11m-7 0h7v7" stroke="#a6edb9" fill="none" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+        </svg>
+        Hello Stock
+      </a>
+      <nav aria-label="On this page">
+        <a href="#map">System map</a>
+        <a href="#flows">Flows</a>
+        <a href="#design">Design</a>
+        <a href="#review">Review</a>
+      </nav>
+      <button type="button" class="print" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM16 11.5h2"/>
+        </svg>
+        Print
+      </button>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="intro">
+      <h1>System architecture</h1>
+      <p>The Telegram bot answers questions. The scheduler turns incoming market data into research signals, daily reports and optional alerts. Both use the same evidence in PostgreSQL.</p>
+    </div>
+
+    <figure class="map" id="map" aria-labelledby="map-title">
+      <div class="fighead">
+        <span class="label" id="map-title">System map</span>
+        <div class="legend">
+          <span class="interactive">Interactive</span>
+          <span class="background">Background</span>
+        </div>
+      </div>
+      <div class="network">
+        <a class="node interactive" href="../src/news_agent/bot/handlers.py">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11 22 3l-4 18-7-6-3 3v-5l9-6-7 7M8 13l-6-2"/></svg>
+          <strong>Telegram</strong><small>Commands and questions</small>
+        </a>
+        <a class="node interactive" href="../src/news_agent/app/supervisor.py">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="19" cy="19" r="3"/><path d="M8 12h1c5 0 2-7 7-7M9 12c5 0 2 7 7 7"/></svg>
+          <strong>Chat supervisor</strong><small>Routing and reply checks</small>
+        </a>
+        <a class="node interactive" href="../src/news_agent/harness/service.py">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
+          <strong>Tools and domains</strong><small>Permissions and execution</small>
+        </a>
+        <a class="node background" href="../src/news_agent/ingestion/providers.py">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="19" r="1.6"/><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/></svg>
+          <strong>Feeds and quotes</strong><small>News and market data</small>
+        </a>
+        <a class="node background" href="../src/news_agent/scheduler/jobs.py">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v6l4 2"/></svg>
+          <strong>Scheduler</strong><small>Bulk refresh and alert tasks</small>
+        </a>
+        <a class="node background" href="../src/news_agent/graph/scheduler_graph.py">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M6 15l4-6 4 3 6-8m-5 0h5v5"/></svg>
+          <strong>Research pipeline</strong><small>Evidence and signal scores</small>
+        </a>
+        <a class="node store" href="../src/news_agent/storage/models.py">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></svg>
+          <span class="label">Shared state</span>
+          <strong>PostgreSQL + pgvector</strong>
+          <small>Evidence, embeddings, user memory, traces and delivery checkpoints</small>
+        </a>
+      </div>
+      <figcaption>Arrows follow inputs toward storage. Both processes read and write. Select a component to open its source file in your checkout.</figcaption>
+    </figure>
+
+    <section class="chapter" id="flows">
+      <div class="section-head">
+        <h2>Trace a flow</h2>
+        <a href="../docs/architecture.md">Architecture notes ↗</a>
+      </div>
+      <nav aria-label="Request and delivery flows" class="paths">
+        <a href="#signals">Signal lookup</a>
+        <a href="#question">Free text</a>
+        <a href="#refresh">Bulk refresh</a>
+        <a href="#daily">Daily report</a>
+        <a href="#alerts">Market alert</a>
+      </nav>
+
+      <article class="flow" id="signals">
+        <div>
+          <span class="label">Interactive · 01</span>
+          <h3>Explain a signal</h3>
+          <p>A direct ticker lookup can explain a weak signal even when the company is absent from the ranked list.</p>
+          <code class="example">/signals NVDA</code>
+        </div>
+        <ol>
+          <li><a href="../src/news_agent/agent/router.py">Route the command</a>
+            <p>The supervisor recognizes <code>/signals</code> and selects the research handler. A missing symbol returns usage instructions.</p></li>
+          <li><a href="../src/news_agent/research/agents.py">Read the ticker history</a>
+            <p>The research agent retrieves stored snapshots to explain movement. An empty history produces an explicit evidence gap.</p></li>
+          <li><a href="../src/news_agent/research/link_validation.py">Check the sources</a>
+            <p>Link checks update cached status. Unusable links can weaken the evidence behind a score.</p></li>
+          <li><a href="../src/news_agent/app/supervisor.py">Review and reply</a>
+            <p>The supervisor applies financial guardrails and optional reflection. With memory enabled, it records the exchange before the bot sends the reply in chunks.</p></li>
+        </ol>
+      </article>
+
+      <article class="flow" id="question">
+        <div>
+          <span class="label">Interactive · 02</span>
+          <h3>Answer a question</h3>
+          <p>The model can choose a research tool or search the web. The active profile determines which tools it can use.</p>
+          <code class="example">What changed for Nvidia?</code>
+        </div>
+        <ol>
+          <li><a href="../src/news_agent/agent/main_agent.py">Build the request</a>
+            <p>Free text reaches the main agent with the permitted tools and any available conversation context.</p></li>
+          <li><a href="../src/news_agent/agent/tools.py">Choose a tool</a>
+            <p>If the model requests <code>research_agent</code>, the adapter uses <code>/signals</code> for one ticker and <code>/research</code> otherwise.</p></li>
+          <li><a href="../src/news_agent/harness/executor.py">Enforce limits</a>
+            <p>The executor checks permissions and arguments. Independent reads can overlap. Writes preserve execution order.</p></li>
+          <li><a href="../src/news_agent/agent/reflection.py">Check the answer</a>
+            <p>The tool result goes back to the model with its call ID. Reflection can request a corrected route within the same budget.</p></li>
+        </ol>
+      </article>
+
+      <article class="flow" id="refresh">
+        <div>
+          <span class="label">Bot or scheduler · 03</span>
+          <h3>Refresh the evidence</h3>
+          <p>The bot can run the same refresh graph on demand. A scheduled tick runs due pipelines in sequence.</p>
+          <code class="example">/refresh all</code>
+        </div>
+        <ol>
+          <li><a href="../src/news_agent/scheduler/service.py">Select work</a>
+            <p>The default intervals are 10 minutes for market prices during US trading hours, 30 minutes for breaking feeds and 24 hours for daily feeds.</p></li>
+          <li><a href="../src/news_agent/graph/nodes.py">Collect and normalize</a>
+            <p>Fetches run in parallel with bounded retries. The graph records failures, filters irrelevant items and deduplicates articles.</p></li>
+          <li><a href="../src/news_agent/research/scoring.py">Compute attention</a>
+            <p>The pipeline stores summaries and embeddings, extracts mentions and scores changes in attention. The scorer currently sets semantic similarity to zero.</p></li>
+          <li><a href="../docs/market-research/evidence-grounding.md">Check publication criteria</a>
+            <p>Candidate lists require strong evidence by default. Use <code>/refreshreport</code> to trace source failures when a completed run produces an empty list.</p></li>
+        </ol>
+      </article>
+
+      <article class="flow" id="daily">
+        <div>
+          <span class="label">Scheduled · 04</span>
+          <h3>Send a daily report</h3>
+          <p>Preview the report without sending it to Telegram. A preview may check links over the network and save their status.</p>
+          <code class="example">news-agent-harness research.report --text</code>
+        </div>
+        <ol>
+          <li><a href="../src/news_agent/scheduler/service.py">Check the local clock</a>
+            <p>After refreshes and memory work, the scheduler checks whether the report is due. The default is 18:00 in America/Toronto.</p></li>
+          <li><a href="../src/news_agent/scheduler/reports.py">Claim the day</a>
+            <p>A PostgreSQL advisory lock prevents concurrent sends. The run keeps the chosen chat across retries. A zero chat ID selects the latest user chat.</p></li>
+          <li><a href="../src/news_agent/research/service.py">Assemble the report</a>
+            <p>The scheduled profile reads 24-hour signals updated within the past day, validates links and filters candidates without loading personal chat memory.</p></li>
+          <li><a href="../src/news_agent/scheduler/reports.py">Checkpoint delivery</a>
+            <p>Each sent chunk advances the checkpoint. By default the scheduler can try up to three times, at least five minutes apart.</p></li>
+        </ol>
+      </article>
+
+      <article class="flow" id="alerts">
+        <div>
+          <span class="label">Optional · 05</span>
+          <h3>Assess a market alert</h3>
+          <p>Alerts start disabled. Shadow mode can incur model charges while suppressing immediate delivery. The inspect command reads status.</p>
+          <code class="example">news-agent-alerts inspect</code>
+        </div>
+        <ol>
+          <li><a href="../src/news_agent/alerts/collector.py">Claim eligible sources</a>
+            <p>Collection runs separately from bulk refresh, checking due global feeds every 60 seconds by default.</p></li>
+          <li><a href="../src/news_agent/alerts/service.py">Assess fresh evidence</a>
+            <p>A second task checks for work every five seconds. It verifies freshness, input size, credentials, permissions and budget before calling the selected provider.</p></li>
+          <li><a href="../src/news_agent/alerts/policy.py">Apply delivery policy</a>
+            <p>The provider can suggest immediate delivery, daily inclusion or no action. Local policy checks confidence, quiet hours and limits. The decision and any queued send commit together.</p></li>
+          <li><a href="../src/news_agent/alerts/delivery.py">Dispatch the outbox</a>
+            <p>A third task checks every five seconds. It rechecks eligibility, sends each chunk and records progress. An uncertain send stops automatic replay.</p></li>
+        </ol>
+      </article>
+    </section>
+
+    <section class="chapter split" id="design">
+      <div>
+        <h2>Design decisions</h2>
+        <p>Where to make a change and which guarantees to keep.</p>
+      </div>
+      <div>
+        <article>
+          <h3>Keep routing separate from execution</h3>
+          <p>The LangGraph supervisor routes commands directly to domain handlers. For free text, the main agent can select tools. The <a href="../docs/harness.md">harness</a> controls permissions and budgets across both paths, including retries.</p>
+        </article>
+        <article>
+          <h3>Share evidence and scope memory to the user</h3>
+          <p>The bot and scheduler share stored research. The bot loads recent messages by chat and retrieves a user’s memories with pgvector. The scheduler <a href="../src/news_agent/memory/consolidation.py">consolidates eligible conversations</a>. Daily reports and CLI runs exclude personal memory by default.</p>
+        </article>
+        <article>
+          <h3>Keep urgent work independent of bulk refresh</h3>
+          <p>Alert tasks have their own polling times, claims and delivery queue. They share the scheduler’s database pool. The <a href="../docs/market-research/alerts.md">alert runbook</a> covers provider choice, budgets and recovery.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="chapter split" id="review">
+      <div>
+        <h2>Review questions</h2>
+        <p>Use these scenarios to check the design against the implementation.</p>
+      </div>
+      <div>
+        <details>
+          <summary>Do the subagents each run a model?</summary>
+          <p>The <a href="../src/news_agent/research/agents.py">research handler</a> plans deterministically and can use a model for synthesis. The <a href="../src/news_agent/domains/news/subagent.py">news handler</a> manages sources, refreshes and memory. The <a href="../src/news_agent/domains/runtime/subagent.py">runtime handler</a> reads diagnostics. Additional model delegates require explicit harness configuration.</p>
+        </details>
+        <details>
+          <summary>Why can a high-scoring ticker disappear from the list?</summary>
+          <p>The score measures attention. Several articles can repeat the same claim, and links can fail validation. Check <code>/signals NVDA</code> against the <a href="../docs/market-research/index.md">ranking and evidence rules</a>.</p>
+        </details>
+        <details>
+          <summary>Why might the 18:00 report arrive late?</summary>
+          <p>A long refresh or memory job can delay the daily check. The loop sleeps after each tick. Use <code>/runtime</code> and <code>/job &lt;run-id&gt;</code> to check timing, retries and the selected destination.</p>
+        </details>
+        <details>
+          <summary>Could Telegram receive the same message twice?</summary>
+          <p>A daily report chunk may repeat if the process crashes after Telegram accepts it and before the checkpoint commits. For market alerts, an uncertain send becomes <code>unknown</code>. Check the destination before taking action.</p>
+        </details>
+        <details>
+          <summary>How can I trace an unexpected answer?</summary>
+          <p>Find the run in <code>/runtime</code>. Use <code>/trace &lt;run-id&gt;</code> for the route and tool calls, then <code>/step &lt;run-id&gt; &lt;step-name&gt;</code> to inspect a failure or retry.</p>
+        </details>
+        <details>
+          <summary>Which services can receive requests?</summary>
+          <p>OpenAI supports chat, web search and embeddings. Alert assessment defaults to Jev via OpenRouter. Operators can explicitly select OpenAI Decisions. The harness restricts remote MCP tools to an allowlist.</p>
+        </details>
+        <details>
+          <summary>Which checks need a real database?</summary>
+          <p>Use a disposable PostgreSQL database with pgvector for migrations, concurrent claims and recovery tests. The <a href="../tests/README.md">test guide</a> separates these from offline checks and <a href="../docs/market-research/evaluation.md">live model evaluation</a>.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <span>Hello Stock · Architecture</span>
+      <nav aria-label="More documentation">
+        <a href="../README.md">README</a>
+        <a href="../docs/ci-cd.md">Deployment</a>
+        <a href="#main">Back to top ↑</a>
+      </nav>
+    </div>
+  </footer>
+  <script>
+    const paths = [...document.querySelectorAll(".paths a")];
+    function showPath(selected) {
+      for (const link of paths) {
+        document.getElementById(link.hash.slice(1)).hidden = link !== selected;
+        if (link === selected) link.setAttribute("aria-current", "location");
+        else link.removeAttribute("aria-current");
+      }
+    }
+
+    function followHash() {
+      const match = paths.find(link => link.hash === location.hash);
+      if (match) {
+        showPath(match);
+        document.getElementById("flows").scrollIntoView();
+      } else if (!location.hash) {
+        showPath(paths[0]);
+      }
+    }
+
+    for (const link of paths) {
+      link.addEventListener("click", event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (location.hash !== link.hash) history.pushState(null, "", link.hash);
+        showPath(link);
+      });
+    }
+    showPath(paths[0]);
+    window.addEventListener("load", followHash);
+    window.addEventListener("hashchange", followHash);
+
+    const printButton = document.querySelector(".print");
+    printButton.hidden = false;
+    printButton.addEventListener("click", () => window.print());
+    let collapsed;
+    window.addEventListener("beforeprint", () => {
+      collapsed = [...document.querySelectorAll("details:not([open])")];
+      for (const item of collapsed) item.open = true;
+    });
+    window.addEventListener("afterprint", () => {
+      for (const item of collapsed) item.open = false;
+    });
+  </script>
+</body>
+</html>
