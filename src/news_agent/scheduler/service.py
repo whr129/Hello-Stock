@@ -1,11 +1,12 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
 from news_agent.markets.hours import is_us_market_open
 from news_agent.memory.consolidation import MemoryConsolidationService
 from news_agent.scheduler.reports import DailyResearchReportService
 from news_agent.settings import Settings
-from news_agent.storage.database import create_session_factory
 from news_agent.storage.repositories import (
     ArticleRepository,
     ConversationEventRepository,
@@ -48,9 +49,9 @@ def parse_config_value(raw: str) -> object:
 
 
 class SchedulerControlService:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, session_factory: async_sessionmaker) -> None:
         self.settings = settings
-        self.session_factory = create_session_factory(settings)
+        self.session_factory = session_factory
 
     async def can_start_refresh(self) -> bool:
         async with self.session_factory() as session:
@@ -69,7 +70,7 @@ class SchedulerControlService:
     async def run_refresh(self, job_type: str = "manual_refresh") -> RefreshSummary:
         from news_agent.scheduler.jobs import run_scheduler_once
 
-        result = await run_scheduler_once(job_type=job_type, settings=self.settings)
+        result = await run_scheduler_once(self.session_factory, self.settings, job_type)
         metadata = result.get("metadata", {})
         return RefreshSummary(
             job_type=job_type,
@@ -137,10 +138,11 @@ async def run_scheduler_tick(
     settings: Settings,
     last_refresh_at: PipelineRunState | datetime | None,
     *,
+    session_factory: async_sessionmaker,
     now: datetime | None = None,
 ) -> PipelineRunState:
-    control = SchedulerControlService(settings)
-    memory_service = MemoryConsolidationService(control.session_factory, settings)
+    control = SchedulerControlService(settings, session_factory)
+    memory_service = MemoryConsolidationService(session_factory, settings)
     report_time = now
     now = now or datetime.now(UTC)
     last_runs = _coerce_pipeline_run_state(last_refresh_at)
@@ -151,7 +153,7 @@ async def run_scheduler_tick(
             last_runs[pipeline_name] = now
 
     await memory_service.process_due_jobs()
-    await DailyResearchReportService(control.session_factory, settings).deliver_if_due(
+    await DailyResearchReportService(session_factory, settings).deliver_if_due(
         report_time or datetime.now(UTC)
     )
     await control.cleanup_expired_content()

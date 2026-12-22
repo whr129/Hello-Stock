@@ -1,4 +1,7 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -10,6 +13,33 @@ from news_agent.scheduler.service import (
     run_scheduler_tick,
 )
 from news_agent.settings import Settings
+
+
+@pytest.mark.asyncio
+async def test_scheduler_reuses_one_pool_across_ticks_and_refreshes(monkeypatch) -> None:
+    from news_agent.scheduler import jobs, service
+
+    engine = SimpleNamespace(dispose=AsyncMock())
+    create = Mock(return_value=engine)
+    monkeypatch.setattr("news_agent.storage.database.create_async_engine", create)
+    monkeypatch.setattr(service, "_due_pipelines", lambda *_: ["breaking_resources"])
+    monkeypatch.setattr(SchedulerControlService, "can_start_refresh", AsyncMock(return_value=True))
+    monkeypatch.setattr(SchedulerControlService, "cleanup_expired_content", AsyncMock())
+    monkeypatch.setattr(service.MemoryConsolidationService, "process_due_jobs", AsyncMock())
+    monkeypatch.setattr(service.DailyResearchReportService, "deliver_if_due", AsyncMock())
+    graph = Mock(return_value=SimpleNamespace(ainvoke=AsyncMock(side_effect=[ValueError(), {}])))
+    monkeypatch.setattr(jobs, "build_scheduler_graph", graph)
+    sleep = AsyncMock(side_effect=[None, asyncio.CancelledError])
+    monkeypatch.setattr(jobs.asyncio, "sleep", sleep)
+
+    settings = Settings(_env_file=None, market_alerts_enabled=False)
+    with pytest.raises(asyncio.CancelledError):
+        await jobs.scheduler_loop(settings)
+
+    create.assert_called_once()
+    first, second = graph.call_args_list
+    assert first.args[0] is second.args[0]
+    engine.dispose.assert_awaited_once()
 
 
 def test_parse_config_value_coerces_primitives() -> None:
@@ -30,7 +60,7 @@ def test_refresh_retry_settings_have_defaults() -> None:
 
 
 def test_format_refresh_summary_includes_provider_counts() -> None:
-    service = SchedulerControlService(Settings(openai_api_key=""))
+    service = SchedulerControlService(Settings(openai_api_key=""), Mock())
     summary = RefreshSummary(
         job_type="manual_refresh",
         saved_article_count=4,
@@ -81,8 +111,7 @@ async def test_can_start_refresh_recovers_stale_running_jobs(monkeypatch) -> Non
 
     monkeypatch.setattr("news_agent.scheduler.service.JobRepository", FakeJobRepository)
 
-    service = SchedulerControlService(Settings(openai_api_key=""))
-    service.session_factory = lambda: FakeSessionContext()
+    service = SchedulerControlService(Settings(openai_api_key=""), FakeSessionContext)
 
     assert await service.can_start_refresh() is True
     assert calls == ["recover", "commit", "check"]
@@ -131,10 +160,8 @@ async def test_run_scheduler_tick_triggers_due_tiered_pipelines(monkeypatch, inj
     monkeypatch.setattr("news_agent.scheduler.service.datetime", Clock)
 
     class FakeSchedulerControlService:
-        session_factory = object()
-
-        def __init__(self, settings) -> None:
-            del settings
+        def __init__(self, settings, session_factory) -> None:
+            del settings, session_factory
 
         async def can_start_refresh(self) -> bool:
             return True
@@ -178,6 +205,7 @@ async def test_run_scheduler_tick_triggers_due_tiered_pipelines(monkeypatch, inj
     result = await run_scheduler_tick(
         Settings(openai_api_key=""),
         {},
+        session_factory=Mock(),
         now=tick_time if injected_now else None,
     )
 

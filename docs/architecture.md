@@ -2,7 +2,7 @@
 
 ## Processes and storage
 
-`news-agent` starts Telegram polling in `src/news_agent/main.py`; `news-agent-scheduler` starts the independent tick loop in `scheduler/jobs.py`. Both use async SQLAlchemy sessions against PostgreSQL with pgvector. Alembic owns schema evolution.
+`news-agent` starts Telegram polling in `src/news_agent/main.py`. `news-agent-scheduler` starts the independent tick loop in `scheduler/jobs.py`. Each process shares one SQLAlchemy connection pool across its jobs. The scheduler reuses that pool for every refresh, memory job, report, and alert, then disposes it on shutdown. Both processes use PostgreSQL with pgvector. Alembic owns schema evolution.
 
 Storage includes sources, articles, summaries and embeddings; market snapshots, entities, mentions, signal snapshots and theme memory; users, conversation events, short-term sessions, durable memories and consolidation jobs; refresh jobs, runtime runs, steps, errors and alert deliveries. The database is shared application state, not merely a disposable search cache.
 
