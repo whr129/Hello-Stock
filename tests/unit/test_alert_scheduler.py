@@ -15,7 +15,8 @@ async def test_slow_bulk_refresh_does_not_block_collection_decisions_or_delivery
     started = {name: asyncio.Event() for name in ('bulk', 'collect', 'assess', 'deliver')}
     never = asyncio.Event()
 
-    async def bulk(settings):
+    async def bulk(settings, session_factory):
+        assert session_factory is factory
         started['bulk'].set()
         await never.wait()
 

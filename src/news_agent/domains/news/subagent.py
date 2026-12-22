@@ -54,7 +54,7 @@ class NewsSubagent:
         self.session_factory = session_factory
         self.settings = settings
         self.ingest_registry = IngestProviderRegistry(settings)
-        self.scheduler_control = SchedulerControlService(settings)
+        self.scheduler_control = SchedulerControlService(settings, session_factory)
         self.memory_service = MemoryConsolidationService(session_factory, settings)
 
     async def run(self, state: SupervisorState) -> AgentResult:

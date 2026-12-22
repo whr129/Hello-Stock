@@ -1,9 +1,12 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from datetime import datetime
 from time import monotonic
 from typing import Any
+
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.graph.scheduler_graph import build_scheduler_graph
 from news_agent.logging import configure_logging
@@ -15,10 +18,10 @@ from news_agent.storage.database import create_session_factory
 logger = logging.getLogger(__name__)
 
 
-async def run_scheduler_once(job_type: str = "manual", settings: Settings | None = None) -> dict:
-    config = settings or get_settings()
-    session_factory = create_session_factory(config)
-    graph = build_scheduler_graph(session_factory, config)
+async def run_scheduler_once(
+    session_factory: async_sessionmaker, settings: Settings, job_type: str = "manual"
+) -> dict:
+    graph = build_scheduler_graph(session_factory, settings)
     logger.info("scheduler run starting", extra={"job_type": job_type})
     result = await graph.ainvoke({"job_type": job_type, "errors": [], "metadata": {}})
     logger.info(
@@ -37,22 +40,24 @@ async def scheduler_loop(settings: Settings) -> None:
     from news_agent.alerts.config import resolve_alert_settings
 
     alert_settings = resolve_alert_settings(settings)
-    if not alert_settings.market_alerts_enabled:
-        await _bulk_scheduler_loop(settings)
-        return
-    from news_agent.alerts.collector import FastNewsCollector
-    from news_agent.alerts.delivery import MarketAlertDispatcher
-    from news_agent.alerts.service import MarketAlertService
+    async with AsyncExitStack() as stack:
+        factory = create_session_factory(settings)
+        stack.push_async_callback(factory.kw["bind"].dispose)
+        if not alert_settings.market_alerts_enabled:
+            await _bulk_scheduler_loop(settings, factory)
+            return
+        from news_agent.alerts.collector import FastNewsCollector
+        from news_agent.alerts.delivery import MarketAlertDispatcher
+        from news_agent.alerts.service import MarketAlertService
 
-    factory = create_session_factory(alert_settings)
-    service = MarketAlertService(factory, alert_settings)
-    alert_settings = service.settings
-    collector = FastNewsCollector(factory, alert_settings)
-    dispatcher = MarketAlertDispatcher(factory, alert_settings)
-    trace = RuntimeTraceService(factory, alert_settings)
-    try:
+        service = MarketAlertService(factory, alert_settings)
+        stack.push_async_callback(service.aclose)
+        alert_settings = service.settings
+        collector = FastNewsCollector(factory, alert_settings)
+        dispatcher = MarketAlertDispatcher(factory, alert_settings)
+        trace = RuntimeTraceService(factory, alert_settings)
         async with asyncio.TaskGroup() as tasks:
-            tasks.create_task(_bulk_scheduler_loop(settings), name="bulk-research")
+            tasks.create_task(_bulk_scheduler_loop(settings, factory), name="bulk-research")
             tasks.create_task(
                 _market_periodic(
                     "market_alert_collect", collector.collect_once,
@@ -71,9 +76,6 @@ async def scheduler_loop(settings: Settings) -> None:
                     alert_settings.market_alert_dispatch_seconds, trace,
                 ), name="market-alert-deliver",
             )
-    finally:
-        await service.aclose()
-        await factory.kw["bind"].dispose()
 
 
 async def _market_periodic(
@@ -108,7 +110,7 @@ async def _market_periodic(
         await asyncio.sleep(max(interval - (monotonic() - started), 0.1))
 
 
-async def _bulk_scheduler_loop(settings: Settings) -> None:
+async def _bulk_scheduler_loop(settings: Settings, factory: async_sessionmaker) -> None:
     logger.info(
         "scheduler loop starting",
         extra={"tick_seconds": settings.scheduler_tick_seconds},
@@ -116,7 +118,9 @@ async def _bulk_scheduler_loop(settings: Settings) -> None:
     last_refresh_at: dict[str, datetime] | None = None
     while True:
         try:
-            last_refresh_at = await run_scheduler_tick(settings, last_refresh_at)
+            last_refresh_at = await run_scheduler_tick(
+                settings, last_refresh_at, session_factory=factory
+            )
         except asyncio.CancelledError:
             raise
         except Exception as error:

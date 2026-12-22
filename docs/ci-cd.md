@@ -25,7 +25,7 @@ Configure these `production` Environment secrets:
 
 - `DEPLOY_HOST`: VPS hostname or address.
 - `DEPLOY_PORT`: SSH port, normally `22`.
-- `DEPLOY_USER`: unprivileged Docker-capable account.
+- Set `DEPLOY_USER` to `prod`, the deployment account with a rootless Docker daemon.
 - `DEPLOY_SSH_PRIVATE_KEY`: its dedicated private key.
 - `DEPLOY_SSH_KNOWN_HOSTS`: an out-of-band-verified host-key line.
 
@@ -42,8 +42,13 @@ configuration.
 
 ## Server setup
 
-Install Docker Engine and the Compose plugin on a 64-bit x86 Linux server. Add the deployment
-user to Docker's group, then create a private environment file:
+Install [rootless Docker](https://docs.docker.com/engine/security/rootless/) and the Compose
+plugin for `prod` on a 64-bit x86 Linux server. Enable lingering for its user service.
+Check that a noninteractive SSH login as `prod` runs `docker info` with `name=rootless`
+in the security options. The deployment works under `/home/prod/news-agent` and needs
+no sudo or system Docker group membership. For a new installation, create a private
+environment file as `prod`. On migration, transfer the existing environment securely
+and restore a verified PostgreSQL backup into the rootless daemon before starting the app.
 
 ```bash
 install -d -m 700 ~/news-agent
