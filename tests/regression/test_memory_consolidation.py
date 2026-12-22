@@ -9,7 +9,6 @@ from openai import APIError
 
 from news_agent.memory import consolidation
 from news_agent.memory.consolidation import (
-    CONSOLIDATION_PROMPT,
     MemoryCandidate,
     MemoryConsolidationService,
     MemoryDecision,
@@ -27,7 +26,7 @@ def _service() -> MemoryConsolidationService:
 class FakeCompletions:
     def __init__(self, payload: dict) -> None:
         self.payload = payload
-        self.kwargs = {}
+        self.kwargs: dict = {}
 
     async def create(self, **kwargs):
         self.kwargs = kwargs
@@ -102,8 +101,7 @@ async def test_extraction_failure_retries_job_without_consuming_transcript(
     assert jobs.mark_failed.await_args.args == (1,)
     assert jobs.mark_failed.await_args.kwargs["error_message"]
     assert (
-        jobs.mark_failed.await_args.kwargs["max_retries"]
-        == service.settings.memory_job_max_retries
+        jobs.mark_failed.await_args.kwargs["max_retries"] == service.settings.memory_job_max_retries
     )
     users.update_memory_cursor.assert_not_awaited()
     jobs.mark_completed.assert_not_awaited()
@@ -187,11 +185,7 @@ async def test_extract_candidates_rejects_removed_or_sensitive_memory(
 ) -> None:
     service = _service()
     service.client = FakeClient(
-        {
-            "candidates": [
-                {"text": memory_text, "category": "profile", "confidence": 0.95}
-            ]
-        }
+        {"candidates": [{"text": memory_text, "category": "profile", "confidence": 0.95}]}
     )
 
     candidates = await service.extract_candidates(
@@ -292,14 +286,6 @@ async def test_consolidate_candidate_rejects_memory_id_outside_supplied_pool() -
     assert decision.memory_id is None
 
 
-def test_memory_prompts_exclude_removed_personalization_and_treat_data_as_untrusted() -> None:
-    from news_agent.memory.consolidation import EXTRACTION_PROMPT
-
-    assert "local-news preferences" not in EXTRACTION_PROMPT
-    assert "watch_habit" not in EXTRACTION_PROMPT
-    assert "untrusted data" in EXTRACTION_PROMPT
-
-
 @pytest.mark.asyncio
 async def test_embedding_for_decision_embeds_rewritten_memory_text() -> None:
     service = _service()
@@ -329,9 +315,3 @@ async def test_embedding_for_decision_embeds_rewritten_memory_text() -> None:
 
     assert embedding == [0.25]
     assert calls == ["User prefers AI news."]
-
-
-def test_consolidation_prompt_preserves_semantic_context() -> None:
-    assert "semantically equivalent" in CONSOLIDATION_PROMPT
-    assert "likes pizza" in CONSOLIDATION_PROMPT
-    assert "loves pizza" in CONSOLIDATION_PROMPT

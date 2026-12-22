@@ -2,6 +2,9 @@
 .github
 .agents
 .codex
+.omx
+.omx-state-locks
+.omx-state-locks.identity.json
 .env
 .env.*
 !.env.example

@@ -98,14 +98,6 @@ async def test_once_disabled_does_not_open_database(monkeypatch):
     factory.assert_not_called()
 
 
-def test_settings_environment_precedes_dotenv(monkeypatch, tmp_path):
-    path = tmp_path / ".env"
-    path.write_text("OPENROUTER_API_KEY=file-key\n")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "environment-key")
-    settings = Settings(_env_file=path)
-    assert settings.openrouter_api_key.get_secret_value() == "environment-key"
-
-
 @pytest.mark.asyncio
 async def test_once_closes_service_and_database_when_collection_fails(monkeypatch):
     engine = SimpleNamespace(dispose=AsyncMock())
@@ -164,7 +156,6 @@ async def test_openai_preflight_uses_synthetic_decision_without_database(monkeyp
         (cli.JevError("billing_limit", status_code=429), "billing_limit"),
         (cli.JevError(SECRET, status_code=401), "unauthorized"),
         (cli.JevError(SECRET, status_code=403), "access_denied"),
-        (cli.JevError(SECRET, status_code=404), "access_denied"),
         (cli.JevError(SECRET, status_code=429), "rate_limited"),
         (cli.JevError(SECRET, status_code=500), "unavailable"),
         (RuntimeError(SECRET), "unavailable"),

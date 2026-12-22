@@ -1,96 +1,64 @@
+from types import SimpleNamespace
+
 import pandas as pd
+import pytest
 
 from news_agent.markets.yahoo import YahooMarketDataProvider
 
 
-class FakeTicker:
-    fast_info = {"last_price": 105.0, "previous_close": 100.0}
-    info = {}
-
-    def __init__(self, symbol: str) -> None:
-        self.symbol = symbol
-
-    def history(self, period: str, interval: str):
-        if interval == "5m":
-            return pd.DataFrame({"Close": [104.0, 105.0]})
-        return pd.DataFrame({"Close": list(range(1, 80))})
-
-
-class DailyOnlyTicker:
-    fast_info = {}
-    info = {}
-
-    def __init__(self, symbol: str) -> None:
-        self.symbol = symbol
-
-    def history(self, period: str, interval: str):
-        if interval == "5m":
-            return pd.DataFrame({"Close": []})
-        return pd.DataFrame({"Close": [10.0, 12.0]})
-
-
-class IntradayWithDailyPreviousTicker:
-    fast_info = {}
-    info = {}
-
-    def __init__(self, symbol: str) -> None:
-        self.symbol = symbol
-
-    def history(self, period: str, interval: str):
-        if interval == "5m":
-            return pd.DataFrame({"Close": [104.0, 105.0]})
-        return pd.DataFrame({"Close": [95.0, 100.0, 105.0]})
-
-
-class InfoChangePercentTicker:
-    fast_info = {"last_price": 105.0}
-    info = {"regularMarketChangePercent": 4.25, "regularMarketPreviousClose": 100.0}
-
-    def __init__(self, symbol: str) -> None:
-        self.symbol = symbol
-
-    def history(self, period: str, interval: str):
-        if interval == "5m":
-            return pd.DataFrame({"Close": [104.0, 105.0]})
-        return pd.DataFrame({"Close": [95.0, 100.0, 105.0]})
-
-
-def test_yahoo_provider_prefers_fast_info_price(monkeypatch) -> None:
-    monkeypatch.setattr("news_agent.markets.yahoo.yf.Ticker", FakeTicker)
+@pytest.mark.parametrize(
+    "fast_info,info,daily,intraday,price,change,trend",
+    [
+        pytest.param(
+            {"last_price": 105.0, "previous_close": 100.0},
+            {},
+            list(range(1, 80)),
+            [103.0, 104.0],
+            105.0,
+            5.0,
+            "uptrend",
+            id="fast-info-price",
+        ),
+        pytest.param(
+            {}, {}, [10.0, 12.0], [], 12.0, 20.0, "insufficient data", id="daily-fallback"
+        ),
+        pytest.param(
+            {},
+            {},
+            [95.0, 100.0, 105.0],
+            [104.0, 106.0],
+            106.0,
+            6.0,
+            "insufficient data",
+            id="intraday-price-daily-previous-close",
+        ),
+        pytest.param(
+            {"last_price": 105.0},
+            {"regularMarketChangePercent": 4.25, "regularMarketPreviousClose": 100.0},
+            [95.0, 100.0, 105.0],
+            [104.0, 105.0],
+            105.0,
+            4.25,
+            "insufficient data",
+            id="quote-change-percent",
+        ),
+    ],
+)
+def test_yahoo_price_and_change_precedence(
+    monkeypatch, fast_info, info, daily, intraday, price, change, trend
+) -> None:
+    ticker = SimpleNamespace(
+        fast_info=fast_info,
+        info=info,
+        history=lambda period, interval: pd.DataFrame(
+            {"Close": intraday if interval == "5m" else daily}
+        ),
+    )
+    monkeypatch.setattr("news_agent.markets.yahoo.yf.Ticker", lambda symbol: ticker)
 
     snapshot = YahooMarketDataProvider().get_snapshot("aapl")
 
     assert snapshot.symbol == "AAPL"
-    assert snapshot.price == 105.0
-    assert snapshot.percent_change == 5.0
-    assert snapshot.indicators["trend"] == "uptrend"
-
-
-def test_yahoo_provider_falls_back_to_daily_history(monkeypatch) -> None:
-    monkeypatch.setattr("news_agent.markets.yahoo.yf.Ticker", DailyOnlyTicker)
-
-    snapshot = YahooMarketDataProvider().get_snapshot("msft")
-
-    assert snapshot.symbol == "MSFT"
-    assert snapshot.price == 12.0
-    assert snapshot.percent_change == 20.0
-
-
-def test_yahoo_provider_intraday_price_compares_to_previous_close(monkeypatch) -> None:
-    monkeypatch.setattr("news_agent.markets.yahoo.yf.Ticker", IntradayWithDailyPreviousTicker)
-
-    snapshot = YahooMarketDataProvider().get_snapshot("nvda")
-
-    assert snapshot.symbol == "NVDA"
-    assert snapshot.price == 105.0
-    assert snapshot.percent_change == 5.0
-
-
-def test_yahoo_provider_prefers_quote_change_percent(monkeypatch) -> None:
-    monkeypatch.setattr("news_agent.markets.yahoo.yf.Ticker", InfoChangePercentTicker)
-
-    snapshot = YahooMarketDataProvider().get_snapshot("goog")
-
-    assert snapshot.symbol == "GOOG"
-    assert snapshot.price == 105.0
-    assert snapshot.percent_change == 4.25
+    assert snapshot.price == price
+    assert snapshot.percent_change == change
+    assert snapshot.indicators["trend"] == trend

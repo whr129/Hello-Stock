@@ -72,7 +72,6 @@ class SupervisorState(TypedDict, total=False):
     command: str
     args: list[str]
     intent: Intent
-    requested_symbols: list[str]
     route: RouteState
     messages: Annotated[list[AnyMessage], add_messages]
     user_context: UserContext

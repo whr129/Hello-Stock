@@ -127,6 +127,7 @@ async def test_budget_reserved_before_each_call_and_missing_cost_charged_conserv
     cases = load_cases(max_cases=2)
     client = SimpleNamespace(assess=AsyncMock(return_value=decision(cost=None)))
     reserve = reservation_usd(cases[0])
+    assert reservation_usd(cases[0], provider="openai") > reserve
     rows, summary = await evaluate_cases(cases, client, max_cost_usd=reserve)
     assert client.assess.await_count == 1
     assert rows[0]["budget_consumed_usd"] == reserve
@@ -215,13 +216,9 @@ def test_openai_gate_rejects_high_accuracy_with_low_urgent_recall():
     assert not metrics["quality_gate_passed"]
 
 
-def test_openai_reservation_uses_provider_rate():
-    case = load_cases()[0]
-    assert reservation_usd(case, provider="openai") > reservation_usd(case, provider="jev")
-
-
-@pytest.mark.parametrize("provider", ["openai", "jev"])
-@pytest.mark.parametrize("environment_key", [None, "environment-key"])
+@pytest.mark.parametrize(
+    ("provider", "environment_key"), [("openai", "environment-key"), ("jev", None)]
+)
 def test_cli_uses_environment_then_cwd_dotenv(
     monkeypatch, tmp_path, capsys, provider, environment_key
 ):

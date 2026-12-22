@@ -102,21 +102,15 @@ def test_vendor_observations_reject_unknown_tickers_and_bad_scores():
     assert len(observations) == 1
     assert observations[0].label == "positive"
     assert observations[0].source_id == "example.com"
-    assert (
-        provider_observations(
-            article(
-                provider="polygon",
-                provider_metadata={"insights": [{"ticker": "ACME", "sentiment": "negative"}]},
-            )
-        )[0].label
-        == "negative"
+    (correction,) = provider_observations(
+        article(
+            revision=2,
+            provider="polygon",
+            provider_metadata={"insights": [{"ticker": "ACME", "sentiment": "negative"}]},
+        )
     )
-
-
-@pytest.mark.parametrize("delivery", ["daily_report", "ignore"])
-def test_host_never_promotes_jev(delivery):
-    result = guard_delivery(decision(delivery=delivery), [article()], config=config(), now=NOW)
-    assert not result.allowed and result.reason == delivery
+    assert correction.label == "negative"
+    assert correction.revision == 2
 
 
 @pytest.mark.parametrize(
@@ -249,17 +243,6 @@ def test_material_revision_bypasses_only_cooldown_after_jev_confirmation():
         material_update=update,
     )
     assert not stale.allowed and stale.reason == "stale_evidence"
-
-
-def test_provider_correction_retains_real_revision_for_sentiment_suppression():
-    observations = provider_observations(
-        article(
-            revision=2,
-            provider="polygon",
-            provider_metadata={"insights": [{"ticker": "ACME", "sentiment": "negative"}]},
-        )
-    )
-    assert observations[0].revision == 2
 
 
 def test_latest_revision_is_formatted_without_mutating_evidence_audit():

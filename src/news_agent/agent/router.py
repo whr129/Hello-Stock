@@ -116,11 +116,16 @@ def route_request(
     command: str = "",
     args: list[str] | None = None,
 ) -> RouteDecision:
-    del command
-    args = args or []
-    if intent in {"sources", "addsource", "removesource"}:
-        return RouteDecision(agents=("news",), capabilities=("source_admin",))
-    if intent in {"sourceconfig", "sourcefields", "sourcetest", "sourcepack"}:
+    del command, args
+    if intent in {
+        "sources",
+        "addsource",
+        "removesource",
+        "sourceconfig",
+        "sourcefields",
+        "sourcetest",
+        "sourcepack",
+    }:
         return RouteDecision(agents=("news",), capabilities=("source_admin",))
     if intent == "refresh":
         return RouteDecision(agents=("news",), capabilities=("scheduler_admin",))

@@ -505,60 +505,34 @@ class MarketAlertService:
                 <= now
                 for row in records
             )
+            blocked = None
             if expired:
-                await repo.fail_decision(
-                    decision_id,
-                    token,
-                    error="evidence_expired",
-                    retry_at=None,
-                    now=now,
-                    status="blocked",
-                    actual_cost_usd=0,
-                )
-                await session.commit()
-                return "expired"
-            if len(json.dumps(payload["state"], ensure_ascii=False)) > 12000:
-                await repo.fail_decision(
-                    decision_id,
-                    token,
-                    error="input_too_large",
-                    retry_at=None,
-                    now=now,
-                    status="blocked",
-                    actual_cost_usd=0,
-                )
-                await session.commit()
-                return "input_too_large"
-            if not self.allowed or not self._has_decision_key:
-                await repo.fail_decision(
-                    decision_id,
-                    token,
-                    error="capability_unavailable",
-                    retry_at=None,
-                    now=now,
-                    status="blocked",
-                    actual_cost_usd=0,
-                )
-                await session.commit()
-                return "unavailable"
-            if not await repo.reserve_budget(
+                blocked = ("evidence_expired", "expired")
+            elif len(json.dumps(payload["state"], ensure_ascii=False)) > 12000:
+                blocked = ("input_too_large", "input_too_large")
+            elif not self.allowed or not self._has_decision_key:
+                blocked = ("capability_unavailable", "unavailable")
+            elif not await repo.reserve_budget(
                 decision_id,
                 token,
                 amount_usd=self._reservation(payload),
                 monthly_limit_usd=self.settings.jev_monthly_budget_usd,
                 now=now,
             ):
+                blocked = ("budget_exhausted", "budget_exhausted")
+            if blocked is not None:
+                error, outcome = blocked
                 await repo.fail_decision(
                     decision_id,
                     token,
-                    error="budget_exhausted",
+                    error=error,
                     retry_at=None,
                     now=now,
                     status="blocked",
                     actual_cost_usd=0,
                 )
                 await session.commit()
-                return "budget_exhausted"
+                return outcome
             await session.commit()
         context = self.executor.context(
             principal="market-alert-service", allowed_capabilities=self.allowed, as_of=now

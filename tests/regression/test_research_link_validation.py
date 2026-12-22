@@ -4,59 +4,64 @@ from news_agent.research.link_validation import validate_candidate_links
 from news_agent.research.schemas import CandidateExplanation
 
 
-@pytest.mark.asyncio
 async def test_validate_candidate_links_marks_available_urls() -> None:
-    explanations = [
-        CandidateExplanation(
-            ticker="NVDA",
-            theme="AI infrastructure",
-            rank=1,
-            total_score=86,
-            components={},
-            evidence=[
-                {"article_url": "https://example.com/nvda", "source_name": "Nvidia"},
-                {"article_url": "https://example.com/msft", "source_name": "Microsoft"},
-            ],
-            weak_evidence=[],
-            evidence_strength="strong",
-            distinct_source_count=2,
-            linked_source_count=2,
-            max_trust_score=0.9,
-        )
-    ]
+    candidate = CandidateExplanation(
+        ticker="NVDA",
+        theme="AI infrastructure",
+        rank=1,
+        total_score=86,
+        components={},
+        evidence=[
+            {"article_url": "https://example.com/nvda", "source_name": "Nvidia"},
+            {"article_url": "https://example.com/msft", "source_name": "Microsoft"},
+        ],
+        weak_evidence=[],
+        evidence_strength="strong",
+    )
 
-    checked = await validate_candidate_links(explanations, checker=lambda url: True)
+    (checked,) = await validate_candidate_links([candidate], checker=lambda url: True)
 
-    assert checked[0].linked_source_count == 2
-    assert checked[0].evidence_strength == "strong"
-    assert {item["article_url_status"] for item in checked[0].evidence} == {"available"}
-    assert {item["link_status"] for item in checked[0].evidence} == {"available"}
-    assert all(item["link_checked_at"] for item in checked[0].evidence)
+    assert checked.linked_source_count == 2
+    assert checked.evidence_strength == "strong"
+    assert all(item["link_checked_at"] for item in checked.evidence)
 
 
-@pytest.mark.asyncio
-async def test_validate_candidate_links_downgrades_failed_links() -> None:
-    explanations = [
-        CandidateExplanation(
-            ticker="MU",
-            theme="memory chips",
-            rank=1,
-            total_score=78,
-            components={},
-            evidence=[
-                {"article_url": "https://example.com/hbm", "source_name": "Example Markets"}
-            ],
-            weak_evidence=[],
-            evidence_strength="developing",
-            distinct_source_count=1,
-            linked_source_count=1,
-            max_trust_score=0.8,
-        )
-    ]
+@pytest.mark.parametrize(
+    ("trust", "source", "available", "expected"),
+    [
+        ("0.95", "official", True, "strong"),
+        ("0.949", "official", True, "developing"),
+        ("invalid", "official", True, "developing"),
+        ("0.99", "commentary", True, "developing"),
+        ("0.99", "official", False, "weak"),
+    ],
+)
+async def test_single_direct_source_retains_trust_and_availability_gates(
+    trust,
+    source,
+    available,
+    expected,
+) -> None:
+    candidate = CandidateExplanation(
+        ticker="NVDA",
+        theme=None,
+        rank=1,
+        total_score=80,
+        components={},
+        evidence=[
+            {
+                "article_url": "https://example.com/report",
+                "source_family": source,
+                "trust_score": trust,
+            }
+        ],
+        weak_evidence=[],
+        evidence_strength="strong",
+    )
 
-    checked = await validate_candidate_links(explanations, checker=lambda url: False)
+    (checked,) = await validate_candidate_links([candidate], checker=lambda url: available)
 
-    assert checked[0].linked_source_count == 0
-    assert checked[0].evidence_strength == "weak"
-    assert checked[0].evidence[0]["article_url_status"] == "unavailable"
-    assert checked[0].evidence[0]["link_status"] == "unavailable"
+    status = "available" if available else "unavailable"
+    assert checked.evidence[0]["article_url_status"] == checked.evidence[0]["link_status"] == status
+    assert checked.linked_source_count == int(available)
+    assert checked.evidence_strength == expected

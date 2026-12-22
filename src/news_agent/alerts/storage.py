@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, TypeVar
 from uuid import uuid4
 
 from sqlalchemy import (
@@ -180,7 +180,10 @@ def _amount(value: Decimal | float | str) -> Decimal:
     return amount.quantize(Decimal("0.000000000001"))
 
 
-def _assert_claim(item: Any, token: str, now: datetime, status: str) -> None:
+Claim = TypeVar("Claim", MarketAlertDecision, MarketAlertDelivery)
+
+
+def _owned_claim(item: Claim | None, token: str, now: datetime, status: str) -> Claim:
     if (
         item is None
         or item.status != status
@@ -189,6 +192,7 @@ def _assert_claim(item: Any, token: str, now: datetime, status: str) -> None:
         or item.lease_expires_at <= now
     ):
         raise StaleClaimError("Alert claim is no longer owned by this worker")
+    return item
 
 
 class AlertRepository:
@@ -317,14 +321,17 @@ class AlertRepository:
         await self.session.flush()
         return item
 
-    async def _decision(self, decision_id: int) -> MarketAlertDecision | None:
-        return (
+    async def _decision(
+        self, decision_id: int, lease_token: str, now: datetime
+    ) -> MarketAlertDecision:
+        item = (
             await self.session.execute(
                 select(MarketAlertDecision)
                 .where(MarketAlertDecision.id == decision_id)
                 .with_for_update()
             )
         ).scalar_one_or_none()
+        return _owned_claim(item, lease_token, now, "assessing")
 
     async def _budget(self, month: str, now: datetime) -> MarketAlertBudget:
         await self.session.execute(
@@ -350,8 +357,7 @@ class AlertRepository:
         amount, limit = _amount(amount_usd), _amount(monthly_limit_usd)
         if amount <= ZERO:
             raise ValueError("A positive reservation is required")
-        item = await self._decision(decision_id)
-        _assert_claim(item, lease_token, now, "assessing")
+        item = await self._decision(decision_id, lease_token, now)
         if item.reserved_usd > ZERO:
             return item.reserved_usd == amount
         month = now.astimezone(UTC).strftime("%Y-%m")
@@ -406,8 +412,7 @@ class AlertRepository:
             chunks = list(delivery.chunks or (delivery.message_text,))
             if not all(isinstance(chunk, str) and chunk for chunk in chunks):
                 raise ValueError("Alert chunks must be nonempty text")
-        item = await self._decision(decision_id)
-        _assert_claim(item, lease_token, now, "assessing")
+        item = await self._decision(decision_id, lease_token, now)
         await self._settle(item, actual_cost_usd, now)
         item.result = dict(result)
         item.delivery_choice = delivery_choice
@@ -453,8 +458,7 @@ class AlertRepository:
     ) -> MarketAlertDecision:
         if status not in {"failed", "blocked"}:
             raise ValueError("Invalid failed decision status")
-        item = await self._decision(decision_id)
-        _assert_claim(item, lease_token, now, "assessing")
+        item = await self._decision(decision_id, lease_token, now)
         await self._settle(item, actual_cost_usd, now)
         item.status = status
         item.last_error = error
@@ -493,14 +497,17 @@ class AlertRepository:
         await self.session.flush()
         return item
 
-    async def _delivery(self, delivery_id: int) -> MarketAlertDelivery | None:
-        return (
+    async def _delivery(
+        self, delivery_id: int, lease_token: str, now: datetime
+    ) -> MarketAlertDelivery:
+        item = (
             await self.session.execute(
                 select(MarketAlertDelivery)
                 .where(MarketAlertDelivery.id == delivery_id)
                 .with_for_update()
             )
         ).scalar_one_or_none()
+        return _owned_claim(item, lease_token, now, "sending")
 
     async def checkpoint_chunk(
         self,
@@ -511,8 +518,7 @@ class AlertRepository:
         *,
         now: datetime,
     ) -> MarketAlertDelivery:
-        item = await self._delivery(delivery_id)
-        _assert_claim(item, lease_token, now, "sending")
+        item = await self._delivery(delivery_id, lease_token, now)
         if chunk_index < item.chunks_sent:
             if chunk_index >= 0 and item.message_ids[chunk_index] == message_id:
                 return item
@@ -536,8 +542,7 @@ class AlertRepository:
     ) -> MarketAlertDelivery:
         if status not in {"delivered", "failed", "unknown", "expired"}:
             raise ValueError("Invalid terminal delivery status")
-        item = await self._delivery(delivery_id)
-        _assert_claim(item, lease_token, now, "sending")
+        item = await self._delivery(delivery_id, lease_token, now)
         if status == "delivered" and item.chunks_sent != len(item.chunks):
             raise ValueError("Cannot complete an alert before every chunk is checkpointed")
         item.status = status

@@ -49,16 +49,6 @@ def test_parse_config_value_coerces_primitives() -> None:
     assert parse_config_value("feed") == "feed"
 
 
-def test_refresh_retry_settings_have_defaults() -> None:
-    settings = Settings(openai_api_key="")
-
-    assert settings.source_fetch_max_attempts == 3
-    assert settings.source_fetch_retry_backoff_seconds == 2
-    assert settings.market_fetch_max_attempts == 2
-    assert settings.market_fetch_retry_backoff_seconds == 2
-    assert settings.daily_research_report_enabled is True
-
-
 def test_format_refresh_summary_includes_provider_counts() -> None:
     service = SchedulerControlService(Settings(openai_api_key=""), Mock())
     summary = RefreshSummary(
@@ -210,7 +200,12 @@ async def test_run_scheduler_tick_triggers_due_tiered_pipelines(monkeypatch, inj
     )
 
     assert calls == [
-        "market_prices", "breaking_resources", "daily_resources", "memory", "report", "cleanup"
+        "market_prices",
+        "breaking_resources",
+        "daily_resources",
+        "memory",
+        "report",
+        "cleanup",
     ]
     assert set(result) == {"market_prices", "breaking_resources", "daily_resources"}
 

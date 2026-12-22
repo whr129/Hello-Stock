@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.app.state import Capability, SupervisorState, UserContext
 from news_agent.domains.news.subagent import NewsSubagent
-from news_agent.harness.contracts import CapabilitySpec, Contract, RunContext
+from news_agent.harness.contracts import CapabilitySpec, Contract, Effect, RunContext
 from news_agent.memory.embeddings import EmbeddingService
 from news_agent.search.service import GeneralSearchService
 from news_agent.settings import Settings
@@ -23,10 +23,10 @@ ToolExecutor = Callable[..., Awaitable[str]]
 class Tool:
     name: str
     description: str
-    parameters: dict[str, Any]
+    parameters: dict[str, Any] | None
     execute: ToolExecutor
     input_model: type[BaseModel] | None = None
-    effect: str = "read"
+    effect: Effect = "read"
 
 
 class QueryArguments(Contract):
@@ -94,11 +94,7 @@ def build_main_tools(
                 "Answer a general question using live web search with cited sources. "
                 "Use for anything not covered by stored market data."
             ),
-            parameters={
-                "type": "object",
-                "properties": {"query": {"type": "string", "description": "The web query."}},
-                "required": ["query"],
-            },
+            parameters=None,
             execute=_web_search_execute(search_service),
             input_model=QueryArguments,
         ),
@@ -108,14 +104,7 @@ def build_main_tools(
                 "Run stored market research for tickers and themes, including signals, "
                 "evidence, and company web research."
             ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string", "description": "The research question."},
-                    "tickers": {"type": "array", "items": {"type": "string"}},
-                },
-                "required": ["query"],
-            },
+            parameters=None,
             execute=_research_execute(research_agent),
             input_model=ResearchArguments,
             effect="cache",
@@ -123,24 +112,14 @@ def build_main_tools(
         "runtime_agent": Tool(
             name="runtime_agent",
             description="Inspect bot runtime state: pipeline runs, jobs, traces, and alerts.",
-            parameters={
-                "type": "object",
-                "properties": {"query": {"type": "string", "description": "What to inspect."}},
-                "required": ["query"],
-            },
+            parameters=None,
             execute=_runtime_execute(runtime_agent),
             input_model=QueryArguments,
         ),
         "news_admin": Tool(
             name="news_admin",
             description="Manage news sources, pipeline refreshes, and stored memory.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "request": {"type": "string", "description": "The administration request."}
-                },
-                "required": ["request"],
-            },
+            parameters=None,
             execute=_news_admin_execute(news_admin),
             input_model=AdminArguments,
             effect="write",
@@ -148,11 +127,7 @@ def build_main_tools(
         "memory_search": Tool(
             name="memory_search",
             description="Search the user's stored long-term memory.",
-            parameters={
-                "type": "object",
-                "properties": {"query": {"type": "string", "description": "What to recall."}},
-                "required": ["query"],
-            },
+            parameters=None,
             execute=_memory_search_execute(session_factory, embedding_service, settings),
             input_model=QueryArguments,
         ),

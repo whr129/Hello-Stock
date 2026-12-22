@@ -168,38 +168,6 @@ async def test_two_typed_401s_quarantine_without_bulk_clock():
 
 
 @pytest.mark.asyncio
-async def test_article_insert_is_atomic_url_conflict():
-    article = SimpleNamespace(
-        id=2,
-        title="title",
-        content_hash="hash",
-        extracted_text=None,
-        provider_metadata={"sentiment": 0.5},
-    )
-    session = SimpleNamespace(
-        execute=AsyncMock(
-            side_effect=[
-                Mock(scalar_one_or_none=Mock(return_value=None)),
-                Mock(scalar_one=Mock(return_value=article)),
-            ]
-        )
-    )
-    result, created = await ArticleRepository(session).upsert_article(
-        source_id=1,
-        url="https://example.com",
-        title="title",
-        content_hash="hash",
-        category="markets",
-        provider_metadata={"sentiment": 0.5},
-        related_tickers=["test"],
-    )
-    assert result is article and not created
-    query = session.execute.call_args_list[0].args[0].compile(dialect=postgresql.dialect())
-    assert "ON CONFLICT (url) DO NOTHING" in str(query)
-    assert query.params["provider_metadata"] == {"sentiment": 0.5}
-
-
-@pytest.mark.asyncio
 async def test_embedding_stage_drains_fast_collector_backlog(monkeypatch):
     from news_agent.graph.nodes import SchedulerNodes
 

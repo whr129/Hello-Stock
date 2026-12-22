@@ -1,10 +1,12 @@
+from dataclasses import replace
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
+from news_agent.research import agents
 from news_agent.research.reporting import (
     GUARDRAIL_TEXT,
     format_candidates,
     format_signal,
-    format_source_health,
 )
 from news_agent.research.schemas import (
     CandidateExplanation,
@@ -13,6 +15,7 @@ from news_agent.research.schemas import (
     ResearchFinancialFact,
     ResearchWebEvidence,
 )
+from news_agent.settings import Settings
 from news_agent.storage.models import Source
 
 
@@ -40,7 +43,7 @@ def test_candidate_report_includes_components_evidence_and_guardrail() -> None:
     assert GUARDRAIL_TEXT in text
 
 
-def test_candidate_report_includes_validated_source_links_when_available() -> None:
+def test_candidate_report_shows_validated_sources_up_to_configured_limit() -> None:
     text = format_candidates(
         [
             CandidateExplanation(
@@ -58,37 +61,6 @@ def test_candidate_report_includes_validated_source_links_when_available() -> No
                         "published_at": "2026-05-23T12:00:00+00:00",
                         "evidence_text": "HBM demand coverage accelerated.",
                         "trust_score": 0.8,
-                    }
-                ],
-                weak_evidence=[],
-                evidence_strength="developing",
-                distinct_source_count=1,
-                linked_source_count=1,
-                max_trust_score=0.8,
-            )
-        ]
-    )
-
-    assert "HBM demand accelerates - Example Markets, 2026-05-23" in text
-    assert "https://example.com/hbm" in text
-    assert "Why it matters:" in text
-    assert "HBM demand coverage accelerated." in text
-
-
-def test_candidate_report_respects_configured_evidence_limit() -> None:
-    text = format_candidates(
-        [
-            CandidateExplanation(
-                ticker="NVDA",
-                theme="AI infrastructure",
-                rank=1,
-                total_score=90,
-                components={},
-                evidence=[
-                    {
-                        "article_title": "First source",
-                        "article_url": "https://example.com/1",
-                        "article_url_status": "available",
                     },
                     {
                         "article_title": "Second source",
@@ -97,13 +69,21 @@ def test_candidate_report_respects_configured_evidence_limit() -> None:
                     },
                 ],
                 weak_evidence=[],
+                evidence_strength="strong",
+                distinct_source_count=2,
+                linked_source_count=2,
+                max_trust_score=0.8,
             )
         ],
         max_evidence_items=1,
     )
 
-    assert "First source" in text
+    assert "HBM demand accelerates - Example Markets, 2026-05-23" in text
+    assert "https://example.com/hbm" in text
+    assert "Why it matters:" in text
+    assert "HBM demand coverage accelerated." in text
     assert "Second source" not in text
+    assert "https://example.com/2" not in text
 
 
 def test_candidate_report_does_not_print_unchecked_or_failed_urls_as_links() -> None:
@@ -140,54 +120,24 @@ def test_candidate_report_does_not_print_unchecked_or_failed_urls_as_links() -> 
     assert text.count("Why it matters:") == 2
 
 
-def test_signal_report_includes_weak_evidence_and_guardrail() -> None:
-    text = format_signal(
-        [
-            CandidateExplanation(
-                ticker="MU",
-                theme=None,
-                rank=2,
-                total_score=60,
-                components={"mention_velocity": 70},
-                evidence=[],
-                weak_evidence=["source diversity is limited"],
-            )
-        ],
-        "MU",
+def test_signal_report_shows_movement_and_warns_about_weak_evidence() -> None:
+    current = CandidateExplanation(
+        ticker="MU",
+        theme=None,
+        rank=2,
+        total_score=60,
+        components={"mention_velocity": 70},
+        evidence=[],
+        weak_evidence=["source diversity is limited"],
     )
 
+    text = format_signal([current, replace(current, total_score=50)], "MU")
+
     assert "MU signal explanation" in text
+    assert "Score movement: up 10 points" in text
     assert "Evidence chain: not enough stored evidence yet." in text
     assert "source diversity is limited" in text
     assert GUARDRAIL_TEXT in text
-
-
-def test_signal_report_includes_score_movement() -> None:
-    text = format_signal(
-        [
-            CandidateExplanation(
-                ticker="NVDA",
-                theme="AI infrastructure",
-                rank=1,
-                total_score=80,
-                components={},
-                evidence=[],
-                weak_evidence=[],
-            ),
-            CandidateExplanation(
-                ticker="NVDA",
-                theme="AI infrastructure",
-                rank=1,
-                total_score=70,
-                components={},
-                evidence=[],
-                weak_evidence=[],
-            ),
-        ],
-        "NVDA",
-    )
-
-    assert "Score movement: up 10 points" in text
 
 
 def test_candidate_report_adds_cited_live_research_without_changing_score() -> None:
@@ -251,7 +201,7 @@ def test_candidate_report_adds_cited_live_research_without_changing_score() -> N
     assert "Research priority:" in text
 
 
-def test_source_health_report_lists_status_and_score() -> None:
+async def test_source_health_report_lists_status_and_score(monkeypatch) -> None:
     source = Source(
         name="Example Feed",
         provider="rss",
@@ -261,7 +211,12 @@ def test_source_health_report_lists_status_and_score() -> None:
         config={"source_health": {"fetched": 10, "accepted": 8, "saved": 5}},
     )
 
-    text = format_source_health([source])
+    monkeypatch.setattr(agents.SourceRepository, "list_all", AsyncMock(return_value=[source]))
+    agent = agents.ResearchSubagent(AsyncMock, Settings(openai_api_key=""))
+    result = await agent.run({"command": "/sourcehealth", "message_text": "/sourcehealth"})
+
+    assert result["metadata"]["plan"] == "source_health"
+    text = result["response"]
 
     assert "Research source health" in text
     assert "Example Feed" in text

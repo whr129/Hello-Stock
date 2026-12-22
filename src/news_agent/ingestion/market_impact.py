@@ -206,16 +206,6 @@ class MarketImpactClassifier:
         )
 
 
-DEFAULT_ALLOWED_CATEGORIES = (
-    "tech,macro,policy,regulatory,earnings,filings,finance,markets"
-)
-DEFAULT_MARKET_IMPACT_KEYWORDS = (
-    "AI,semiconductor,semiconductors,rates,CPI,tariff,tariffs,sanction,sanctions,"
-    "earnings,M&A,guidance,capex,"
-    "regulation,acquisition,merger,antitrust,bank,bond,company,economy,export control,"
-    "fed,filing,forecast,inflation,IPO,market,nasdaq,profit,revenue,sales,shares,stock,"
-    "treasury"
-)
 def _parse_csv(value: str) -> frozenset[str]:
     return frozenset(item.strip().lower() for item in value.split(",") if item.strip())
 
