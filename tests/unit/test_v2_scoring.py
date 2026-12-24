@@ -229,3 +229,15 @@ def test_unassessed_direct_events_remain_visible_without_breadth_or_materiality(
     assert industries[0]["breadth"] is None
     assert industries[0]["highest_materiality"] is None
     assert industries[0]["affected"] == 0
+
+
+def test_theme_growth_requires_two_complete_windows_and_nonzero_baseline():
+    from datetime import UTC, datetime, timedelta
+
+    from news_agent.v2.projection import theme_growth
+
+    now = datetime.now(UTC)
+    times = [now - timedelta(hours=n) for n in range(335,0,-1)]
+    assert theme_growth(3,2,times,now) == (0.5,None)
+    assert theme_growth(3,0,times,now) == (None,"no_prior_events")
+    assert theme_growth(3,2,times[2:],now)[0] is None

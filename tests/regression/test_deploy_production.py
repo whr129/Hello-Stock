@@ -18,14 +18,21 @@ case "$*" in
   'image inspect --format '*) echo "$RELEASE_SHA";;
   *' ps -q '*)
     service=${*: -1}
+    if [[ $service == research-mcp && ! -f $HOME/mcp ]]; then exit 0; fi
     if [[ $service == postgres || -f $HOME/active ]]; then echo "$service-id"; fi;;
   *' ps -aq '*) echo stopped;;
+  *' config --services') printf 'bot\nscheduler\nresearch-mcp\n';;
   *'.Config.Image'*)
     if [[ -f "$HOME/started" ]]; then echo "$NEWS_AGENT_IMAGE"; else echo "$PREVIOUS"; fi;;
   *'.State.Health'*) echo healthy;;
   *'.State.ExitCode'*) echo 0;;
   *'.State.Status'*)
-    if [[ $mode == startup && $* == *scheduler-id ]]; then echo exited; else echo running; fi;;
+    if [[ $mode == startup && $* == *scheduler-id ||
+          $mode == mcp-startup && $* == *research-mcp-id ]]; then
+      echo exited
+    else
+      echo running
+    fi;;
   *'.Mounts'*) echo prod-data;;
   *' stop --timeout '*) rm -f "$HOME/active";;
   *'pg_dump '*) echo testdump;;
@@ -140,3 +147,48 @@ def test_bootstrap_requires_prepared_database_without_a_previous_pair(deployment
     result = run(deployment)
     assert result.returncode == 0, result.stderr
     assert not (deployment / "news-agent/releases").exists()
+
+
+def test_active_mcp_is_promoted_checked_and_rolled_back(deployment):
+    (deployment / "mcp").touch()
+    (deployment / "news-agent/.env.mcp").write_text("V2_MCP_TOKEN=test-token\n")
+    result = run(deployment)
+    assert result.returncode == 0, result.stderr
+    calls = (deployment / "commands").read_text()
+    assert "--force-recreate bot scheduler research-mcp" in calls
+    assert "--timeout 180 bot scheduler research-mcp" in calls
+    assert "news_agent.v2.reads get_market_changes" in calls
+    root = deployment / "news-agent"
+    assert f"NEWS_AGENT_IMAGE={IMAGE}\n" in (root / ".env").read_text()
+    bundle, = (root / "releases").glob("release.*")
+    assert (bundle / "services").read_text().strip() == "bot scheduler research-mcp"
+    result = run(deployment, "rollback", bundle.name)
+    assert result.returncode == 0, result.stderr
+    assert f"NEWS_AGENT_IMAGE={PREVIOUS}\n" in (root / ".env").read_text()
+
+
+def test_rollback_rejects_changed_private_settings(deployment):
+    assert run(deployment).returncode == 0
+    root = deployment / "news-agent"
+    bundle, = (root / "releases").glob("release.*")
+    with (root / ".env").open("a") as handle:
+        handle.write("CHANGED_POLICY=true\n")
+    assert run(deployment, "rollback", bundle.name).returncode != 0
+    assert (deployment / "active").exists()
+
+
+def test_failed_mcp_start_stops_the_full_release(deployment, monkeypatch):
+    (deployment / "mcp").touch()
+    (deployment / "news-agent/.env.mcp").write_text("V2_MCP_TOKEN=test-token\n")
+    result = run(deployment, mode="mcp-startup")
+    assert result.returncode != 0
+    assert not (deployment / "active").exists()
+    assert "NEWS_AGENT_IMAGE=" not in (deployment / "news-agent/.env").read_text()
+    bundle, = (deployment / "news-agent/releases").glob("release.*")
+    monkeypatch.delenv("NEWS_AGENT_IMAGE")
+    result = run(deployment, "rollback", bundle.name)
+    assert result.returncode == 0, result.stderr
+    assert (deployment / "image").read_text().strip() == PREVIOUS
+    assert (deployment / "commands").read_text().count(
+        "--force-recreate bot scheduler research-mcp"
+    ) == 2

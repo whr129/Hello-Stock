@@ -569,3 +569,11 @@ async def test_preflight_rejections_commit_without_reserving_or_calling_provider
         "status": "blocked",
         "actual_cost_usd": 0,
     }
+
+
+def test_publication_time_repair_never_enters_paid_alert_intake():
+    service = object.__new__(MarketAlertService)
+    source = SimpleNamespace(owner_user_id=None, enabled=True)
+    article = SimpleNamespace(published_at=NOW,
+                              provider_metadata={"publication_time_recovered": True})
+    assert service._evidence(article, source) is None

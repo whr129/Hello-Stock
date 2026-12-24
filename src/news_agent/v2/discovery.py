@@ -138,6 +138,7 @@ async def discover_themes(session, *, now: datetime | None = None, mode: str = "
         await session.scalars(
             evidence_query(now)
             .where(
+                Source.config["discovery_enabled"].as_boolean().is_(True),
                 MarketObservation.observed_at >= now - timedelta(hours=48),
                 MarketObservation.metadata_json["historical_partial"].as_boolean().is_not(True),
             )

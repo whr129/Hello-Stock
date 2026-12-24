@@ -217,6 +217,8 @@ async def test_projection_freezes_cutoff_and_concurrent_publication(sessions):  
         original = run.payload
         event = next(e for e in original["events"] if e["event_id"] == ids[0])
         assert event["materiality"] == 2.5
+        assert event["review_eligible"] is True
+        assert event["assessment_known_at"] and event["assessment_cost_usd"] >= 0
         assert original["coverage"]["gaps"]  # Four unconfigured feeds cannot imply full coverage.
     async with sessions.begin() as session:
         session.add(
@@ -270,3 +272,41 @@ async def test_historical_events_are_not_scored_or_published_and_unassessed_live
         industry = next(g for g in run.payload["industries"] if g["industry"] == "Test")
         assert company in industry["companies"]
         assert industry["breadth"] is None
+
+
+@pytest.mark.asyncio
+async def test_versioned_theme_requires_live_evidence_and_separates_exposure(sessions):  # noqa: F811
+    from news_agent.v2.models import Theme
+    from news_agent.v2.theme_review import review, search
+
+    ids, now, issuer = await seed(sessions)
+    async with sessions.begin() as session:
+        observation = await session.scalar(
+            select(EventEvidence.observation_id).where(EventEvidence.event_revision_id == ids[1])
+        )
+        session.add(Theme(id=issuer, version=1, name="Earnings", definition="Review", known_at=now))
+        await session.flush()
+        row = await session.get(MarketObservation, observation)
+        row.embedding = [1.0] + [0.0] * 1535
+        row.embedding_model = "test"
+        row.metadata_json = {**row.metadata_json, "embedding_at": now.isoformat()}
+        await session.flush()
+        matches = await search(session, "earnings", observation, now)
+        assert any(r["observation"] == observation for r in matches)
+        with pytest.raises(ValueError, match="current roster"):
+            await review(
+                session, issuer, 1, [observation], exposure={observation: "unverified"}, now=now
+            )
+        approved = await review(
+            session, issuer, 1, [observation], exposure={observation: issuer}, now=now
+        )
+        assert approved["version"] == 2
+        with pytest.raises(ValueError, match="latest"):
+            await review(session, issuer, 1, [observation], exposure={}, now=now)
+    run_id = await publish_projection(sessions, cutoff=datetime.now(UTC))
+    async with sessions() as session:
+        run = await session.get(ProjectionRun, run_id)
+        theme = next(t for t in run.payload["themes"] if t["theme_id"] == issuer)
+        assert theme["current_events"] == 1 and theme["growth"] is None
+        assert theme["inferred_exposure"][0]["issuer_id"] == issuer
+        assert all(c["materiality"] is None for c in run.payload["companies"])

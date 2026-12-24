@@ -42,22 +42,15 @@ def test_default_source_pack_parses_and_has_required_fields() -> None:
 
     assert {
         "macro",
-        "filings",
         "policy",
         "regulatory",
         "energy",
         "commodities",
-        "company_ir",
         "market_news",
     }.issubset(categories)
 
-    company_sources = [
-        source
-        for source in sources
-        if source.get("category") == "company_ir"
-        and (source.get("config") or {}).get("pipeline_tier") == "breaking_resources"
-    ]
-    assert len(company_sources) >= 50
+    assert all("sec.gov" not in row.get("feed_url", "") for row in sources)
+    assert any(row["config"]["pipeline_tier"] == "breaking_resources" for row in sources)
     assert any(
         (source.get("config") or {}).get("pipeline_tier") == "daily_resources"
         for source in sources

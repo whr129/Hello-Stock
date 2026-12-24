@@ -3,7 +3,7 @@
 This document preserves the application behavior at revision
 [`99a66f8`](https://github.com/whr129/Hello-Stock/tree/99a66f863d725d97c9b6e62fce2f9ee39f051151),
 the baseline for the v2 migration. Defaults below describe that release. Consult the current [architecture](architecture.md),
-[migration checklist](../reports/hello-stock-migration.html) and [deployment guide](ci-cd.md)
+[migration checklist](../reports/hello-stock-architecture.html#release) and [deployment guide](ci-cd.md)
 for subsequent implementation and operating steps.
 
 ```mermaid

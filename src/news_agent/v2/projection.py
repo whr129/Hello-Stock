@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.storage.models import Source
-from news_agent.v2.eligibility import FEEDS, approved_source, review_eligibility
+from news_agent.v2.eligibility import PILOT_FEEDS, approved_source, review_eligibility
 from news_agent.v2.models import (
     EventAssessment,
     EventEvidence,
@@ -210,7 +210,9 @@ async def _publish_projection(
             )
         )
         kinds = {approved_source(s) for s in sources}
-        gaps = ["missing_approved_feed:" + k for k in FEEDS if k not in kinds]
+        gaps = ["missing_approved_feed:" + k for k in PILOT_FEEDS if k not in kinds]
+        if not any(k and k not in PILOT_FEEDS for k in kinds):
+            gaps.append("company_feed_unavailable")
         for source in sources:
             if approved_source(source):
                 interval = 3600  # Required feeds must have succeeded within two scheduler hours.
@@ -262,18 +264,20 @@ async def _publish_projection(
             if not linked:
                 continue
             evidence_ids = {o.id for o, _ in linked}
-            issuers = (
-                set(
-                    await session.scalars(
-                        select(EventIssuer.issuer_id).where(
-                            EventIssuer.event_revision_id == event.id,
-                            EventIssuer.relationship == "direct",
-                            EventIssuer.observation_id.in_(evidence_ids),
-                        )
+            relations = (
+                await session.execute(
+                    select(EventIssuer.observation_id, EventIssuer.issuer_id).where(
+                        EventIssuer.event_revision_id == event.id,
+                        EventIssuer.relationship == "direct",
+                        EventIssuer.observation_id.in_(evidence_ids),
                     )
                 )
-                & member_ids
-            )
+            ).all()
+            direct = defaultdict(set)
+            for observation_id, issuer_id in relations:
+                if issuer_id in member_ids:
+                    direct[observation_id].add(issuer_id)
+            issuers = {issuer for ids in direct.values() for issuer in ids}
             assessment = await session.scalar(
                 select(EventAssessment)
                 .where(
@@ -300,12 +304,12 @@ async def _publish_projection(
                     source,
                     o,
                     member_issuer_ids=member_ids,
-                    direct_issuer_ids=issuers,
+                    direct_issuer_ids=direct[o.id],
                     now=cutoff,
                 ).eligible
                 for o, source in linked
             )
-            if assessment is None:
+            if assessment is None and event.status == "active":
                 unchecked.update(issuers)
                 if qualifies and not issuers:
                     gaps.append("unscored_macro:" + str(event.id))
@@ -335,6 +339,9 @@ async def _publish_projection(
                 "materiality": float(assessment.materiality)
                 if assessment and assessment.materiality is not None
                 else None,
+                "review_eligible": qualifies,
+                "assessment_known_at": assessment.assessed_at.isoformat() if assessment else None,
+                "assessment_cost_usd": float(assessment.cost_usd) if assessment else None,
                 "assessment_id": assessment.id if assessment else None,
                 "score_drivers": {
                     "formula": "sum(level * probability), levels 0 through 3",
@@ -392,7 +399,7 @@ async def _publish_projection(
                     payload=item,
                 )
             )
-        themes = await _theme_snapshots(session, run.id, cutoff)
+        themes = await _theme_snapshots(session, run, cutoff)
         run.payload = {
             "run_id": run.id,
             "as_of": cutoff.isoformat(),
@@ -408,7 +415,17 @@ async def _publish_projection(
         return run.id
 
 
-async def _theme_snapshots(session: Any, run_id: int, cutoff: datetime) -> list[dict]:
+def theme_growth(current: int, prior: int, cutoffs: list[datetime], cutoff: datetime):
+    start = cutoff - timedelta(days=14)
+    checkpoints = [start, *cutoffs, cutoff]
+    if any(b - a > timedelta(hours=2) for a, b in zip(checkpoints, checkpoints[1:], strict=False)):
+        return None, "historical_source_coverage_unavailable"
+    if not prior:
+        return None, "no_prior_events"
+    return (current - prior) / prior, None
+
+
+async def _theme_snapshots(session: Any, run: ProjectionRun, cutoff: datetime) -> list[dict]:
     themes = list(
         await session.scalars(
             select(Theme)
@@ -419,25 +436,19 @@ async def _theme_snapshots(session: Any, run_id: int, cutoff: datetime) -> list[
             .order_by(Theme.id, Theme.version.desc())
         )
     )
-    latest_events = list(
-        await session.scalars(
-            select(EventRevision)
+    result = []
+    for theme in themes:
+        if theme.status not in {"emerging", "active", "cooling"}:
+            continue
+        latest = (
+            select(EventRevision.id)
             .where(
                 EventRevision.known_at <= cutoff,
                 EventRevision.payload["historical_partial"].as_boolean().is_not(True),
             )
             .distinct(EventRevision.event_key)
-            .order_by(
-                EventRevision.event_key,
-                EventRevision.revision.desc(),
-            )
+            .order_by(EventRevision.event_key, EventRevision.revision.desc())
         )
-    )
-    active_keys = {event.event_key for event in latest_events if event.status == "active"}
-    result = []
-    for theme in themes:
-        if theme.status not in {"emerging", "active", "cooling"}:
-            continue
         rows = (
             await session.execute(
                 select(
@@ -458,6 +469,7 @@ async def _theme_snapshots(session: Any, run_id: int, cutoff: datetime) -> list[
                 .where(
                     ThemeEvent.theme_id == theme.id,
                     ThemeEvent.theme_version == theme.version,
+                    EventRevision.id.in_(latest),
                     EventRevision.known_at <= cutoff,
                     MarketObservation.observed_at <= cutoff,
                     MarketObservation.public.is_(True),
@@ -470,8 +482,6 @@ async def _theme_snapshots(session: Any, run_id: int, cutoff: datetime) -> list[
         ).all()
         first: dict[str, datetime] = {}
         for key, at, _, _ in rows:
-            if key not in active_keys:
-                continue
             first[key] = min(at, first.get(key, at))
         current = {k for k, t in first.items() if cutoff - timedelta(days=7) <= t < cutoff}
         prior = {
@@ -479,7 +489,27 @@ async def _theme_snapshots(session: Any, run_id: int, cutoff: datetime) -> list[
             for k, t in first.items()
             if cutoff - timedelta(days=14) <= t < cutoff - timedelta(days=7)
         }
-        # Until historical source coverage is saved, growth has no defensible denominator.
+        checkpoints = []
+        if not run.coverage["gaps"] and theme.known_at <= cutoff - timedelta(days=14):
+            checkpoints = list(
+                await session.scalars(
+                    select(ProjectionRun.cutoff)
+                    .join(ThemeSnapshot)
+                    .where(
+                        ThemeSnapshot.theme_id == theme.id,
+                        ThemeSnapshot.theme_version == theme.version,
+                        ProjectionRun.list_version == run.list_version,
+                        ProjectionRun.score_version == run.score_version,
+                        ProjectionRun.status == "completed",
+                        ProjectionRun.coverage["gaps"] == [],
+                        ProjectionRun.completed_at <= cutoff,
+                        ProjectionRun.cutoff >= cutoff - timedelta(days=14),
+                        ProjectionRun.cutoff < cutoff,
+                    )
+                    .order_by(ProjectionRun.cutoff)
+                )
+            )
+        growth, gap = theme_growth(len(current), len(prior), checkpoints, cutoff)
         payload = {
             "theme_id": theme.id,
             "version": theme.version,
@@ -487,8 +517,8 @@ async def _theme_snapshots(session: Any, run_id: int, cutoff: datetime) -> list[
             "status": theme.status,
             "current_events": len(current),
             "prior_events": len(prior),
-            "growth": None,
-            "coverage_gap": "historical_source_coverage_unavailable",
+            "growth": growth,
+            "coverage_gap": gap,
         }
         exposures = (
             await session.execute(
@@ -525,7 +555,7 @@ async def _theme_snapshots(session: Any, run_id: int, cutoff: datetime) -> list[
         ]
         session.add(
             ThemeSnapshot(
-                run_id=run_id,
+                run_id=run.id,
                 theme_id=theme.id,
                 theme_version=theme.version,
                 window="7d",

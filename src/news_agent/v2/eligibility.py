@@ -18,6 +18,8 @@ FEEDS = {
     "sec_8k": ("www.sec.gov", "/cgi-bin/browse-edgar"),
 }
 
+PILOT_FEEDS = ("fed_policy", "bls_cpi", "bls_jobs")
+
 
 @dataclass(frozen=True)
 class Eligibility:

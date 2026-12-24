@@ -462,8 +462,14 @@ class ArticleRepository:
             article.title != title or article.content_hash != content_hash
             or (extracted_text is not None and article.extracted_text != extracted_text)
         )
+        timestamp_changed = published_at is not None and article.published_at != published_at
         metadata = dict(article.provider_metadata or {})
         metadata.update(provider_metadata or {})
+        if content_changed:
+            metadata.pop("publication_time_recovered", None)
+        elif timestamp_changed and article.published_at is None:
+            metadata["publication_time_recovered"] = True
+        content_changed = content_changed or timestamp_changed
         metadata_changed = metadata != (article.provider_metadata or {})
         if not content_changed and not metadata_changed:
             return article, False

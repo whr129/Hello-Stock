@@ -1,597 +1,222 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hello Stock · System architecture</title>
-  <meta name="description" content="Compare Hello Stock today with its planned custom Nasdaq top 500, OpenAI Decisions scoring, pgvector evidence search and read-only Codex access.">
-  <style>
-    :root {
-      --paper: #f7f8f4;
-      --ink: #152e26;
-      --muted: #52675f;
-      --line: #d3dfd7;
-      --green: #116247;
-      --night: #0c3028;
-      --mint: #a6edb9;
-      --gold: #f6ce87;
-      --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
-      --serif: Georgia, "Times New Roman", serif;
-    }
-    * { box-sizing: border-box; }
-    html { scroll-padding-top: 20px; }
-    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 system-ui, sans-serif; }
-    h1, h2, h3, p, ol, ul, figure { margin: 0; }
-    h1, h2, h3 { text-wrap: balance; line-height: 1.12; }
-    h1, h2 { font-family: var(--serif); font-weight: 500; letter-spacing: -.04em; }
-    h1 { font-size: clamp(2.7rem, 5.2vw, 4.7rem); }
-    h2 { font-size: clamp(2rem, 3vw, 2.7rem); }
-    h3 { font-size: 1.32rem; letter-spacing: -.03em; }
-    p, li { text-wrap: pretty; }
-    a { color: var(--green); text-underline-offset: .22em; }
-    a:hover { text-decoration-thickness: 2px; }
-    :focus-visible { outline: 3px solid #d88922; outline-offset: 4px; }
-    code { font: .9em/1.4 var(--mono); overflow-wrap: anywhere; }
-    .wrap { width: min(1160px, calc(100% - 104px)); margin-inline: auto; }
-    .label { font: 600 .71rem/1.5 var(--mono); letter-spacing: .105em; text-transform: uppercase; }
-    .skip { position: absolute; top: -120px; padding: 12px; background: white; }
-    .skip:focus { top: 0; }
-    header { border-bottom: 1px solid var(--line); }
-    .bar, .brand, .bar nav, .print, .legend, .legend span, .fighead, .section-head, footer .wrap {
-      display: flex; align-items: center;
-    }
-    .bar, .fighead, .section-head, footer .wrap { justify-content: space-between; gap: 20px; }
-    .bar { min-height: 78px; }
-    .brand { gap: 11px; color: var(--ink); font-weight: 710; font-size: 1.22rem; letter-spacing: -.045em; }
-    .bar a, .paths a, .node { text-decoration: none; }
-    .mark { width: 35px; height: 35px; }
-    .bar nav { gap: 30px; font-size: .87rem; font-weight: 550; }
-    .bar nav a { color: var(--muted); }
-    .bar nav a:hover { color: var(--green); text-decoration: underline; }
-    .print { gap: 8px; background: transparent; color: var(--ink); font: inherit; font-size: .85rem;
-      border: 1px solid #b1c4b8; border-radius: 8px; padding: 9px 14px; cursor: pointer; }
-    .print:hover, summary:hover { color: var(--green); }
-    .print[hidden] { display: none; }
-    .intro { padding: clamp(32px, 4vw, 55px) 0 32px; }
-    .intro p { color: var(--muted); margin-top: 14px; font-size: 1.08rem; max-width: 760px; }
-    .map { border-radius: 18px; padding: 24px 32px 32px; color: white; background-color: var(--night);
-      background-image: radial-gradient(#ffffff12 .9px, transparent .95px); background-size: 17px 17px; }
-    .fighead { margin-bottom: 24px; }
-    .fighead .label { color: #d5e9df; }
-    .legend { gap: 20px; font-size: .8rem; color: #e5f0e9; }
-    .legend span { gap: 7px; }
-    .legend span::before { content: ""; width: 12px; height: 3px; background: var(--lane); }
-    .interactive { --lane: var(--mint); }
-    .background { --lane: var(--gold); }
-    .network { display: grid; container-type: inline-size; grid-template-columns: 20fr 23fr 25fr 22fr; gap: 20px 4.7%; }
-    .node { --gap: 4.7cqw; min-width: 0; position: relative; display: flex; flex-direction: column; justify-content: center;
-      padding: 18px; background: #173d34; border: 1px solid #436158; border-radius: 11px; color: white; }
-    .node:hover, .node:focus-visible { border-color: var(--lane); background: #204a40; }
-    .node strong { display: block; font-size: 1.03rem; line-height: 1.35; letter-spacing: -.018em; }
-    .node small { font-size: .81rem; line-height: 1.45; color: #d0e1d9; margin-top: 4px; }
-    .node svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
-      color: var(--lane); width: 24px; height: 24px; margin-bottom: 12px; }
-    .node:not(.store)::after { content: ""; position: absolute; left: calc(100% + 1px); top: calc(50% - 5px);
-      width: var(--gap); height: 10px; background: var(--lane);
-      clip-path: polygon(0 43%,calc(100% - 7px) 43%,calc(100% - 7px) 0,100% 50%,calc(100% - 7px) 100%,calc(100% - 7px) 57%,0 57%); }
-    .store { grid-area: 1 / 4 / 3 / 5; background: #214b3f; border-color: #719487; --lane: #e0f4e9; }
-    .store svg { width: 34px; height: 34px; margin-bottom: 18px; }
-    .store .label { color: #c8e0d4; margin-bottom: 7px; font-size: .66rem; }
-    .store small { margin-top: 12px; line-height: 1.7; }
-    .map figcaption { margin-top: 21px; color: #c5dbd2; font-size: .84rem; }
-    .map figcaption a { color: white; }
-    .guide { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 17px; font-size: .95rem; }
-    .guide a:first-child { font-weight: 670; }
-    .target { margin-top: 24px; background: #e4efe6; color: var(--ink); border: 1px solid #b9d2c1; }
-    .target .label, .target figcaption a { color: var(--green); }
-    .target .fighead { flex-wrap: wrap; gap: 6px 16px; }
-    .target small, .target figcaption { color: var(--muted); }
-    .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; list-style: none; padding: 0; }
-    .steps li { position: relative; }
-    .steps li + li::before { content: "→"; position: absolute; top: 50%; transform: translateY(-50%); left: -28px; width: 28px; color: var(--green); font-size: 20px; text-align: center; }
-    .steps a, .readers a { display: block; background: #fff; padding: 16px; border-radius: 10px; border: 1px solid #b9d2c1; height: 100%; color: var(--ink); text-decoration: none; line-height: 1.4; }
-    .target a:hover { border-color: var(--green); text-decoration: underline; }
-    .target strong, .steps small, .readers small { display: block; margin-top: 6px; }
-    .readers { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    .readers a { background: #f6faf6; }
-    .readers strong { margin: 0; }
-    .shared { padding: 13px; text-align: center; background: var(--night); color: white; border-radius: 10px; margin: 14px 0; font-size: .93rem; }
-    .shared b { color: var(--mint); }
-    .target figcaption { margin-top: 15px; }
-    .split .example { line-height: 1.55; }
-    @media screen and (max-width: 890px) {
-      .steps { grid-template-columns: 1fr; gap: 24px; }
-      .steps li + li::before { content: "↓"; top: -12px; left: calc(50% - 14px); }
-      .readers { grid-template-columns: 1fr; gap: 10px; }
-    }
-    .chapter { margin-top: 54px; }
-    .section-head { margin-bottom: 22px; }
-    .section-head a { font-size: .9rem; }
-    .paths { display: flex; gap: 26px; border-bottom: 1px solid var(--line); }
-    .paths a { color: var(--muted); padding: 12px 0; position: relative; font-weight: 600; font-size: .93rem; }
-    .paths a:hover, .paths a[aria-current] { color: var(--green); }
-    .paths a[aria-current]::after { content: ""; position: absolute; bottom: -1px; inset-inline: 0;
-      background: var(--green); height: 3px; border-radius: 3px; }
-    .flow { display: grid; grid-template-columns: 32% 1fr; gap: 7%; padding: 34px 0 26px; }
-    .flow[hidden] { display: none; }
-    .flow .label { color: var(--green); }
-    .flow h3 { margin: 10px 0 14px; font-size: clamp(1.5rem, 2.1vw, 1.95rem); }
-    .flow p { color: var(--muted); }
-    .example { display: block; padding: 11px 14px; color: var(--green); background: #e5efe6;
-      border-radius: 7px; margin-top: 20px; width: fit-content; font-size: .84rem; }
-    .flow ol { list-style: none; padding: 0; counter-reset: steps; }
-    .flow li { position: relative; padding: 0 0 19px 48px; counter-increment: steps; }
-    .flow li:not(:last-child)::after { content: ""; position: absolute; top: 31px; bottom: 0; left: 15px; border-left: 1px solid #b9cebe; }
-    .flow li::before { content: counter(steps, decimal-leading-zero); position: absolute; left: 0; top: 0;
-      width: 29px; height: 29px; display: grid; place-items: center; border-radius: 50%;
-      border: 1px solid #b9cebe; color: var(--green); font: 600 .76rem var(--mono); }
-    .flow li:last-child { padding-bottom: 0; }
-    .flow li a { font-weight: 650; }
-    .flow li p { font-size: .94rem; margin-top: 3px; }
-    .split { display: grid; grid-template-columns: 32% 1fr; gap: 7%; border-top: 1px solid var(--line); padding-top: 38px; }
-    .split h2 + p { margin-top: 14px; color: var(--muted); }
-    .split h3 { font-size: 1.04rem; }
-    .split article + article { margin-top: 24px; }
-    .split article p, details p { margin-top: 7px; color: var(--muted); font-size: .96rem; }
-    details { border-bottom: 1px solid var(--line); }
-    details:first-child { border-top: 1px solid var(--line); }
-    summary { list-style: none; cursor: pointer; font-weight: 620; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 17px 0; }
-    summary::-webkit-details-marker { display: none; }
-    summary::after { content: "+"; color: var(--green); font-size: 1.4rem; line-height: 1; }
-    details[open] summary::after { content: "−"; }
-    details p { margin: 0 0 20px; }
-    footer { margin-top: 64px; border-top: 1px solid var(--line); color: var(--muted); font-size: .87rem; }
-    footer .wrap { padding-block: 26px; flex-wrap: wrap; }
-    footer a + a { margin-left: 16px; }
-    @media (max-width: 980px) {
-      .wrap { width: calc(100% - 56px); }
-      .map { padding: 22px; }
-      .node { padding: 14px 12px; }
-      .node strong { font-size: .95rem; }
-      .legend { gap: 12px; }
-      .bar nav { gap: 20px; }
-    }
-    @media screen and (max-width: 760px) {
-      .wrap { width: calc(100% - 36px); }
-      .bar { padding: 14px 0 10px; gap: 12px; flex-wrap: wrap; }
-      .bar nav { order: 3; flex-basis: 100%; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-      .bar nav a { padding-block: 5px; }
-      .intro { padding: 28px 0 22px; }
-      .intro p { font-size: 1rem; }
-      .network { grid-template-columns: 1fr 1fr; gap: 21px 12px; }
-      .node.interactive { grid-column: 1; }
-      .node.background { grid-column: 2; }
-      .node:nth-child(4) { grid-row: 1; }
-      .node:nth-child(5) { grid-row: 2; }
-      .node:nth-child(6) { grid-row: 3; }
-      .node:not(.store)::after { width: 20px; transform: rotate(90deg); left: calc(50% - 10px); top: calc(100% + 6px); }
-      .store { grid-area: 4 / 1 / 5 / 3; }
-      .store svg, .node svg { width: 20px; height: 20px; margin-bottom: 7px; }
-      .store .label { display: none; }
-      .store small { margin-top: 4px; }
-      .map { padding: 17px; }
-      .fighead { display: block; margin-bottom: 15px; }
-      .legend { display: grid; grid-template-columns: 1fr 1fr; margin-top: 10px; }
-      .map figcaption { margin-top: 14px; }
-      .paths { flex-wrap: wrap; gap: 4px 18px; }
-      .paths a { padding: 9px 0; font-size: .87rem; }
-      .flow, .split { grid-template-columns: 1fr; gap: 24px; }
-      .chapter { margin-top: 36px; }
-      .section-head { flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
-      .split { padding-top: 25px; }
-      .flow { padding: 24px 0 6px; }
-    }
-    @media print {
-      @page { margin: 14mm; }
-      body { background: white; font-size: 10pt; }
-      .wrap { width: 100%; }
-      .print, .bar nav, .paths, .section-head a, .skip, summary::after, footer, .guide { display: none; }
-      .bar { min-height: 40px; }
-      .intro { padding-block: 16px; }
-      .intro p, .flow li p, .split article p, details p { font-size: 10pt; }
-      h1 { font-size: 30pt; }
-      h2 { font-size: 20pt; }
-      h2, h3, summary { break-after: avoid; }
-      .map { print-color-adjust: exact; -webkit-print-color-adjust: exact; break-inside: avoid; }
-      .network { row-gap: 14px; }
-      .map { padding: 13px; }
-      .fighead { margin-bottom: 10px; }
-      .target { margin-top: 12px; }
-      .steps a, .readers a, .node { padding: 8px; }
-      .steps small, .readers small, .node small, .map figcaption { font-size: 8.5pt; }
-      .map figcaption, .node small { margin-top: 6px; }
-      .shared { margin: 8px 0; padding: 7px; }
-      .node svg { margin-bottom: 4px; }
-      .node strong { font-size: 10pt; }
-      .flow, .flow[hidden], .split { display: block; }
-      .flow, .split, details, .split article { break-inside: avoid; }
-      .flow { padding: 12px 0; border-top: 1px solid var(--line); }
-      .flow h3 { margin: 5px 0; font-size: 14pt; }
-      .flow li { padding: 0 0 7px 38px; }
-      .flow ol, .split > div + div { margin-top: 12px; }
-      .chapter, .split { margin-top: 20px; padding-top: 10px; }
-      summary { padding: 10px 0; }
-      details p { margin-bottom: 12px; }
-      .example { padding: 0; margin-top: 6px; }
-      a { color: inherit; text-decoration: none; }
-    }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hello Stock · V2 architecture</title>
+<style>
+:root{--ink:#192d36;--light:#546770;--teal:#05665d;--rule:#d9e1e2;--paper:#f6f9f8;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+*{box-sizing:border-box}
+html{scroll-padding-top:24px}
+body{margin:0;color:var(--ink);font:16px/1.58 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+a{color:var(--teal);text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{color:#003c35}
+.layout{display:grid;grid-template-columns:226px minmax(0,854px);gap:clamp(32px,6vw,94px);max-width:1290px;padding:0 5%;margin:auto}
+aside{padding:48px 0 30px;position:sticky;align-self:start;top:0;max-height:100vh;overflow:auto}
+.brand{display:flex;gap:10px;align-items:center;font-size:19px;letter-spacing:-.6px;font-weight:700}
+.brand svg{width:29px;height:29px}
+nav{margin:42px 0 32px}
+nav a{display:flex;align-items:baseline;gap:12px;color:#47606a;text-decoration:none;font-size:14px;border-left:2px solid var(--rule);padding:7px 12px}
+nav a span,.label,.index,.key{font:12px/1.5 var(--mono);letter-spacing:.06em}
+nav a span{color:var(--light)}
+nav a[aria-current],nav a:hover{border-color:var(--teal);background:#eef6f3;color:var(--teal)}
+aside small{display:block;border-top:1px solid var(--rule);padding-top:18px;color:var(--light);font-size:13px}
+main{min-width:0;padding:54px 0 74px}
+h1,h2,h3{margin:0;font-weight:650;line-height:1.22;letter-spacing:-.035em}
+h1{font-size:clamp(34px,4.2vw,52px);margin:9px 0 13px}
+h2{font-size:26px;display:flex;align-items:center;gap:14px;margin-bottom:16px}
+h3{font-size:18px;margin:25px 0 8px}
+.label,.index{color:var(--teal);text-transform:uppercase;font-weight:600}
+p{margin:9px 0 15px}
+.lead{font-size:18px;color:var(--light);max-width:69ch}
+section{padding:34px 0;border-bottom:1px solid var(--rule)}
+section:last-child{border:0}
+.note{border-left:3px solid #bc7918;background:#fffaef;color:#634812;padding:13px 17px;margin:21px 0 0;font-size:15px}
+figure{margin:19px 0;background:var(--paper);border:1px solid var(--rule);border-radius:9px;padding:26px 20px}
+.flow{display:flex;gap:0;align-items:stretch;justify-content:center}
+.node{flex:1 1 0;min-width:0;display:flex;justify-content:center;flex-direction:column;text-align:center;border:1px solid #bfcfd1;border-radius:5px;background:white;padding:13px 7px;line-height:1.35;font-size:14px;font-weight:620}
+.node small{font-weight:400;font-size:13px;color:var(--light);display:block;margin-top:5px}
+.node.core{color:#fff;background:#124e4b;border-color:#124e4b}
+.core small{color:#d2e7e3}
+.node.read{background:#e5f4ee;color:#12594d;border-color:#8fb9ad}
+.arrow{position:relative;align-self:center;width:clamp(16px,2vw,30px);height:1px;background:#718991;flex:none}
+.arrow:after{content:"";position:absolute;right:0;top:-3px;border:solid #718991;border-width:0 1.5px 1.5px 0;padding:3px;transform:rotate(-45deg)}
+.branch{display:grid;grid-template-columns:1fr 32px 1.1fr 58px 1.25fr;grid-template-rows:auto auto;row-gap:15px}
+.branch .node:nth-child(-n+3),.branch .arrow,.fork{grid-row:1/3}
+.branch .arrow{width:100%}
+.fork{width:100%;height:100%;min-height:120px}
+figcaption{font-size:13px;line-height:1.5;color:var(--light);margin-top:16px}
+table{width:100%;border-collapse:collapse;margin:12px 0 0;font-size:15px;text-align:left}
+th,td{padding:12px 13px;vertical-align:top;border-bottom:1px solid var(--rule)}
+th{font-size:13px;letter-spacing:.025em;color:var(--light);background:var(--paper)}
+td:first-child{font-weight:600;width:24%}
+tr:last-child td{border:0}
+code{font: .89em var(--mono);overflow-wrap:anywhere}
+.links{display:flex;flex-wrap:wrap;gap:7px 19px;margin-top:19px;font-size:14px}
+ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--teal);font-weight:600}
+@media(max-width:950px){.layout{display:block;max-width:850px}aside{padding:23px 0 0;position:static;max-height:none}aside small{display:none}nav{margin:18px 0 0;display:flex;flex-wrap:wrap;gap:5px 17px}nav a{padding:3px 0;border:0;gap:5px}main{padding:32px 0}}
+@media(max-width:600px){.flow,.branch{display:flex;flex-direction:column;gap:0}.arrow{width:1px;height:20px}.arrow:after{top:auto;bottom:0;right:-3px;transform:rotate(45deg)}.branch .arrow{width:1px}.fork{display:none}.branch .read{margin-top:17px;position:relative}.branch .read:before{content:"↓";position:absolute;top:-19px;left:50%;color:#58767b}.branch .read+.read:before{content:"+"}figure{padding:16px}.node{flex:auto;padding:11px}.lead{font-size:16px}h2{font-size:23px}section{padding:27px 0}table,tbody,tr,td{display:block}thead{display:none}tr{border-bottom:1px solid var(--rule);padding:10px 0}td,td:first-child{width:auto;padding:3px 0;border:0}td[data-label]:before{content:attr(data-label) " · ";font-weight:600;color:var(--teal)}}
+@media print{aside,.links{display:none}.layout{display:block;padding:0}main{padding:0}body,td{font-size:11pt}figure,table,tr{break-inside:avoid}h2,h3{break-after:avoid}.node.core{color:var(--ink);background:white}.core small{color:var(--light)}}
+</style>
 </head>
 <body>
-  <a class="skip" href="#main">Skip to content</a>
-  <header>
-    <div class="wrap bar">
-      <a class="brand" href="#main">
-        <svg class="mark" viewBox="0 0 36 36" aria-hidden="true">
-          <rect width="36" height="36" rx="10" fill="#0c3028"/>
-          <path d="M7 24l7-9 6 5 9-11m-7 0h7v7" stroke="#a6edb9" fill="none" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
-        </svg>
-        Hello Stock
-      </a>
-      <nav aria-label="On this page">
-        <a href="#map">Today</a>
-        <a href="#target">Upgrade</a>
-        <a href="#vectors">Vectors</a>
-        <a href="#scoring">Scores</a>
-        <a href="#flows">Flows</a>
-      </nav>
-      <button type="button" class="print" hidden>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
-          <path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM16 11.5h2"/>
-        </svg>
-        Print
-      </button>
-    </div>
-  </header>
-  <main id="main" class="wrap">
-    <div class="intro">
-      <h1>System architecture</h1>
-      <p>Today the VPS ranks market attention. The upgrade tracks a custom top 500 of Nasdaq companies, rates new events with OpenAI Decisions and shares the results with Telegram and Codex.</p>
-      <div class="guide"><a href="hello-stock-option-b-plan.html">Review the nine v2 chapters →</a><a href="hello-stock-search.html#themes">How RAM leads to MU</a><a href="hello-stock-nasdaq-hierarchy.html#industries">Browse companies by industry</a><a href="hello-stock-data-evaluation.html">Evaluation ↗</a><a href="#review">Review questions</a></div>
-    </div>
+<div class="layout">
+<aside>
+<div class="brand"><svg viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="30" rx="7" fill="#124e4b"/><path d="M6 21V12M12 21V8M18 21V15M24 21V5" stroke="#bdeada" stroke-width="3"/></svg>Hello Stock</div>
+<nav aria-label="Contents">
+<a href="#architecture"><span>01</span>Architecture</a>
+<a href="#data"><span>02</span>Data and coverage</a>
+<a href="#search"><span>03</span>Search and themes</a>
+<a href="#ranking"><span>04</span>Scoring</a>
+<a href="#access"><span>05</span>Private access</a>
+<a href="#alerts"><span>06</span>Telegram delivery</a>
+<a href="#evaluation"><span>07</span>Evaluation</a>
+<a href="#release"><span>08</span>Deployment</a>
+<a href="#decisions"><span>09</span>Tradeoffs</a>
+</nav>
+<small>V2 · System design<br>PostgreSQL schema 0009</small>
+</aside>
+<main>
+<header>
+<div class="label">Engineering / System design</div>
+<h1>Research architecture</h1>
+<p class="lead">Hello Stock collects market news on a private VPS. The scheduler builds dated research snapshots. Telegram delivers alerts and reports, and readers can trace each result to its evidence.</p>
+<div class="note"><strong>Release boundary.</strong> Keep daily delivery and paid research off until the US roster, company sources and ranking pilot pass review. Alerts have a separate policy and budget.</div>
+</header>
+<section id="architecture">
+<h2><span class="index">01</span>Architecture</h2>
+<figure>
+<div class="branch">
+<div class="node">Public feeds<small>News and releases</small></div>
+<span class="arrow"></span>
+<div class="node core">Scheduler<small>Validate and store</small></div>
+<svg class="fork" viewBox="0 0 58 150" preserveAspectRatio="none" aria-hidden="true"><path d="M0 75H25V34H56M25 75V116H56M50 30L56 34L50 38M50 112L56 116L50 120" stroke="#718991" stroke-width="1.3" fill="none"/></svg>
+<div class="node read">Research path<small>Rank once per snapshot</small></div>
+<div class="node read">Alert path<small>Assess urgent changes</small></div>
+</div>
+<figcaption>Both paths use PostgreSQL. Research reads never trigger collection, model calls or delivery.</figcaption>
+</figure>
+<p>The bot, scheduler and read-only MCP server run as separate containers. PostgreSQL stores evidence, issuer versions, decisions and delivery receipts. pgvector shares the same database.</p>
+</section>
 
-    <figure class="map" id="map" aria-labelledby="map-title">
-      <div class="fighead">
-        <span class="label" id="map-title">01 &nbsp; Current architecture · VPS</span>
-        <div class="legend">
-          <span class="interactive">Interactive</span>
-          <span class="background">Background</span>
-        </div>
-      </div>
-      <div class="network">
-        <a class="node interactive" href="../src/news_agent/bot/handlers.py">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11 22 3l-4 18-7-6-3 3v-5l9-6-7 7M8 13l-6-2"/></svg>
-          <strong>Telegram</strong><small>Commands and questions</small>
-        </a>
-        <a class="node interactive" href="../src/news_agent/app/supervisor.py">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="19" cy="19" r="3"/><path d="M8 12h1c5 0 2-7 7-7M9 12c5 0 2 7 7 7"/></svg>
-          <strong>Chat supervisor</strong><small>Routing and reply checks</small>
-        </a>
-        <a class="node interactive" href="../src/news_agent/harness/service.py">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
-          <strong>Tools and domains</strong><small>Permissions and execution</small>
-        </a>
-        <a class="node background" href="../src/news_agent/ingestion/providers.py">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="19" r="1.6"/><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/></svg>
-          <strong>Feeds and quotes</strong><small>News and market data</small>
-        </a>
-        <a class="node background" href="../src/news_agent/scheduler/jobs.py">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v6l4 2"/></svg>
-          <strong>Scheduler</strong><small>Bulk refresh and alert tasks</small>
-        </a>
-        <a class="node background" href="../src/news_agent/graph/scheduler_graph.py">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M6 15l4-6 4 3 6-8m-5 0h5v5"/></svg>
-          <strong>Research pipeline</strong><small>Evidence and signal scores</small>
-        </a>
-        <a class="node store" href="../src/news_agent/storage/models.py">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></svg>
-          <span class="label">Shared state</span>
-          <strong>PostgreSQL + pgvector</strong>
-          <small>Evidence, embeddings, user memory, traces and delivery checkpoints</small>
-        </a>
-      </div>
-      <figcaption>Arrows follow inputs toward storage. Both processes read and write. Select a component to open its source file in your checkout.</figcaption>
-    </figure>
+<section id="data">
+<h2><span class="index">02</span>Data and coverage</h2>
+<figure><div class="flow">
+<div class="node">Collect<small>Poll due sources</small></div><span class="arrow"></span>
+<div class="node">Validate<small>Origin and time</small></div><span class="arrow"></span>
+<div class="node core">Observation<small>Keep each revision</small></div><span class="arrow"></span>
+<div class="node">Event<small>Group supporting facts</small></div>
+</div></figure>
+<table><thead><tr><th>Record</th><th>Contract</th></tr></thead><tbody>
+<tr><td>Roster</td><td>Rank 500 US-domiciled Nasdaq operating companies by total issuer equity value in USD. Count each issuer once. Verify domicile, industry and share classes before activation.</td></tr>
+<tr><td>Observation</td><td>Preserve the source, URL, excerpt, publication time and first observation time. Keep imported history and recovered dates out of breaking news.</td></tr>
+<tr><td>Event revision</td><td>Attach direct issuer evidence using membership known at capture. Corrections create a new revision. Repeated copies do not count as separate events.</td></tr>
+<tr><td>Snapshot</td><td>Freeze the cutoff, roster, scoring version, coverage and evidence IDs together. Withhold a snapshot if its supporting evidence loses public access.</td></tr>
+</tbody></table>
+<div class="links"><a href="../docs/v2-data.md">Roster and schema</a><a href="../docs/v2-capture.md">Capture and recovery</a></div>
+</section>
 
-    <figure class="map target" id="target" aria-labelledby="target-title">
-      <div class="fighead">
-        <span class="label" id="target-title">02 &nbsp; Target architecture · Option B</span>
-        <small>Selected design · Awaiting implementation</small>
-      </div>
-      <ol class="steps">
-        <li><a href="hello-stock-option-b-plan.html#components"><span class="label">01 · VPS scheduler</span><strong>Custom top 500</strong><small>Match incoming news to a dated list of issuers, ticker aliases and primary industries.</small></a></li>
-        <li><a href="#vectors"><span class="label">02 · PostgreSQL</span><strong>Themes &amp; pgvector</strong><small>Group copies, match phrases to themes and save new topics for review, even without a ticker.</small></a></li>
-        <li><a href="hello-stock-scoring.html#paid-review"><span class="label">03 · External API</span><strong>OpenAI Decisions</strong><small>Check approved feeds and event types first. Score only qualifying revisions from 0 to 3.</small></a></li>
-        <li><a href="hello-stock-scoring.html#scoring"><span class="label">04 · VPS scheduler</span><strong>Industry report</strong><small>Rank companies by their most important change. Count affected companies per industry.</small></a></li>
-      </ol>
-      <div class="shared"><b>PostgreSQL on the VPS</b> &nbsp; · &nbsp; One completed run with its membership, approved themes, evidence, scores and gaps</div>
-      <div class="readers">
-        <a href="hello-stock-telegram.html"><strong>↓ &nbsp; Scheduler → Telegram · Try the preview</strong><small>One daily brief, urgent changes and a direct path from each reply to the original article.</small></a>
-        <a href="hello-stock-mcp.html#codex"><strong>↓ &nbsp; Private MCP → Telegram bot and Codex</strong><small>Python today, with Go or Rust as future bot options. Saved links still work if MCP is down.</small></a>
-      </div>
-      <figcaption>Steps show the order of work. The scheduler owns collection, assessment and publication. The current database also stores vectors, so the upgrade adds only one new VPS service, the MCP server. <a href="hello-stock-future.html#tailscale">Tailscale and Nginx remain optional later work.</a></figcaption>
-    </figure>
+<section id="search">
+<h2><span class="index">03</span>Search and themes</h2>
+<p>Operator search ranks text matches in PostgreSQL. A compatible stored vector adds a cosine-similarity ranking. Reciprocal rank fusion combines the two lists. Missing vectors leave text search available.</p>
+<figure><div class="flow">
+<div class="node">Detect<small>Recurring phrases</small></div><span class="arrow"></span>
+<div class="node">Review<small>Check sources and links</small></div><span class="arrow"></span>
+<div class="node core">Version<small>Approve evidence</small></div><span class="arrow"></span>
+<div class="node">Compare<small>Two seven-day periods</small></div>
+</div></figure>
+<p>Candidate topics stay private. An approved theme can link a company to a trend, but only direct evidence affects its score. Growth requires comparable coverage and a nonzero prior count.</p>
+</section>
 
-    <section class="chapter split" id="vectors">
-      <div>
-        <h2>How pgvector finds evidence</h2>
-        <p>pgvector adds similarity search to PostgreSQL. The application can find articles that describe the same topic in different words.</p>
-        <a class="example" href="hello-stock-search.html#vectors">Trace three search matches →</a>
-        <a class="example" href="hello-stock-scoring.html#discovery">Follow a new theme from discovery to publication →</a>
-      </div>
-      <div>
-        <article>
-          <h3>Write the text and its numerical representation</h3>
-          <p>Today the <a href="../src/news_agent/graph/nodes.py">scheduler</a> saves the article, then sends its title and extracted text to the <a href="../src/news_agent/memory/embeddings.py">embedding client</a>. By default <code>text-embedding-3-small</code> returns 1,536 numbers called an embedding. PostgreSQL links that vector and model name to the article ID. Price refreshes skip this work.</p>
-        </article>
-        <article>
-          <h3>Ask a question in different words</h3>
-          <p>The <a href="../src/news_agent/research/agents.py">stored-article tool</a> embeds a question like “Who postponed deliveries?” The <a href="../src/news_agent/storage/repositories.py">database query</a> can restrict results to a ticker and returns up to five articles with the smallest cosine distance. A story saying “shipments moved to July” can match. The reader gets the original text and link.</p>
-        </article>
-        <article>
-          <h3>Keep evidence and memory separate</h3>
-          <p>The <a href="../src/news_agent/storage/models.py">schema</a> keeps article, summary and private memory vectors in separate tables. Article searches use the article vectors. Chat recall uses only the active user’s own memories. The upgrade excludes chat and private sources from shared event scoring and Codex.</p>
-        </article>
-        <article>
-          <h3>Check the claim after the match</h3>
-          <p>A close match can be a copy, a correction or a different reporting period. The upgrade checks issuer, timing, source and claim before joining evidence. A revision invalidates outdated vectors. Today a missing key or API error can produce a zero vector. The upgrade skips unusable vectors, reports the gap and uses exact identifiers and dates instead.</p>
-        </article>
-        <article>
-          <h3>Discover themes across companies</h3>
-          <p>The proposed scheduler combines contextual keywords and article vectors to recognize themes without a ticker. <a href="hello-stock-search.html#themes">Server RAM can lead to MU</a> through a documented product link. Show that as indirect exposure and keep it out of direct company scores and alerts.</p>
-          <p>Every six hours, group unfamiliar coverage across companies. Save new candidates privately. Daily review checks novelty and independent evidence before publication. Later refreshes load approved themes and aliases from PostgreSQL.</p>
-        </article>
-      </div>
-    </section>
+<section id="ranking">
+<h2><span class="index">04</span>Scoring</h2>
+<p>The research pilot accepts monetary policy statements from the Federal Reserve and CPI and employment releases from BLS. SEC collection is disabled. These three feeds cover the economy. Company rankings need a separate issuer source.</p>
+<figure><div class="flow">
+<div class="node">Eligibility<small>Source, event, dates</small></div><span class="arrow"></span>
+<div class="node">Budget<small>Reuse or reserve</small></div><span class="arrow"></span>
+<div class="node core">Decisions API<small>Validate probabilities</small></div><span class="arrow"></span>
+<div class="node">Snapshot<small>Industry → issuer → event</small></div>
+</div><figcaption>Missing evidence or unavailable budget leaves an event unassessed. An unknown charge keeps its reservation until reconciliation.</figcaption></figure>
+<table><thead><tr><th>Measure</th><th>Calculation</th></tr></thead><tbody>
+<tr><td>Event materiality</td><td>Expected level from 0 to 3. <code>P(1) + 2P(2) + 3P(3)</code>. Measures significance, not expected return.</td></tr>
+<tr><td>Company priority</td><td>Highest active direct event score. Independent sources and recency break ties.</td></tr>
+<tr><td>Industry breadth</td><td>Share of checked issuers scoring at least 2. Compare only fully covered industries with at least five issuers.</td></tr>
+</tbody></table>
+<div class="links"><a href="../docs/v2-scoring.md">Scoring rules</a></div>
+</section>
+<section id="access">
+<h2><span class="index">05</span>Private access</h2>
+<figure><div class="flow">
+<div class="node">Telegram bot<small>Check private identity</small></div><span class="arrow"></span>
+<div class="node core">MCP server<small>Authenticate and limit</small></div><span class="arrow"></span>
+<div class="node">Read-only role<small>Check visibility</small></div><span class="arrow"></span>
+<div class="node read">Pinned result<small>Evidence and gaps</small></div>
+</div></figure>
+<p>MCP exposes market changes, company timelines, event evidence, signal history and reviewed themes. Private notes, chat IDs, budgets and administrative actions stay outside the tool interface.</p>
+<p>The host listener binds to VPS loopback. Telegram uses the internal network and falls back to the same local reads during an MCP outage. Codex access stays deferred until Tailscale is configured and reviewed.</p>
+<div class="links"><a href="../docs/v2-mcp.md">MCP contract</a></div>
+</section>
 
-    <section class="chapter split" id="scoring">
-      <div>
-        <h2>Where the score comes from</h2>
-        <p>The upgrade uses OpenAI Decisions to assess event importance. The VPS calculates the company ranking and industry breadth.</p>
-        <a class="example" href="hello-stock-nasdaq-hierarchy.html#score">Try the scoring example →</a>
-      </div>
-      <div>
-        <article>
-          <h3>Event · How important is the change?</h3>
-          <p>Today the <a href="../src/news_agent/alerts/openai_decision.py">Decisions client</a> is an option for alerts. The new scheduler checks <a href="hello-stock-scoring.html#paid-review">source and event eligibility</a> before reusing a matching assessment or reserving budget. If the model assigns 60% to significant (2) and 40% to critical (3), the rating is <strong>2.40 out of 3</strong>. A failed assessment remains unscored.</p>
-        </article>
-        <article>
-          <h3>Company · Which event leads?</h3>
-          <p>Take the highest current score among new events directly affecting the issuer. Ten copies count once. Supersede corrected claims and preserve their history. Show up to three companies per active industry with a short, dated explanation and a source link.</p>
-        </article>
-        <article>
-          <h3>Industry · How broad is the change?</h3>
-          <p>In a fictional semiconductor group, three of ten fully checked companies have scores of at least 2. That gives <strong>30% breadth</strong>. Show how many were checked, flag gaps and keep critical individual events visible. Neither similarity nor delivery confidence enters this calculation.</p>
-        </article>
-        <article>
-          <h3>What stays separate?</h3>
-          <p>The <a href="../src/news_agent/research/scoring.py">current 0–100 attention score</a> remains available for comparison. The alert dispatcher still enforces its own policy. Materiality indicates research priority and carries no prediction of price direction.</p>
-        </article>
-      </div>
-    </section>
+<section id="alerts">
+<h2><span class="index">06</span>Telegram delivery</h2>
+<table><thead><tr><th>Path</th><th>Delivery rules</th></tr></thead><tbody>
+<tr><td>Alerts</td><td>Collect, assess and dispatch independently. The host checks freshness, confidence, quiet hours, cooldown and rate limits before sending.</td></tr>
+<tr><td>Daily report</td><td>Use the latest completed snapshot. Compare against the last confirmed report for the same recipient and renderer. Save exact chunks before delivery.</td></tr>
+<tr><td>Replies</td><td>Resolve the original message to its saved evidence and revision. Flag missing or withdrawn evidence. General questions go to the main agent.</td></tr>
+<tr><td>Feedback</td><td>Accept one private rating per confirmed alert and user. Ratings inform later evaluation and never change policy automatically.</td></tr>
+</tbody></table>
+<p>Resume after confirmed chunks only. If Telegram acceptance is uncertain, stop retries and reconcile the receipt.</p>
+<div class="links"><a href="../docs/v2-telegram.md">Telegram contract</a><a href="../docs/market-research/alerts.md">Alert policy</a><a href="../docs/v2-feedback.md">Feedback</a></div>
+</section>
 
-    <section class="chapter" id="flows">
-      <div class="section-head">
-        <h2>Trace a current flow</h2>
-        <a href="hello-stock-architecture-research.html">Compare architecture options and research →</a>
-      </div>
-      <nav aria-label="Request and delivery flows" class="paths">
-        <a href="#signals">Signal lookup</a>
-        <a href="#question">Free text</a>
-        <a href="#refresh">Bulk refresh</a>
-        <a href="#daily">Daily report</a>
-        <a href="#alerts">Market alert</a>
-      </nav>
+<section id="evaluation">
+<h2><span class="index">07</span>Evaluation and observability</h2>
+<ol>
+<li><strong>Verify coverage.</strong> Require 500 distinct eligible issuers, current primary evidence and a reviewed company source. Record missing dates and feed failures.</li>
+<li><strong>Replay in time order.</strong> Build a 20-trading-day baseline. Freeze rankings before joining independent labels and one- and five-session benchmark-relative outcomes.</li>
+<li><strong>Compare for four weeks.</strong> Blind the rankings. Measure useful items in the top ten, critical misses, repetitions, latency and cost per useful item.</li>
+<li><strong>Review delivery.</strong> Check at least seven consecutive cycles, including corrections, missing vectors and outages. Check authorization and citations before judging prose.</li>
+</ol>
+<p>Operator diagnostics report source freshness, budgets, unresolved sends, scheduler failures and publication gaps. A consolidated cost-control dashboard is deferred. Threshold changes require separate review.</p>
+<div class="links"><a href="../docs/v2-replay.md">Replay protocol</a><a href="../docs/market-research/evaluation.md">Evaluation gates</a></div>
+</section>
 
-      <article class="flow" id="signals">
-        <div>
-          <span class="label">Interactive · 01</span>
-          <h3>Explain a signal</h3>
-          <p>A direct ticker lookup can explain a weak signal even when the company is absent from the ranked list.</p>
-          <code class="example">/signals NVDA</code>
-        </div>
-        <ol>
-          <li><a href="../src/news_agent/agent/router.py">Route the command</a>
-            <p>The supervisor recognizes <code>/signals</code> and selects the research handler. A missing symbol returns usage instructions.</p></li>
-          <li><a href="../src/news_agent/research/agents.py">Read the ticker history</a>
-            <p>The research agent retrieves stored snapshots to explain movement. An empty history produces an explicit evidence gap.</p></li>
-          <li><a href="../src/news_agent/research/link_validation.py">Check the sources</a>
-            <p>Link checks update cached status. Unusable links can weaken the evidence behind a score.</p></li>
-          <li><a href="../src/news_agent/app/supervisor.py">Review and reply</a>
-            <p>The supervisor applies financial guardrails and optional reflection. With memory enabled, it records the exchange before the bot sends the reply in chunks.</p></li>
-        </ol>
-      </article>
+<section id="release">
+<h2><span class="index">08</span>Deployment</h2>
+<figure><div class="flow">
+<div class="node">Pin image<small>CI and digest</small></div><span class="arrow"></span>
+<div class="node">Drain workers<small>Resolve pending sends</small></div><span class="arrow"></span>
+<div class="node core">Verify backup<small>Encrypted Mac copy</small></div><span class="arrow"></span>
+<div class="node read">Upgrade<small>Migrate and check jobs</small></div>
+</div><figcaption>PostgreSQL stays online. A missing backup receipt stops the promotion before migration.</figcaption></figure>
+<p>Promote the bot, scheduler and active MCP service together. Verify container digests, the original volume, a fresh scheduler job, authenticated access and database reads. Revert a failed application release against the compatible schema.</p>
+<div class="links"><a href="../docs/ci-cd.md">Release procedure</a><a href="../docs/v1-archive.md">V1 migration archive</a></div>
+</section>
 
-      <article class="flow" id="question">
-        <div>
-          <span class="label">Interactive · 02</span>
-          <h3>Answer a question</h3>
-          <p>The model can choose a research tool or search the web. The active profile determines which tools it can use.</p>
-          <code class="example">What changed for Nvidia?</code>
-        </div>
-        <ol>
-          <li><a href="../src/news_agent/agent/main_agent.py">Build the request</a>
-            <p>Free text reaches the main agent with the permitted tools and any available conversation context.</p></li>
-          <li><a href="../src/news_agent/agent/tools.py">Choose a tool</a>
-            <p>If the model requests <code>research_agent</code>, the adapter uses <code>/signals</code> for one ticker and <code>/research</code> otherwise.</p></li>
-          <li><a href="../src/news_agent/harness/executor.py">Enforce limits</a>
-            <p>The executor checks permissions and arguments. Independent reads can overlap. Writes preserve execution order.</p></li>
-          <li><a href="../src/news_agent/agent/reflection.py">Check the answer</a>
-            <p>The tool result goes back to the model with its call ID. Reflection can request a corrected route within the same budget.</p></li>
-        </ol>
-      </article>
-
-      <article class="flow" id="refresh">
-        <div>
-          <span class="label">Bot or scheduler · 03</span>
-          <h3>Refresh the evidence</h3>
-          <p>The bot can run the same refresh graph on demand. A scheduled tick runs due pipelines in sequence.</p>
-          <code class="example">/refresh all</code>
-        </div>
-        <ol>
-          <li><a href="../src/news_agent/scheduler/service.py">Select work</a>
-            <p>The default intervals are 10 minutes for market prices during US trading hours, 30 minutes for breaking feeds and 24 hours for daily feeds.</p></li>
-          <li><a href="../src/news_agent/graph/nodes.py">Collect and normalize</a>
-            <p>Fetches run in parallel with bounded retries. The graph records failures, filters irrelevant items and deduplicates articles.</p></li>
-          <li><a href="../src/news_agent/research/scoring.py">Compute attention</a>
-            <p>The pipeline stores summaries and embeddings, extracts mentions and scores changes in attention. The scorer currently sets semantic similarity to zero.</p></li>
-          <li><a href="../docs/market-research/evidence-grounding.md">Check publication criteria</a>
-            <p>Candidate lists require strong evidence by default. Use <code>/refreshreport</code> to trace source failures when a completed run produces an empty list.</p></li>
-        </ol>
-      </article>
-
-      <article class="flow" id="daily">
-        <div>
-          <span class="label">Scheduled · 04</span>
-          <h3>Send a daily report</h3>
-          <p>Preview the report without sending it to Telegram. A preview may check links over the network and save their status.</p>
-          <code class="example">news-agent-harness research.report --text</code>
-        </div>
-        <ol>
-          <li><a href="../src/news_agent/scheduler/service.py">Check the local clock</a>
-            <p>After refreshes and memory work, the scheduler checks whether the report is due. The default is 18:00 in America/Toronto.</p></li>
-          <li><a href="../src/news_agent/scheduler/reports.py">Claim the day</a>
-            <p>A PostgreSQL advisory lock prevents concurrent sends. The run keeps the chosen chat across retries. A zero chat ID selects the latest user chat.</p></li>
-          <li><a href="../src/news_agent/research/service.py">Assemble the report</a>
-            <p>The scheduled profile reads 24-hour signals updated within the past day, validates links and filters candidates without loading personal chat memory.</p></li>
-          <li><a href="../src/news_agent/scheduler/reports.py">Checkpoint delivery</a>
-            <p>Each sent chunk advances the checkpoint. By default the scheduler can try up to three times, at least five minutes apart.</p></li>
-        </ol>
-      </article>
-
-      <article class="flow" id="alerts">
-        <div>
-          <span class="label">Optional · 05</span>
-          <h3>Assess a market alert</h3>
-          <p>Alerts start disabled. Shadow mode can incur model charges while suppressing immediate delivery. The inspect command reads status. See the <a href="hello-stock-integration.html#alerting">proposed alert changes</a>.</p>
-          <code class="example">news-agent-alerts inspect</code>
-        </div>
-        <ol>
-          <li><a href="../src/news_agent/alerts/collector.py">Claim eligible sources</a>
-            <p>Fast collection checks eligible feeds every 60 seconds by default. Its source switch still allows stories from regular ingestion to reach assessment.</p></li>
-          <li><a href="../src/news_agent/alerts/service.py">Assess fresh evidence</a>
-            <p>A second task checks for work every five seconds. It verifies freshness, input size, credentials, permissions and budget before calling the selected provider.</p></li>
-          <li><a href="../src/news_agent/alerts/policy.py">Apply delivery policy</a>
-            <p>The provider can suggest immediate delivery, daily inclusion or no action. Local rules check confidence, evidence, quiet hours and limits. Two sites can repeat one story and still count as two sources. The decision and any queued send commit together.</p></li>
-          <li><a href="../src/news_agent/alerts/delivery.py">Dispatch the outbox</a>
-            <p>A third task checks every five seconds. It rechecks eligibility, sends each chunk and records progress. An uncertain send stops automatic replay.</p></li>
-        </ol>
-      </article>
-    </section>
-
-    <section class="chapter split" id="design">
-      <div>
-        <h2>Current design decisions</h2>
-        <p>Where to make a change and which guarantees to keep.</p>
-      </div>
-      <div>
-        <article>
-          <h3>Keep routing separate from execution</h3>
-          <p>The LangGraph supervisor routes commands directly to domain handlers. For free text, the main agent can select tools. The <a href="../docs/harness.md">harness</a> controls permissions and budgets across both paths, including retries.</p>
-        </article>
-        <article>
-          <h3>Share evidence and scope memory to the user</h3>
-          <p>The bot and scheduler share stored research. The bot loads recent messages by chat and retrieves a user’s memories with pgvector. The scheduler <a href="../src/news_agent/memory/consolidation.py">consolidates eligible conversations</a>. Daily reports and CLI runs exclude personal memory by default.</p>
-        </article>
-        <article>
-          <h3>Keep urgent work independent of bulk refresh</h3>
-          <p>Alert tasks have their own polling times, claims and delivery queue. They share the scheduler’s database pool. The <a href="../docs/market-research/alerts.md">alert runbook</a> covers provider choice, budgets and recovery.</p>
-        </article>
-      </div>
-    </section>
-
-    <section class="chapter split" id="review">
-      <div>
-        <h2>Review questions</h2>
-        <p>Use these scenarios to check the design against the implementation.</p>
-      </div>
-      <div>
-        <details>
-          <summary>Do the subagents each run a model?</summary>
-          <p>The <a href="../src/news_agent/research/agents.py">research handler</a> plans deterministically and can use a model for synthesis. The <a href="../src/news_agent/domains/news/subagent.py">news handler</a> manages sources, refreshes and memory. The <a href="../src/news_agent/domains/runtime/subagent.py">runtime handler</a> reads diagnostics. Additional model delegates require explicit harness configuration.</p>
-        </details>
-        <details>
-          <summary>Why can a high-scoring ticker disappear from the list?</summary>
-          <p>The score measures attention. Several articles can repeat the same claim, and links can fail validation. Check <code>/signals NVDA</code> against the <a href="../docs/market-research/index.md">ranking and evidence rules</a>.</p>
-        </details>
-        <details>
-          <summary>Why might the 18:00 report arrive late?</summary>
-          <p>A long refresh or memory job can delay the daily check. The loop sleeps after each tick. Use <code>/runtime</code> and <code>/job &lt;run-id&gt;</code> to check timing, retries and the selected destination.</p>
-        </details>
-        <details>
-          <summary>Could Telegram receive the same message twice?</summary>
-          <p>A daily report chunk may repeat if the process crashes after Telegram accepts it and before the checkpoint commits. For market alerts, an uncertain send becomes <code>unknown</code>. Check the destination before taking action.</p>
-        </details>
-        <details>
-          <summary>How can I trace an unexpected answer?</summary>
-          <p>Find the run in <code>/runtime</code>. Use <code>/trace &lt;run-id&gt;</code> for the route and tool calls, then <code>/step &lt;run-id&gt; &lt;step-name&gt;</code> to inspect a failure or retry.</p>
-        </details>
-        <details>
-          <summary>Which services can receive requests?</summary>
-          <p>OpenAI supports chat, web search and embeddings. Alert assessment defaults to Jev via OpenRouter. Operators can explicitly select OpenAI Decisions. The harness restricts remote MCP tools to an allowlist.</p>
-        </details>
-        <details>
-          <summary>Which checks need a real database?</summary>
-          <p>Use a disposable PostgreSQL database with pgvector for migrations, concurrent claims and recovery tests. The <a href="../tests/README.md">test guide</a> separates these from offline checks and <a href="../docs/market-research/evaluation.md">live model evaluation</a>.</p>
-        </details>
-      </div>
-    </section>
-  </main>
-  <footer>
-    <div class="wrap">
-      <span>Hello Stock · Architecture</span>
-      <nav aria-label="More documentation">
-        <a href="hello-stock-migration.html#build">Upgrade roadmap</a>
-        <a href="../README.md">README</a>
-        <a href="../docs/architecture.md">Design notes</a>
-        <a href="../docs/ci-cd.md">Deployment</a>
-        <a href="#main">Back to top ↑</a>
-      </nav>
-    </div>
-  </footer>
-  <script>
-    const paths = [...document.querySelectorAll(".paths a")];
-    function showPath(selected) {
-      for (const link of paths) {
-        document.getElementById(link.hash.slice(1)).hidden = link !== selected;
-        if (link === selected) link.setAttribute("aria-current", "location");
-        else link.removeAttribute("aria-current");
-      }
-    }
-
-    function followHash() {
-      const match = paths.find(link => link.hash === location.hash);
-      if (match) {
-        showPath(match);
-        document.getElementById("flows").scrollIntoView();
-      } else if (!location.hash) {
-        showPath(paths[0]);
-      }
-    }
-
-    for (const link of paths) {
-      link.addEventListener("click", event => {
-        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        if (location.hash !== link.hash) history.pushState(null, "", link.hash);
-        showPath(link);
-      });
-    }
-    showPath(paths[0]);
-    window.addEventListener("load", followHash);
-    window.addEventListener("hashchange", followHash);
-
-    const printButton = document.querySelector(".print");
-    printButton.hidden = false;
-    printButton.addEventListener("click", () => window.print());
-    let collapsed;
-    window.addEventListener("beforeprint", () => {
-      collapsed = [...document.querySelectorAll("details:not([open])")];
-      for (const item of collapsed) item.open = true;
-    });
-    window.addEventListener("afterprint", () => {
-      for (const item of collapsed) item.open = false;
-    });
-  </script>
+<section id="decisions">
+<h2><span class="index">09</span>Design tradeoffs</h2>
+<table><thead><tr><th>Decision</th><th>Benefit</th><th>Cost</th></tr></thead><tbody>
+<tr><td>One database</td><td data-label="Benefit">Evidence, vectors and receipts share transactions.</td><td data-label="Cost">Collection and reads compete for resources.</td></tr>
+<tr><td>Fixed universe</td><td data-label="Benefit">Stable issuer and industry comparisons.</td><td data-label="Cost">Smaller issuers fall outside rankings.</td></tr>
+<tr><td>Approved feeds</td><td data-label="Benefit">Bounded model spend and attributable facts.</td><td data-label="Cost">Important stories can be missed.</td></tr>
+<tr><td>Frozen results</td><td data-label="Benefit">Reproducible replies without paid reads.</td><td data-label="Cost">New evidence waits for publication.</td></tr>
+<tr><td>Human theme review</td><td data-label="Benefit">Similarity cannot silently assign exposure.</td><td data-label="Cost">Emerging topics take longer to appear.</td></tr>
+<tr><td>Private endpoint</td><td data-label="Benefit">No public research port.</td><td data-label="Cost">Remote clients require a private route.</td></tr>
+</tbody></table>
+</section>
+</main>
+</div>
+<script>
+const links = Array.from(document.querySelectorAll("nav a"));
+function highlight() {
+  const active = links.filter(link => document.querySelector(link.hash).getBoundingClientRect().top <= 110).pop() || links[0];
+  for (const link of links) {
+    if (link === active) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
+  }
+}
+highlight();
+addEventListener("scroll", highlight, {passive:true});
+</script>
 </body>
 </html>

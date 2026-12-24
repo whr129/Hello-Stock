@@ -249,7 +249,16 @@ async def _run(args: argparse.Namespace) -> None:
         raise ValueError("--seed-themes requires --apply")
     if args.activate and not args.apply:
         raise ValueError("--activate requires --apply")
-    roster = UniverseInput.model_validate_json(Path(args.file).read_text())
+    candidate = Path(args.file).read_bytes()
+    if args.activate:
+        from news_agent.v2.roster_review import review_roster
+
+        if not args.review:
+            raise ValueError("Activation requires a US domicile and valuation evidence manifest")
+        report = review_roster(candidate, json.loads(Path(args.review).read_bytes()))
+        if not report["ready_for_import"]:
+            raise ValueError("Roster evidence review incomplete")
+    roster = UniverseInput.model_validate_json(candidate)
     if not args.apply:
         previous = {}
         if args.previous:
@@ -273,6 +282,7 @@ async def _run(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", help="JSON roster of at least 500 unique eligible issuers in USD")
+    parser.add_argument("--review", help="Evidence manifest for the exact activation input")
     parser.add_argument("--previous", help="Previous JSON roster for an offline preview")
     parser.add_argument("--apply", action="store_true", help="Store the validated roster")
     parser.add_argument(

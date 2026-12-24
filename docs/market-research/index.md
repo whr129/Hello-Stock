@@ -1,30 +1,17 @@
 # Market research
 
-The assistant ranks market attention and explains the supporting evidence. It does
-not recommend trades. See the [README](../../README.md) for all commands and
-[architecture](../architecture.md) for the execution flow.
+[System design](../architecture.md) · [Scoring](../v2-scoring.md) · [Evidence rules](evidence-grounding.md)
 
 ## Research behavior
 
-- `/research` updates research analysis from stored content and returns candidates. It is not a substitute for `/refresh all` when ingestion has not run.
-- `/candidates` lists up to three ranked candidates by default.
-- `/signals <ticker>` explains a ticker's stored signal, components, evidence, gaps, and score movement.
-- `/researchstatus` shows recent research/refresh runs and source availability.
-- `/sourcehealth` reports source quality and failures.
-- The scheduler delivers a daily report of recent stored candidates to Telegram
-  using the [daily report settings](../../README.md#daily-research-report).
-  Use `/refreshreport` to request refresh diagnostics.
+With both Telegram v2 switches enabled, `/changes`, `/research`, `/candidates`
+and `/researchstatus` read completed changes. `/signals` and `/timeline` read
+company history. Replies to a delivered message use its saved revision.
+`/sourcehealth` and `/refreshreport` remain administrative diagnostics.
 
-The [scorer](../../src/news_agent/research/scoring.py) combines mention velocity,
-source diversity, recency, price momentum, volume, theme persistence, source trust,
-evidence quality, and novelty. The scorer sets `semantic_similarity` to zero but
-includes its configured weight in the denominator of the weighted average.
-Missing price or volume data gives the corresponding component a neutral score.
-
-The [evidence rules](evidence-grounding.md) determine which signals appear.
-A high attention score can still fall short on independent sources or working links.
-Optional company web research (`RESEARCH_WEB_ENABLED`) adds external evidence to a
-report without changing the stored score.
+The manual refresh and compatibility paths can still compute attention signals.
+The [historical scorer](../../src/news_agent/research/scoring.py) is separate
+from v2 materiality. External web research cannot change a stored assessment.
 
 ## Sources
 

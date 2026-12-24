@@ -24,6 +24,7 @@ from news_agent.v2.models import (
 PUBLIC_METADATA = frozenset(
     {
         "accession_number",
+        "publication_time_recovered",
         "filing_form",
         "filing_items",
         "release_id",
@@ -119,6 +120,7 @@ async def capture_item(
     )
     if historical and prior is not None:
         return prior
+    historical = historical or metadata.get("publication_time_recovered") is True
     safe_metadata = {key: metadata[key] for key in PUBLIC_METADATA if key in metadata}
     safe_metadata["historical_partial"] = historical
     safe_metadata["partial_history"] = historical

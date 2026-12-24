@@ -66,3 +66,17 @@ adds no model call. Retained uncertain samples currently receive lexical discove
 
 No autonomous theme promotion, semantic clustering, provider page/body enrichment,
 recursive improvement, or investment-performance claims are implemented in this slice.
+
+## Operator review
+
+- `python -m news_agent.v2.theme_review list` shows the latest version of each topic.
+- `python -m news_agent.v2.theme_review search QUERY` searches visible evidence.
+  Add `--seed OBSERVATION_ID` to fuse a matching stored vector without a model call.
+- `python -m news_agent.v2.theme_review approve THEME_ID VERSION OBSERVATION_IDS...`
+  creates a new reviewed version. Optional `--exposure OBSERVATION=ISSUER`
+  binds inferred exposure to the cited observation and a current roster member.
+
+Approval replaces the evidence set. Each selected observation must support a
+different, active, current event. Disabled sources and historical imports cannot
+qualify. Changes are versioned, and a stale review fails. Growth compares two
+seven-day windows only with continuous compatible coverage and a nonzero baseline.
