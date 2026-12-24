@@ -336,7 +336,10 @@ class NewsSubagent:
             if command == "/forget":
                 if not args:
                     return {
-                        "response": "Usage: /forget <memory-id>",
+                        "response": (
+                            "Nothing was deleted. Use /memory to find the saved memory ID, "
+                            "then send /forget <memory-id>."
+                        ),
                         "metadata": {"capability": "memory_admin"},
                     }
                 removed = await repository.forget(user_id, args[0])

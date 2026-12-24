@@ -33,6 +33,7 @@ from news_agent.alerts.service import assessment_state, build_evidence_state
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CASES = ROOT / "tests/evaluation/market_alert_cases.jsonl"
 CONFIDENCE_THRESHOLD = 0.85
+HOST_CONFIDENCE = DeliveryPolicyConfig().min_confidence
 
 
 class EvaluationJevClient(JevClient):
@@ -204,7 +205,7 @@ async def evaluate_cases(
     client: Any,
     *,
     max_cost_usd: float,
-    host_confidence: float = 0.85,
+    host_confidence: float = HOST_CONFIDENCE,
     provider: str = "jev",
 ) -> tuple[list, dict]:
     if provider not in {"openai", "jev"}:
@@ -216,6 +217,9 @@ async def evaluate_cases(
     rows = []
     consumed = 0.0
     stop_reason = None
+    # The same decisions and evidence must be used for every threshold.
+    thresholds = {HOST_CONFIDENCE, 0.75, 0.80, CONFIDENCE_THRESHOLD, 0.90, host_confidence}
+    sensitivity = {t: Counter() for t in sorted(thresholds)}
     for case in cases:
         reserve = reservation_usd(case, provider=provider)
         if consumed + reserve > max_cost_usd:
@@ -255,26 +259,32 @@ async def evaluate_cases(
                 for entry in request_state["delivery_history"]
                 if entry.get("delivered_at")
             ]
-            guard = guard_delivery(
+            evidence = [ArticleEvidence.model_validate(e) for e in request_state["evidence"]]
+            update = is_material_update(
                 decision,
-                [ArticleEvidence.model_validate(entry) for entry in request_state["evidence"]],
-                config=DeliveryPolicyConfig(
-                    enabled=True, shadow_mode=False, chat_id=1, min_confidence=host_confidence
-                ),
-                now=datetime.fromisoformat(request_state["as_of"]),
-                last_delivered_at=max(history_times, default=None),
-                recent_deliveries=history_times,
-                material_update=is_material_update(
-                    decision,
-                    event_revision=request_state["event_revision"],
-                    delivery_history=request_state["delivery_history"],
-                ),
+                event_revision=request_state["event_revision"],
+                delivery_history=request_state["delivery_history"],
             )
-            row["host_guard"] = {
-                "allowed": guard.allowed,
-                "reason": guard.reason,
-                "not_before": guard.not_before.isoformat() if guard.not_before else None,
-            }
+            for threshold, counts in sensitivity.items():
+                guard = guard_delivery(
+                    decision,
+                    evidence,
+                    config=DeliveryPolicyConfig(
+                        enabled=True, shadow_mode=False, chat_id=1, min_confidence=threshold
+                    ),
+                    now=datetime.fromisoformat(request_state["as_of"]),
+                    last_delivered_at=max(history_times, default=None),
+                    recent_deliveries=history_times,
+                    material_update=update,
+                )
+                if guard.allowed:
+                    counts["tp" if case.expected_delivery == "immediate_alert" else "fp"] += 1
+                if threshold == host_confidence:
+                    row["host_guard"] = {
+                        "allowed": guard.allowed,
+                        "reason": guard.reason,
+                        "not_before": guard.not_before.isoformat() if guard.not_before else None,
+                    }
             row.update(
                 decision=decision.model_dump(mode="json"),
                 reported_cost_usd=decision.usage.cost if provider == "jev" else None,
@@ -309,6 +319,15 @@ async def evaluate_cases(
             break
     summary = summarize(rows, expected_cases=len(cases), provider=provider)
     expected_urgent = sum(case.expected_delivery == "immediate_alert" for case in cases)
+    summary["host_sensitivity"] = {
+        f"{threshold:.2f}" if round(threshold, 2) == threshold else str(threshold): {
+            "detected": counts["tp"],
+            "false_urgent": counts["fp"],
+            "precision": counts["tp"] / counts.total() if counts.total() else None,
+            "recall": counts["tp"] / expected_urgent if expected_urgent else None,
+        }
+        for threshold, counts in sensitivity.items()
+    }
     summary["urgent_expected"] = expected_urgent
     for prefix in ("urgent", "confident_urgent", "host_urgent"):
         true_count = sum(
@@ -401,7 +420,7 @@ def main() -> None:
     parser.add_argument(
         "--host-confidence",
         type=float,
-        default=0.85,
+        default=HOST_CONFIDENCE,
         help="Evaluation-only host threshold; never changes application settings",
     )
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)

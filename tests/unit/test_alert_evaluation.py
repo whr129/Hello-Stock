@@ -123,6 +123,19 @@ def test_low_confidence_urgent_predictions_cannot_pass_gate():
 
 
 @pytest.mark.asyncio
+async def test_default_host_policy_and_sensitivity_reuse_one_decision():
+    case = load_cases(max_cases=1)
+    client = SimpleNamespace(assess=AsyncMock(return_value=decision(confidence=0.77)))
+    _, metrics = await evaluate_cases(case, client, max_cost_usd=0.10)
+    assert client.assess.await_count == 1
+    assert metrics["host_confidence_threshold"] == 0.70
+    assert metrics["host_urgent_recall"] == 1
+    assert metrics["host_sensitivity"]["0.70"]["recall"] == 1
+    assert metrics["host_sensitivity"]["0.85"]["recall"] == 0
+    assert metrics["host_sensitivity"]["0.85"]["precision"] is None
+
+
+@pytest.mark.asyncio
 async def test_budget_reserved_before_each_call_and_missing_cost_charged_conservatively():
     cases = load_cases(max_cases=2)
     client = SimpleNamespace(assess=AsyncMock(return_value=decision(cost=None)))

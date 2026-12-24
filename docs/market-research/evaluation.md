@@ -1,5 +1,7 @@
 # Market research evaluation
 
+For command routing, stored Telegram replies, alert thresholds and historical market outcomes, use the [V2 benchmark](../v2-benchmark.md) and [measured results](../../reports/eval/v2-evaluation-20261224.md).
+
 Code correctness and answer quality are separate checks. [The test guide](../../tests/README.md) describes unit, regression, and evaluation folders. The versioned [prompt corpus](../../tests/evaluation/market_research_cases.jsonl) supplies prompt IDs, requests, and expected answer properties.
 
 ## Offline checks

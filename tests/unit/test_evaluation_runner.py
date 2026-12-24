@@ -30,6 +30,11 @@ def _judge_response(**score_overrides: int) -> JudgeResponse:
     )
 
 
+def test_explicit_judge_failure_cannot_be_overridden_by_average_scores() -> None:
+    negative = _judge_response().model_copy(update={"pass_": False})
+    assert not _enforce_judgment_contract(negative)["pass"]
+
+
 def test_judge_contract_enforces_critical_score_threshold() -> None:
     judgment = _enforce_judgment_contract(_judge_response(grounding=3))
 

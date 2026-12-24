@@ -100,7 +100,7 @@ def fetch_releases(ticker: str, *, limit: int, now: datetime) -> dict:
                 continue
             sampled_pages += 1
             try:
-                page = _ReleasePage()
+                page = _ReleasePage(item["title"])
                 page.feed(_fetch(client, item["url"], 2_500_000).decode("utf-8", "replace"))
                 page.close()
                 for value in (page.paragraph, page.description):
