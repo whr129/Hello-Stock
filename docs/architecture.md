@@ -4,9 +4,30 @@
 [Run locally](../README.md#local-setup) · [Harness configuration](harness.md) ·
 [Alert operations](market-research/alerts.md)
 
-This page describes v1. The [v2 design and flow diagrams](../reports/hello-stock-option-b-plan.html)
-describe the proposed upgrade. The [migration checklist](../reports/hello-stock-migration.html)
-is for planning and rehearsal. Current deployment instructions remain in [CI/CD](ci-cd.md).
+The default service still runs the v1 paths below. The [v2 diagrams](../reports/hello-stock-option-b-plan.html)
+and [migration checklist](../reports/hello-stock-migration.html) describe the broader target.
+See [CI/CD](ci-cd.md) for manual promotion and [rollout steps](../README.md#v2-rollout)
+for the implemented controls.
+
+## Optional v2 flow
+
+1. Bulk and urgent collection append [dated observations](v2-capture.md) alongside
+   existing articles. Direct links use the [activated roster](v2-data.md).
+   Text search works even when compatible vectors are missing.
+2. With capture enabled, the scheduler runs a bounded [research batch](v2-scoring.md)
+   every 15 minutes and publishes an immutable view. Paid decisions require an
+   explicit flag and a positive budget. Optional hourly discovery records private
+   candidates independently of delivery. The v1 alert policy has its own source gate.
+3. The [MCP service](v2-mcp.md), CLI and [Telegram bot](v2-telegram.md) use the
+   same completed runs. Telegram can query the VPS locally during a read-service outage.
+   Confirmed report chunks point to their original run and revisions.
+4. [Private ratings](v2-feedback.md) reference confirmed deliveries only. The
+   [offline evaluator](v2-replay.md) has no path to production settings or sends.
+
+The daily report compares available completed views. Incomplete coverage,
+unverified links, unsupported filing metadata and missing historical windows stay
+visible as gaps. Human theme review, real-data evaluation and release decisions
+remain separate from scheduled processing.
 
 Hello Stock runs a Telegram bot and a scheduler. They share PostgreSQL and the same
 Python domain code. LangGraph coordinates chat and refresh in separate graphs.

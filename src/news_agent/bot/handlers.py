@@ -1,5 +1,12 @@
 from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
 
 from news_agent.agent.router import COMMAND_INTENTS
 
@@ -31,8 +38,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 def register_handlers(application: Application) -> None:
+    from news_agent.v2.feedback import handle_feedback
     from news_agent.v2.telegram import COMMANDS
 
+    application.add_handler(CallbackQueryHandler(handle_feedback, pattern=r"^v2fb:"))
     for command in (*COMMAND_INTENTS, *sorted(COMMANDS)):
         application.add_handler(CommandHandler(command.removeprefix("/"), handle_message))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))

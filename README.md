@@ -6,7 +6,7 @@ in the data. It also answers general web questions and can deliver daily researc
 time-sensitive alerts. Its reports are informational and do not recommend trades.
 
 **[Architecture walkthrough](reports/hello-stock-architecture.html)** ·
-[Proposed v2 design](reports/hello-stock-option-b-plan.html) ·
+[V2 design](reports/hello-stock-option-b-plan.html) ·
 [System design](docs/architecture.md) · [Telegram commands](#telegram-commands) ·
 [Deployment](docs/ci-cd.md)
 
@@ -50,9 +50,28 @@ Open [the HTML walkthrough](reports/hello-stock-architecture.html) in a browser 
 your checkout to trace individual requests and background jobs. On GitHub, download
 the HTML file to view it. The page works offline. Its source links use the checkout.
 
-For the proposed upgrade, open the [nine design chapters](reports/hello-stock-option-b-plan.html#directory)
+For the design rationale, open the [nine design chapters](reports/hello-stock-option-b-plan.html#directory)
 or go straight to the [v1 to v2 migration checklist](reports/hello-stock-migration.html).
 Keep the HTML files and `hello-stock-design.css` together in `reports/` for offline review.
+
+## V2 rollout
+
+Merging to `main` publishes a container. [Production promotion](docs/ci-cd.md)
+is manual. V1 remains the default. V2 operates on the same PostgreSQL instance,
+and each user-facing feature starts disabled.
+
+| Stage | Code and operating instructions |
+| --- | --- |
+| Prepare the roster | [Apply 0008 and preview a reviewed USD universe](docs/v2-data.md). Validate membership and issuer aliases before activation. |
+| Collect changes | [Enable capture, then backfill in batches](docs/v2-capture.md). Discovery candidates stay private. |
+| Assess and rank | [Configure the trusted feeds and a separate spending limit](docs/v2-scoring.md). Inspect coverage and [replay recorded data](docs/v2-replay.md). |
+| Share evidence | [Provision the restricted MCP reader and SSH tunnel](docs/v2-mcp.md). A Mac connection is optional for Telegram. |
+| Deliver reports | [Configure a private destination and verify message replies](docs/v2-telegram.md). Test ambiguous sends before cutover. |
+| Collect ratings | [Apply 0009 and enable private feedback](docs/v2-feedback.md). Compare the pilot without changing live policy. |
+
+A fresh installation uses `alembic upgrade head` for both additive migrations.
+Do not import a synthetic roster into production. The repository contains no live
+coverage claims, released historical results or automatically approved topics.
 
 ## Local setup
 
