@@ -106,20 +106,39 @@ and as-of membership. Tests do not certify the economic accuracy of a live roste
 
 ## Company source checks
 
-Run `python -m news_agent.v2.pilot_sources` from the collector network. Optionally
-supply `--candidate FILE` for a local issuer and ticker comparison. Requests go
-only to the fixed public feeds. The check reads no database, sends no candidate
-data and never enrolls a source, scores an event or starts the pilot.
+Run `python -m news_agent.v2.pilot_sources` from the collector network. Add
+`--candidate FILE` to check the ticker and issuer ID of each owner locally.
+The probe reads public feeds without database access, model calls or delivery.
+No requests send roster data to providers.
 
-| Evidence | Acceptance rule | Coverage limit |
+| Source | Check | Limit |
 | --- | --- | --- |
-| [Nasdaq Trader halts](https://nasdaqtrader.com/Trader.aspx?id=TradeHaltRSS) | Use the Nasdaq market, symbol, reason and [Eastern halt time](https://nasdaqtrader.com/trader.aspx?id=TradeHalts). Deduplicate by symbol and time. | Includes pauses and exchange actions. A halt alone does not identify an enforcement decision. |
-| [NVIDIA](https://investor.nvidia.com/investor-resources/rss/default.aspx) and [Tesla](https://ir.tesla.com/press?view=all) | Match the feed owner to a dated issuer ID. Require a first-party link, publication time and separate text. | A valid announcement can be a webcast or promotion. Review event type before scoring. |
-| [AMD](https://ir.amd.com/news-events/press-releases/rss) | Retain the RSS timestamp. Check the original page for missing details. | A title alone is insufficient. The feed check does not fetch article bodies. |
-| [Apple](https://www.apple.com/newsroom/rss-feed.rss) | Treat updates separately from first publication. | Date-only records cannot support intraday replay. |
+| [Nasdaq Trader](https://nasdaqtrader.com/Trader.aspx?id=TradeHaltRSS) | Nasdaq venue, symbol, reason and Eastern halt time | A halt can have multiple causes. |
+| [NVIDIA](https://investor.nvidia.com/investor-resources/rss/default.aspx) and [Tesla](https://ir.tesla.com/press?view=all) | First-party link, publication time and distinct text | Some releases promote products or announce webcasts. |
+| [AMD](https://ir.amd.com/news-events/press-releases), [Intel](https://www.intc.com/sitemap), [Intuit](https://investors.intuit.com/sitemap), [KLA](https://ir.kla.com/news-events/press-releases), [Microchip](https://www.microchip.com/en-us/about/media-center/rss-feeds), [Marvell](https://investor.marvell.com/sitemap) and [Teradyne](https://investors.teradyne.com/sitemap) | Add `--pages` to check one dated release when a feed lacks text. Allow only fixed HTTPS hosts and release paths. Reject redirects. | A description or article paragraph confirms text availability on one page. |
+| [Apple](https://www.apple.com/newsroom/rss-feed.rss) | Distinguish update from publication time | Date-only records cannot support intraday replay. |
+| [GDELT Article List](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) | Add `--headlines` with a candidate. Count distinct HTTPS links per issuer from a rolling feed. | Time can mean first observation. Mentions are discovery leads only. |
 
-The counts measure available fields. They do not establish completeness, truth or
-event materiality. Compare feed owners against the active roster, including aliases,
-before claiming coverage. Keep uncovered issuers unknown. Direct announcements
-can miss material agreements, insolvencies and regulatory actions. Keep the full
-ranking pilot paused while those gaps are unmeasured.
+The candidate JSON contains `members` with `issuer_id`, `ticker`, optional symbol
+`aliases`, legal `name` and optional reviewed `news_names`. Keep the last field in a
+separate probe file. The import schema rejects it. The scan accepts explicit cashtags,
+Nasdaq-prefixed symbols and unique name phrases. It never opens links from GDELT.
+Review the feed timestamp and avoid adding counts across overlapping windows.
+
+Measure issuers checked, issuers mentioned and verified primary coverage separately.
+An empty window cannot prove the absence of news. Neither source checks nor
+headline matches enable research scoring or qualify a day for the ranking pilot.
+
+## Free valuation checks
+
+Use dated USD share prices from the [ITOT](https://www.ishares.com/us/products/239724/)
+and [IWV](https://www.ishares.com/us/products/239714/) holdings files. Save the files
+with the review since the download URLs roll forward. Both funds use the same provider.
+The funds' position values and quantities do not represent issuer capitalization.
+
+Multiply each listed class price by its respective reported outstanding shares.
+Check recent corporate actions, unlisted shares, paired interests and treasury stock
+before combining classes. Compare the result with an external screen such as
+[TickerAtlas](https://github.com/MeridianAlgo/TickerAtlas). Its update time alone
+does not establish a valuation date. A small difference is a diagnostic.
+Resolve disputed membership on both sides of the cutoff before activation.

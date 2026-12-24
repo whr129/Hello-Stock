@@ -78,3 +78,64 @@ def test_probe_rejects_bad_feeds_and_omits_unchecked_membership(monkeypatch):
     members = [{"ticker": "NVDA", "issuer_id": "sec-cik-0001045810"}]
     sources = pilot_sources.probe(members)["sources"]
     assert sources["NVDA"]["candidate_match"] and not sources["AMD"]["candidate_match"]
+
+
+def test_discovery_counts_unique_mentions_without_attributing_ambiguous_names():
+    import pytest
+
+    from news_agent.v2.pilot_sources import check_headlines
+
+    members = [
+        {"ticker": "AAA", "aliases": ["AAAB"], "issuer_id": "1", "news_names": ["One"]},
+        {"ticker": "BBB", "name": "B & B", "issuer_id": "2", "news_names": ["One"]},
+        {"ticker": "CCC", "issuer_id": "3"},
+    ]
+    item = {"title": "One AAA $AAAB. B & B", "link": "https://news.example/1"}
+    result = check_headlines(
+        [
+            item,
+            dict(item, link=item["link"] + "#top"),
+            dict(item, title="NASDAQ: AAA", link="https://news.example/2"),
+            dict(item, title="One $AAABX CCC", link="https://news.example/3"),
+            dict(item, title="$CCC", link="https://user:secret@news.example/1"),
+        ],
+        members,
+    )
+    assert result == {
+        "discovery_only": True,
+        "issuers_checked": 3,
+        "issuers_mentioned": 2,
+        "links_per_ticker": {"AAA": 2, "BBB": 1},
+    }
+    with pytest.raises(ValueError, match="Ambiguous"):
+        check_headlines([], [*members, {"ticker": "AAAB", "issuer_id": "4"}])
+
+
+def test_page_sample_fetches_only_one_dated_same_host_press_release(monkeypatch):
+    from news_agent.v2 import pilot_sources
+
+    prefix = "https://www.intc.com/news-events/press-releases/detail/"
+    row = {"title": "Report", "published_parsed": NOW.utctimetuple(), "link": prefix + "1/first"}
+    requests = []
+    body = (
+        b"<p>Unrelated footer or generic page text is not a release.</p>"
+        b'<article class="full-news-article"><p>  </p>'
+        b"<p><script>const unrelated = 'long enough to look like a release';</script></p>"
+    )
+
+    def fetch(client, url, limit):
+        requests.append(url)
+        return body
+
+    monkeypatch.setattr(pilot_sources, "_fetch", fetch)
+    rows = [
+        dict(row, link="https://foreign.example/1/first"),
+        dict(row, link=prefix + "1/../escape"),
+        dict(row, link=prefix + "2/undated", published_parsed=None),
+        row,
+        dict(row, link=prefix + "3/last"),
+    ]
+    assert pilot_sources.check_page(None, "INTC", rows, NOW) == "no_description"
+    assert requests == [row["link"]]
+    body += b"<p>Our results for Q3 grew by 15%.</p></article>"
+    assert pilot_sources.check_page(None, "INTC", rows, NOW) == "article_paragraph_found"
