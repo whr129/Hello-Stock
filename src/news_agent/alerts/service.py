@@ -284,7 +284,44 @@ class MarketAlertService:
         rows = (
             await session.execute(statement.order_by(Article.created_at.desc()).limit(5000))
         ).all()
+        if self.settings.market_alert_strict_sources:
+            rows = await self._approved_articles(session, rows, now)
         return [item for article, source in rows if (item := self._evidence(article, source))]
+
+    async def _approved_articles(self, session, rows, now):
+        from news_agent.v2.eligibility import article_review_eligibility
+        from news_agent.v2.universe import members_as_of
+
+        symbols = {
+            ticker: row.issuer_id
+            for row in await members_as_of(session, now)
+            for ticker in (row.ticker, *row.aliases)
+        }
+        members = set(symbols.values())
+        approved = []
+        for article, source in rows:
+            direct = {symbols[t] for t in article.related_tickers or () if t in symbols}
+            result = article_review_eligibility(
+                source, article, member_issuer_ids=members, direct_issuer_ids=direct, now=now
+            )
+            if result.eligible:
+                approved.append((article, source))
+        return approved
+
+    async def _approved_queue(self, session, records, now):
+        # Recheck old work and revoked sources before reserving any paid request.
+        if not all(row.article_id.isdecimal() for row in records):
+            return False
+        rows = (await session.execute(
+            select(Article, Source)
+            .join(Source, Article.source_id == Source.id)
+            .where(Article.id.in_([int(row.article_id) for row in records]))
+        )).all()
+        current = {
+            (str(article.id), article.revision, article.url)
+            for article, _ in await self._approved_articles(session, rows, now)
+        }
+        return all((row.article_id, row.revision, row.url) in current for row in records)
 
     async def _lock(self, session: Any, scope: str) -> None:
         key = int.from_bytes(hashlib.sha256(scope.encode()).digest()[:8], "big", signed=True)
@@ -508,6 +545,10 @@ class MarketAlertService:
             blocked = None
             if expired:
                 blocked = ("evidence_expired", "expired")
+            elif self.settings.market_alert_strict_sources and not await self._approved_queue(
+                session, records, now
+            ):
+                blocked = ("source_policy", "source_policy")
             elif len(json.dumps(payload["state"], ensure_ascii=False)) > 12000:
                 blocked = ("input_too_large", "input_too_large")
             elif not self.allowed or not self._has_decision_key:

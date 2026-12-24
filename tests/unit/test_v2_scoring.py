@@ -1,0 +1,211 @@
+"""Cost and research-ranking boundaries; no provider requests."""
+
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+
+from news_agent.alerts.decision import JevDecision, JevUsage
+from news_agent.alerts.openai_decision import OPENAI_DECISION_MODEL
+from news_agent.storage.models import Source
+from news_agent.v2.eligibility import FEEDS, approved_source, review_eligibility
+from news_agent.v2.models import MarketObservation
+from news_agent.v2.projection import aggregate_companies
+from news_agent.v2.scoring import (
+    ResearchScoringService,
+    input_digest,
+    request_reservation,
+    validated_materiality,
+)
+
+NOW = datetime(2026, 11, 1, tzinfo=UTC)
+
+
+def eligible_pair(kind="sec_8k"):
+    host, path = FEEDS[kind]
+    suffix = "?action=getcurrent&type=8-K" if kind == "sec_8k" else ""
+    source = Source(
+        id=1,
+        url=f"https://{host}{path}{suffix}",
+        enabled=True,
+        config={"research_enabled": True, "research_review_kind": kind},
+    )
+    paths = {
+        "sec_8k": "/Archives/edgar/data/1/filing.htm",
+        "sec_suspensions": "/files/litigation/suspensions/2026/order.pdf",
+        "fed_policy": "/newsevents/pressreleases/monetary20261101a.htm",
+        "bls_cpi": "/news.release/archives/cpi_11012026.htm",
+        "bls_jobs": "/news.release/empsit.htm",
+    }
+    observation = MarketObservation(
+        source_id=1,
+        public=True,
+        url=f"https://{host}{paths[kind]}",
+        title="Federal Reserve issues FOMC statement",
+        excerpt="Verified research facts.",
+        published_at=NOW,
+        observed_at=NOW,
+        metadata_json={
+            "filing_form": "8-K",
+            "filing_items": ["2.02"],
+            "accession_number": "0000000001-26-000001",
+            "release_id": "release-1",
+        },
+    )
+    return source, observation
+
+
+def decision(**changes):
+    fields = dict(
+        delivery="immediate_alert",
+        confidence=0.9,
+        materiality=2.5,
+        event_type="earnings",
+        reason_code="material_new_event",
+        sentiments={},
+        model=OPENAI_DECISION_MODEL,
+        provider="openai",
+        attempts=1,
+        usage=JevUsage(input_tokens=10, output_tokens=0, cost=0.001),
+        probabilities={"materiality": {"0": 0.0, "1": 0.0, "2": 0.5, "3": 0.5}},
+    )
+    return JevDecision(**(fields | changes))
+
+
+def check(source, observation, **changes):
+    return review_eligibility(
+        source,
+        observation,
+        **{
+            "member_issuer_ids": {"issuer-1"},
+            "direct_issuer_ids": {"issuer-1"},
+            "now": NOW,
+            **changes,
+        },
+    )
+
+
+def test_five_feed_gate_rejects_private_spoofed_future_and_unverified_events():
+    for kind in FEEDS:
+        source, observation = eligible_pair(kind)
+        assert check(source, observation).eligible
+        observation.metadata_json = {**observation.metadata_json, "historical_partial": True}
+        assert check(source, observation).reason == "historical_backfill"
+        observation.metadata_json.pop("historical_partial")
+        observation.observed_at = NOW + timedelta(seconds=1)
+        assert not check(source, observation).eligible
+        observation.observed_at = NOW
+        observation.url = observation.url.replace("https://", "https://attacker.example/")
+        assert not check(source, observation).eligible
+        source.owner_user_id = 10
+        assert approved_source(source) is None
+    source, observation = eligible_pair()
+    assert not check(source, observation, direct_issuer_ids={"other"}).eligible
+    observation.metadata_json["filing_items"] = ["8.01"]
+    assert check(source, observation).reason == "filing_item_not_eligible"
+    source.config["research_review_kind"] = []
+    assert approved_source(source) is None
+
+
+def test_materiality_is_expected_value_not_urgency_or_return_probability():
+    assert validated_materiality(decision())[0] == 2.5
+    assert validated_materiality(decision(delivery="ignore"))[0] == 2.5
+    for invalid in (
+        decision(materiality=1.0),
+        decision(probabilities={"materiality": {"0": 0.0, "1": 0.0, "2": 0.2, "3": 0.2}}),
+        decision(provider="jev"),
+    ):
+        with pytest.raises(ValueError):
+            validated_materiality(invalid)
+
+
+def test_budget_reservation_and_cache_include_exact_evidence():
+    assert request_reservation({"text": "evidence"}, 0.05) == Decimal("0.05")
+    assert request_reservation({"text": "很" * 10000}, 0) > 0
+    assert input_digest({"a": 1, "b": 2}) == input_digest({"b": 2, "a": 1})
+    assert input_digest({"a": 1}) != input_digest({"a": 2})
+    with pytest.raises(ValueError):
+        request_reservation({}, float("nan"))
+
+
+@pytest.mark.asyncio
+async def test_disabled_scoring_never_opens_database_or_client():
+    def forbidden():
+        raise AssertionError("Disabled scoring touched the database")
+
+    service = ResearchScoringService(forbidden, SimpleNamespace(research_decisions_enabled=False))
+    assert await service.process_once() == {"disabled": 1}
+    assert await service.assess(1) == "disabled"
+
+
+def test_company_maximum_industry_breadth_and_incomplete_coverage():
+    members = [{"issuer_id": str(i), "industry": "chips"} for i in range(6)]
+
+    def event(identifier, issuer, score, sources=1):
+        return {
+            "event_id": identifier,
+            "issuer_ids": [issuer],
+            "materiality": score,
+            "status": "active",
+            "independent_sources": sources,
+            "known_timestamp": 1,
+        }
+
+    events = [
+        event(1, "0", 2.5),
+        event(2, "0", 2.5),
+        event(3, "1", 2.5, 2),
+        event(4, "2", 3) | {"status": "retracted"},
+    ]
+    companies, industries = aggregate_companies(
+        members, events, checked_ids={str(i) for i in range(6)}
+    )
+    assert companies[0]["materiality"] == 2.5
+    assert companies[2]["materiality"] is None
+    assert industries[0]["breadth"] == 2 / 6
+    assert industries[0]["companies"][0]["issuer_id"] == "1"
+    _, partial = aggregate_companies(members, events, checked_ids={"0", "1"})
+    assert partial[0]["breadth"] is None
+    assert partial[0]["checked"] == 2
+
+
+def test_feed_override_cannot_impersonate_an_official_source():
+    from news_agent.v2.eligibility import approved_source
+
+    source, _ = eligible_pair()
+    assert approved_source(source) == "sec_8k"
+    source.config["feed_url"] = "https://example.org/feed"
+    assert approved_source(source) is None
+
+
+@pytest.mark.asyncio
+async def test_queued_alert_is_checked_again_after_source_revocation(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from news_agent.alerts.service import MarketAlertService
+    from news_agent.v2 import universe
+
+    source, observation = eligible_pair("fed_policy")
+    record = SimpleNamespace(article_id="42", revision=1, url=observation.url)
+    article = SimpleNamespace(
+        source_id=source.id,
+        id=42,
+        revision=1,
+        url=record.url,
+        related_tickers=[],
+        title=observation.title,
+        published_at=NOW,
+        created_at=NOW,
+        extracted_text="Public notice",
+        provider_metadata={},
+    )
+    rows = Mock()
+    rows.all.return_value = [(article, source)]
+    session = AsyncMock()
+    session.execute.return_value = rows
+    monkeypatch.setattr(universe, "members_as_of", AsyncMock(return_value=[]))
+    service = object.__new__(MarketAlertService)
+    assert await service._approved_queue(session, [record], NOW)
+    source.enabled = False
+    assert not await service._approved_queue(session, [record], NOW)

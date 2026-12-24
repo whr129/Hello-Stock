@@ -1,0 +1,233 @@
+"""Transactional cost and immutable-publication checks in the disposable test database."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select, text, update
+from test_alert_storage_postgres import URL, sessions  # noqa: F401
+
+from news_agent.alerts.decision import JevDecision, JevUsage
+from news_agent.alerts.openai_decision import OPENAI_DECISION_MODEL
+from news_agent.storage.models import Source
+from news_agent.v2.models import (
+    EventAssessment,
+    EventEvidence,
+    EventIssuer,
+    EventRevision,
+    MarketObservation,
+    ProjectionRun,
+    ResearchBudget,
+    UniverseMember,
+    UniverseVersion,
+)
+from news_agent.v2.projection import publish_projection
+from news_agent.v2.scoring import ResearchScoringService, reconcile_assessment
+
+pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
+
+
+async def seed(factory):
+    now = datetime.now(UTC)
+    key = uuid4().hex
+    async with factory.begin() as session:
+        await session.execute(update(UniverseVersion).values(active=False))
+        await session.execute(text("DELETE FROM research_budgets"))
+        session.add(
+            UniverseVersion(
+                list_version=key,
+                effective_at=now - timedelta(days=1),
+                imported_at=now,
+                activated_at=now,
+                source="synthetic",
+                fingerprint=key,
+                active=True,
+            )
+        )
+        await session.flush()
+        session.add(
+            UniverseMember(
+                list_version=key,
+                issuer_id=key,
+                rank=1,
+                ticker="SYNTH",
+                name="Synthetic",
+                industry="Test",
+                market_cap=100,
+                valuation_date=now.date(),
+            )
+        )
+        source = await session.scalar(
+            select(Source).where(
+                Source.url == "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K",
+            )
+        )
+        if source is None:
+            source = Source(
+                name="Synthetic official feed",
+                external_account="",
+                url="https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K",
+            )
+            session.add(source)
+        source.enabled, source.owner_user_id, source.external_account = True, None, ""
+        source.config = {"research_enabled": True, "research_review_kind": "sec_8k"}
+        source.last_success_at = now
+        await session.flush()
+        ids = []
+        for index in range(2):
+            observation = MarketObservation(
+                source_id=source.id,
+                source_identity=key,
+                provider_key=str(index),
+                revision=1,
+                fingerprint=key,
+                title="Synthetic earnings",
+                excerpt="Synthetic revenue rose.",
+                url=f"https://www.sec.gov/Archives/edgar/data/1/{key}/{index}.htm",
+                published_at=now,
+                observed_at=now,
+                origin="sec.gov",
+                public=True,
+                eligible=True,
+                metadata_json={
+                    "filing_form": "8-K",
+                    "filing_items": ["2.02"],
+                    "accession_number": f"0000000001-26-00000{index}",
+                },
+            )
+            event = EventRevision(
+                event_key=key + str(index),
+                revision=1,
+                event_type="earnings",
+                known_at=now,
+                status="active",
+            )
+            session.add_all([observation, event])
+            await session.flush()
+            session.add(
+                EventEvidence(
+                    event_revision_id=event.id,
+                    observation_id=observation.id,
+                    relationship="supports",
+                )
+            )
+            await session.flush()
+            session.add(
+                EventIssuer(
+                    event_revision_id=event.id,
+                    observation_id=observation.id,
+                    issuer_id=key,
+                    relationship="direct",
+                )
+            )
+            ids.append(event.id)
+    return ids, now, key
+
+
+class FakeClient:
+    def __init__(self, *, unknown=False):
+        self.calls, self.unknown = 0, unknown
+
+    async def assess(self, payload, *, tickers):
+        self.calls += 1
+        await asyncio.sleep(0)
+        if self.unknown:
+            raise TimeoutError("synthetic unresolved provider call")
+        return JevDecision(
+            delivery="ignore",
+            confidence=0.8,
+            materiality=2.5,
+            event_type="earnings",
+            reason_code="routine_update",
+            sentiments={},
+            provider="openai",
+            model=OPENAI_DECISION_MODEL,
+            attempts=1,
+            request_id="synthetic-request",
+            usage=JevUsage(input_tokens=10, output_tokens=0, cost=0.01),
+            probabilities={"materiality": {"0": 0.0, "1": 0.0, "2": 0.5, "3": 0.5}},
+        )
+
+
+def service(factory, client):
+    return ResearchScoringService(
+        factory,
+        SimpleNamespace(
+            research_decisions_enabled=True,
+            research_monthly_budget_usd=0.05,
+            research_request_reserve_usd=0.05,
+        ),
+        client=client,
+    )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_reservation_cache_and_explicit_unknown_reconciliation(sessions):  # noqa: F811
+    ids, now, _ = await seed(sessions)
+    client = FakeClient(unknown=True)
+    engine = service(sessions, client)
+    results = await asyncio.gather(*(engine.assess(i, now=now) for i in ids))
+    assert sorted(results) == ["budget_exhausted", "unknown"]
+    assert client.calls == 1
+    async with sessions() as session:
+        item = await session.scalar(
+            select(EventAssessment).where(
+                EventAssessment.event_revision_id.in_(ids),
+                EventAssessment.status == "unknown",
+            )
+        )
+        assessment_id, event_id = item.id, item.event_revision_id
+        budget = await session.get(ResearchBudget, (now.strftime("%Y-%m"), "research"))
+        assert budget.reserved_usd == Decimal("0.05") and budget.spent_usd == 0
+    assert await engine.assess(event_id, now=now) == "unknown"
+    await reconcile_assessment(
+        sessions,
+        assessment_id,
+        settled_cost=Decimal("0.01"),
+        request_id="verified-request",
+        note="Synthetic invoice check",
+    )
+    assert await engine.assess(event_id, now=now) == "failed"
+    assert client.calls == 1
+    async with sessions() as session:
+        budget = await session.get(ResearchBudget, (now.strftime("%Y-%m"), "research"))
+        assert budget.reserved_usd == 0 and budget.spent_usd == Decimal("0.01")
+
+
+@pytest.mark.asyncio
+async def test_projection_freezes_cutoff_and_concurrent_publication(sessions):  # noqa: F811
+    ids, now, key = await seed(sessions)
+    client = FakeClient()
+    engine = service(sessions, client)
+    claimed = await asyncio.gather(*(engine.assess(ids[0], now=now) for _ in range(2)))
+    assert claimed.count("completed") == 1
+    assert set(claimed) <= {"completed", "assessing", "cached"}
+    assert await engine.assess(ids[0], now=now) == "cached"
+    assert client.calls == 1
+    cutoff = datetime.now(UTC)
+    published = await asyncio.gather(
+        *(publish_projection(sessions, cutoff=cutoff) for _ in range(2))
+    )
+    assert published[0] == published[1]
+    async with sessions() as session:
+        run = await session.get(ProjectionRun, published[0])
+        original = run.payload
+        event = next(e for e in original["events"] if e["event_id"] == ids[0])
+        assert event["materiality"] == 2.5
+        assert original["coverage"]["gaps"]  # Four unconfigured feeds cannot imply full coverage.
+    async with sessions.begin() as session:
+        session.add(
+            EventRevision(
+                event_key=key + "0",
+                revision=2,
+                event_type="earnings",
+                known_at=cutoff + timedelta(seconds=1),
+                status="retracted",
+            )
+        )
+    assert await publish_projection(sessions, cutoff=cutoff) == published[0]
+    async with sessions() as session:
+        assert (await session.get(ProjectionRun, published[0])).payload == original

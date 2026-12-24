@@ -1,0 +1,186 @@
+"""Historical knowledge and session-aligned outcomes never affect replay inputs."""
+
+from copy import deepcopy
+from datetime import UTC, datetime
+
+import pytest
+
+from news_agent.v2.replay import blind_audit, outcome, replay
+from news_agent.v2.shadow import compare_policies
+
+
+def dataset():
+    cutoff = "2026-01-01T22:00:00Z"
+    event = {
+        "event_key": "earnings",
+        "revision": 1,
+        "known_at": "2026-01-01T20:00:00Z",
+        "published_at": "2026-01-01T19:00:00Z",
+        "observed_at": "2026-01-01T20:00:00Z",
+        "status": "active",
+        "public": True,
+        "review_eligible": True,
+        "issuer_ids": ["stock"],
+        "evidence": [{"title": "Synthetic results", "url": "https://example.com/results"}],
+    }
+    days = ["2026-01-02", "2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08"]
+    return {
+        "cutoffs": [cutoff],
+        "benchmark_issuer_id": "benchmark",
+        "rosters": [
+            {
+                "known_at": "2025-12-31T00:00:00Z",
+                "effective_at": "2025-12-31T00:00:00Z",
+                "members": [{"issuer_id": "stock", "ticker": "STK", "industry": "Chips"}],
+            }
+        ],
+        "events": [
+            event,
+            event
+            | {
+                "revision": 2,
+                "known_at": "2026-01-03T00:00:00Z",
+                "observed_at": "2026-01-03T00:00:00Z",
+                "status": "retracted",
+            },
+        ],
+        "assessments": [
+            {
+                "event_key": "earnings",
+                "revision": 1,
+                "assessed_at": "2026-01-01T21:00:00Z",
+                "materiality": 2.5,
+                "cost_usd": 0.01,
+                "status": "completed",
+            }
+        ],
+        "attention": [{"issuer_id": "stock", "known_at": "2026-01-01T20:00:00Z", "score": 50}],
+        "labels": [
+            {"event_key": "earnings", "useful": True, "critical": True, "industry": "Chips"}
+        ],
+        "sessions": [
+            {"session": day, "open_at": day + "T14:30:00Z", "close_at": day + "T21:00:00Z"}
+            for day in days
+        ],
+        "prices": [
+            {
+                "issuer_id": issuer,
+                "session": day,
+                "open": 100,
+                "close": (110 + i * 2.5) if issuer == "stock" else (102 + i * 0.75),
+                "adjustment_basis": "synthetic_split_adjusted",
+            }
+            for issuer in ("stock", "benchmark")
+            for i, day in enumerate(days)
+        ],
+    }
+
+
+def test_replay_uses_historical_revision_and_future_prices_only_for_outcomes():
+    data = dataset()
+    result = replay(data)
+    day = result["days"][0]
+    assert result["paired_cutoffs"] == data["cutoffs"]
+    assert day["cost_usd"] == 0.01
+    assert day["corrections"] == []
+    assert day["later_revisions"][0]["revision"] == 2
+    ranking = day["rankings"]["recorded_materiality"]
+    assert ranking["critical_misses"] == []
+    assert ranking["items"][0]["score"] == 2.5
+    assert ranking["items"][0]["outcomes"]["1"]["relative_return"] == pytest.approx(0.08)
+    assert ranking["items"][0]["outcomes"]["5"]["relative_return"] == pytest.approx(0.15)
+    blind, key = blind_audit(result, seed=3)
+    assert len(blind) == 3 and len(key) == 3
+    assert all("score" not in row and "outcomes" not in row for row in blind)
+    data["prices"][0]["close"] = 1
+    data["labels"][0]["useful"] = False
+    assert blind_audit(replay(data), seed=3)[0] == blind
+    data["cutoffs"].append("2026-01-03T22:00:00Z")
+    later = replay(data)["days"][1]
+    assert later["corrections"][0]["status"] == "retracted"
+    assert not later["rankings"]["recorded_materiality"]["items"]
+    assert not later["comparable"]
+
+
+def test_missing_history_prices_and_future_assessments_remain_explicit_gaps():
+    data = dataset()
+    data["assessments"][0]["assessed_at"] = "2026-02-01T00:00:00Z"
+    result = replay(data)
+    assert result["paired_cutoffs"] == []
+    assert result["days"][0]["unscored_event_keys"] == ["earnings"]
+    data["prices"] = []
+    assert (
+        outcome(data, "stock", datetime(2026, 1, 1, tzinfo=UTC), 1)["gap"]
+        == "missing_issuer_or_benchmark_prices"
+    )
+    data["events"][0]["historical_partial"] = True
+    assert "excluded_private_or_partial_history" in replay(data)["days"][0]["gaps"]
+    data["events"][0]["observed_at"] = "2026-01-01T00:00:00"
+    with pytest.raises(ValueError, match="timezone"):
+        replay(data)
+    data = dataset()
+    data["prices"].append(deepcopy(data["prices"][0]))
+    with pytest.raises(ValueError, match="Duplicate prices"):
+        replay(data)
+
+
+def test_shadow_rules_and_verified_feedback_stay_private_and_do_not_promote():
+    base = {
+        "revision": 1,
+        "known_at": "2026-01-01T20:00:00Z",
+        "decision_at": "2026-01-01T20:05:00Z",
+        "assessed_at": "2026-01-01T20:04:00Z",
+        "public": True,
+        "review_eligible": True,
+        "status": "active",
+        "critical": True,
+        "useful": True,
+        "materiality": 2.4,
+        "issuer_ids": ["stock"],
+    }
+    delivery = {
+        "delivery_id": 1,
+        "user_id": 10,
+        "chat_id": 20,
+        "confirmed": True,
+        "sent_at": "2026-01-01T20:10:00Z",
+    }
+    feedback = {
+        "delivery_id": 1,
+        "user_id": 10,
+        "chat_id": 20,
+        "verified": True,
+        "recorded_at": "2026-01-01T21:00:00Z",
+        "label": "useful",
+    }
+    data = {
+        "policies": {
+            "current": {
+                "materiality_threshold": 2.5,
+                "cooldown_minutes": 30,
+                "strict_sources": True,
+            },
+            "proposed": {
+                "materiality_threshold": 2.0,
+                "cooldown_minutes": 30,
+                "strict_sources": True,
+            },
+        },
+        "events": [
+            base | {"event_key": "first"},
+            base | {"event_key": "second", "decision_at": "2026-01-01T20:15:00Z"},
+        ],
+        "deliveries": [delivery],
+        "feedback": [feedback, feedback | {"chat_id": 30}],
+        "pilot_deliveries": [delivery],
+        "pilot_feedback": [],
+    }
+    result = compare_policies(data)
+    assert not result["promotion_allowed"]
+    assert result["policies"]["current"]["would_alert_count"] == 0
+    assert result["policies"]["proposed"]["would_alert_count"] == 1
+    assert result["policies"]["proposed"]["decisions"][1]["reason"] == "issuer_cooldown"
+    assert result["post_launch"]["responded"] == 1
+    assert result["post_launch"]["rejected_feedback"] == 1
+    assert result["pilot"]["useful_fraction_of_responses"] is None
+    assert result["pilot"]["response_rate"] == 0
