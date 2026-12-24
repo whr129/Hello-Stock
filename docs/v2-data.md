@@ -10,7 +10,9 @@ A US listing or a screener country field alone does not establish domicile.
 Exclude foreign issuers and depositary receipts with unverified domicile. Represent
 one issuer once, with a primary ticker and reviewed share-class aliases.
 
-The selection requires a sufficiently complete eligible exchange population.
+Rank all issuers on one valuation date. The review rejects mixed dates even if
+each row agrees with its own evidence record. The selection requires a
+sufficiently complete eligible exchange population.
 A valid 500-row file cannot establish that the largest companies were selected.
 Do not sum share-class values unless the valuation source defines that treatment.
 Review classifications and companies near the cutoff before activation.
@@ -101,3 +103,23 @@ cutoff. A roster change does not enable quote collection for all members.
 
 Unit and PostgreSQL tests cover validation, review gates, activation, repeated imports
 and as-of membership. Tests do not certify the economic accuracy of a live roster.
+
+## Company source checks
+
+Run `python -m news_agent.v2.pilot_sources` from the collector network. Optionally
+supply `--candidate FILE` for a local issuer and ticker comparison. Requests go
+only to the fixed public feeds. The check reads no database, sends no candidate
+data and never enrolls a source, scores an event or starts the pilot.
+
+| Evidence | Acceptance rule | Coverage limit |
+| --- | --- | --- |
+| [Nasdaq Trader halts](https://nasdaqtrader.com/Trader.aspx?id=TradeHaltRSS) | Use the Nasdaq market, symbol, reason and [Eastern halt time](https://nasdaqtrader.com/trader.aspx?id=TradeHalts). Deduplicate by symbol and time. | Includes pauses and exchange actions. A halt alone does not identify an enforcement decision. |
+| [NVIDIA](https://investor.nvidia.com/investor-resources/rss/default.aspx) and [Tesla](https://ir.tesla.com/press?view=all) | Match the feed owner to a dated issuer ID. Require a first-party link, publication time and separate text. | A valid announcement can be a webcast or promotion. Review event type before scoring. |
+| [AMD](https://ir.amd.com/news-events/press-releases/rss) | Retain the RSS timestamp. Check the original page for missing details. | A title alone is insufficient. The feed check does not fetch article bodies. |
+| [Apple](https://www.apple.com/newsroom/rss-feed.rss) | Treat updates separately from first publication. | Date-only records cannot support intraday replay. |
+
+The counts measure available fields. They do not establish completeness, truth or
+event materiality. Compare feed owners against the active roster, including aliases,
+before claiming coverage. Keep uncovered issuers unknown. Direct announcements
+can miss material agreements, insolvencies and regulatory actions. Keep the full
+ranking pilot paused while those gaps are unmeasured.

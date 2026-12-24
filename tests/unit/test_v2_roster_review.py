@@ -128,3 +128,14 @@ async def test_activation_checks_evidence_before_database_access(tmp_path):
     source.write_bytes(candidate + b" ")
     with pytest.raises(ValueError, match="incomplete"):
         await _run(args)
+
+
+def test_review_requires_comparable_valuations_even_if_dates_match_manifest():
+    candidate, review = inputs()
+    raw = json.loads(candidate)
+    raw["members"][-1]["valuation_date"] = "2026-06-30"
+    candidate = json.dumps(raw).encode()
+    review["candidate_sha256"] = hashlib.sha256(candidate).hexdigest()
+    review["evidence"][-1]["valuation_date"] = "2026-06-30"
+    result = review_roster(candidate, review)
+    assert not result["ready_for_import"] and "mixed_valuation_dates" in result["gaps"]

@@ -98,6 +98,8 @@ def review_roster(candidate: bytes, review: dict | None = None) -> dict:
     except ValueError:
         gaps.append("invalid_universe_payload")
         roster = None
+    if roster is not None and len({row["valuation_date"] for row in members}) > 1:
+        gaps.append("mixed_valuation_dates")
     if review is None:
         gaps.append("missing_evidence_manifest")
         return result
