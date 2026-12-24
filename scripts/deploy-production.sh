@@ -228,7 +228,7 @@ check_database
 
 if [[ "$action" == promote ]]; then
   mkdir -p recovery
-  archive=$(DEPLOY_DIR="$DEPLOY_DIR" BACKUP_DIR="$DEPLOY_DIR/recovery" bash "$candidate/scripts/backup-database.sh")
+  archive=$(env DEPLOY_DIR="$DEPLOY_DIR" BACKUP_DIR="$DEPLOY_DIR/recovery" bash "$candidate/scripts/backup-database.sh")
   sha256sum "$archive" > "$archive.sha256"
   "$DEPLOY_DIR/verify-offsite-backup" "$archive" "$archive.sha256" "$schema"
   sha256sum -c "$archive.sha256" >/dev/null
