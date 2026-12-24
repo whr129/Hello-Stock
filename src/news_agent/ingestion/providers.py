@@ -237,7 +237,8 @@ def _map_feed_article(source: Source, article: FeedArticle) -> NormalizedIngestI
     title = _mapped_string(raw_payload, mapping.get("title_field")) or article.title
     body_text = _mapped_string(raw_payload, mapping.get("body_field")) or article.summary
     author = _mapped_string(raw_payload, mapping.get("author_field")) or article.author
-    external_id = _mapped_string(raw_payload, mapping.get("external_id_field")) or url
+    external_id = (_mapped_string(raw_payload, mapping.get("external_id_field"))
+                   or _mapped_string(raw_payload, "id") or url)
     return NormalizedIngestItem(
         external_id=external_id,
         url=url,

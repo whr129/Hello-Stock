@@ -57,6 +57,10 @@ class Settings(BaseSettings):
         default=SecretStr(""), alias="OPENROUTER_API_KEY", repr=False
     )
     harness_config_file: str = Field(default="", alias="HARNESS_CONFIG_FILE")
+    change_capture_enabled: bool = Field(default=False, alias="CHANGE_CAPTURE_ENABLED")
+    theme_discovery_mode: Literal["off", "observe", "publish"] = Field(
+        default="off", alias="THEME_DISCOVERY_MODE"
+    )
     market_alerts_enabled: bool = Field(default=False, alias="MARKET_ALERTS_ENABLED")
     market_alert_shadow_mode: bool = Field(default=True, alias="MARKET_ALERT_SHADOW_MODE")
     market_alert_decision_provider: Literal["jev", "openai"] = Field(
