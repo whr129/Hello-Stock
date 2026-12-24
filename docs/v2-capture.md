@@ -1,0 +1,65 @@
+# V2 change capture and discovery
+
+After the additive v2 schema migration, enable `CHANGE_CAPTURE_ENABLED=true` to
+capture immutable observation revisions alongside existing article writes. Both the
+bulk/manual refresh graph and fast collector use this path. The default remains off.
+
+Each source/provider item has a stable key, content fingerprint, revision, UTC
+publication/observation times, raw date strings when available, public source identity,
+and evidence text. Atom IDs survive link changes. Invalid/missing publication dates
+remain missing and cannot become eligible scoring evidence. Article corrections append
+observations and event revisions; prior evidence remains inspectable. Exact cross-source
+copies share an event identity. Wider semantic matches never merge events automatically.
+
+Company relationships require explicit company names, configured aliases, or `$TICKER`
+mentions from the dated active universe. Semantic similarity does not attach companies.
+Private sources and credential-bearing article URLs are excluded. Backfill evidence is
+marked partial and must not be used as complete historical scoring data.
+
+## Collection and recovery
+
+Source success watermarks commit with captured observations. Failed transactions leave
+no success watermark, so the next fetch can retry idempotently. Provider host request
+slots are reserved through PostgreSQL advisory locks and `source_cursors`; all SEC hosts
+share one bucket. Source config `provider_min_interval_seconds` defaults to one second,
+with a 0.2-second SEC minimum and a 0.1-second minimum elsewhere. These are request-start
+limits; provider Retry-After policy, adaptive quotas and distributed job leases remain
+follow-up improvements. In-flight legacy processes must be upgraded before enabling the
+flag to get shared limits everywhere. Provider redirects are not separately metered.
+
+Run one bounded backfill batch with no provider or model calls:
+
+```bash
+PYTHONPATH=src python -m news_agent.v2.capture --batch-size 250
+```
+
+The first invocation freezes an article-ID high watermark. Repeat until `complete` is
+true. Progress and observations commit together. Existing captured items are reused;
+missing sources/private rows are skipped. Only recoverable current article revisions are
+backfilled; lost revisions are never reconstructed. Historical observation time is the
+backfill time, so historical queries cannot see knowledge recovered later.
+
+## Discovery and search
+
+`THEME_DISCOVERY_MODE=observe` enables a bounded review queue. Sources must also opt into
+`config.discovery_enabled=true` to retain up to five deterministically uncertain items
+per collection run; explicitly rejected items remain excluded. Discovery scans at most
+1,000 recent observations over 48 hours, excludes backfill and already known aliases,
+and requires three different article fingerprints and three different origin hosts for
+a repeated two-word phrase. At most twenty candidate groups are considered per run.
+Candidates retain evidence observation IDs in their definition. Domain ownership and
+syndication independence still need human review; distinct hosts are only a conservative
+first filter. `publish` currently retains the same review requirement and never promotes
+candidates or publishes company/theme relationships automatically.
+
+Hybrid retrieval combines PostgreSQL lexical ranking with optional pgvector cosine
+ranking through reciprocal-rank fusion. It only reads current-as-of-cutoff revisions
+from enabled global public sources, with publication and observation times before the
+cutoff. Issuer filters require explicit evidence links known by that time. Vectors must
+have 1,536 finite values, be nonzero, match the requested embedding model and have been
+attached by the cutoff. Missing/invalid query vectors use lexical retrieval. Existing
+article embedding calls attach vectors to the matching captured article revision; this
+adds no model call. Retained uncertain samples currently receive lexical discovery only.
+
+No autonomous theme promotion, semantic clustering, provider page/body enrichment,
+recursive improvement, or investment-performance claims are implemented in this slice.

@@ -1,6 +1,6 @@
+from calendar import timegm
 from dataclasses import dataclass
-from datetime import datetime
-from email.utils import parsedate_to_datetime
+from datetime import UTC, datetime
 from urllib.request import Request, urlopen
 
 import feedparser
@@ -33,13 +33,8 @@ def parse_feed(url: str, timeout_seconds: int = 15) -> list[FeedArticle]:
     feed = feedparser.parse(payload)
     articles: list[FeedArticle] = []
     for entry in feed.entries:
-        published_at = None
-        published = entry.get("published") or entry.get("updated")
-        if published:
-            try:
-                published_at = parsedate_to_datetime(published)
-            except (TypeError, ValueError):
-                published_at = None
+        parsed = entry.get("published_parsed") or entry.get("updated_parsed")
+        published_at = datetime.fromtimestamp(timegm(parsed), UTC) if parsed else None
 
         articles.append(
             FeedArticle(

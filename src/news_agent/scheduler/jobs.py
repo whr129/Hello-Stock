@@ -45,21 +45,34 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
     async with AsyncExitStack() as stack:
         factory = create_session_factory(settings)
         stack.push_async_callback(factory.kw["bind"].dispose)
-        if not alert_settings.market_alerts_enabled:
+        if not alert_settings.market_alerts_enabled and not settings.change_capture_enabled:
             await _bulk_scheduler_loop(settings, factory, stop)
             return
-        from news_agent.alerts.collector import FastNewsCollector
-        from news_agent.alerts.delivery import MarketAlertDispatcher
-        from news_agent.alerts.service import MarketAlertService
-
-        service = MarketAlertService(factory, alert_settings)
-        stack.push_async_callback(service.aclose)
-        alert_settings = service.settings
-        collector = FastNewsCollector(factory, alert_settings)
-        dispatcher = MarketAlertDispatcher(factory, alert_settings)
         trace = RuntimeTraceService(factory, alert_settings)
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(_bulk_scheduler_loop(settings, factory, stop), name="bulk-research")
+            if settings.change_capture_enabled and settings.theme_discovery_mode != "off":
+                from news_agent.v2.discovery import discover_themes
+
+                async def discover():
+                    async with factory.begin() as session:
+                        return await discover_themes(session, mode=settings.theme_discovery_mode)
+
+                tasks.create_task(
+                    _market_periodic("theme_discovery", discover, 3600, trace, stop),
+                    name="theme-discovery",
+                )
+            if not alert_settings.market_alerts_enabled:
+                return
+            from news_agent.alerts.collector import FastNewsCollector
+            from news_agent.alerts.delivery import MarketAlertDispatcher
+            from news_agent.alerts.service import MarketAlertService
+
+            service = MarketAlertService(factory, alert_settings)
+            stack.push_async_callback(service.aclose)
+            alert_settings = service.settings
+            collector = FastNewsCollector(factory, alert_settings)
+            dispatcher = MarketAlertDispatcher(factory, alert_settings)
             tasks.create_task(
                 _market_periodic(
                     "market_alert_collect", collector.collect_once,

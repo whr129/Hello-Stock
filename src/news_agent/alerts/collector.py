@@ -165,6 +165,10 @@ class FastNewsCollector:
         status = None
         items = []
         try:
+            if getattr(self.settings, "change_capture_enabled", False):
+                from news_agent.ingestion.pacing import reserve_host
+
+                await reserve_host(self.factory, source)
             provider = self.registry.get(source.provider)
             items = await asyncio.to_thread(
                 provider.fetch_items, source, self.settings.rss_fetch_timeout_seconds
@@ -210,14 +214,26 @@ class FastNewsCollector:
                     for symbol in self.settings.market_universe_symbols.split(",")
                     if symbol.strip()
                 }
+                discovery_counts: dict[int, int] = {}
                 for item in items:
                     classification = self.classifier.classify_deterministic(
                         title=item.title, text=item.body_text or "", category=source.category
                     )
                     if not classification.accepted:
+                        if getattr(self.settings, "change_capture_enabled", False):
+                            from news_agent.v2.capture import capture_uncertain, item_metadata
+
+                            await capture_uncertain(
+                                session, current, decision=classification, settings=self.settings,
+                                counts=discovery_counts, url=item.url, title=item.title,
+                                text=item.body_text or "", published_at=item.published_at,
+                                metadata=item_metadata(item),
+                            )
                         counts["rejected"] += 1
                         continue
-                    metadata = dict(item.metadata or {})
+                    from news_agent.v2.capture import item_metadata
+
+                    metadata = item_metadata(item)
                     metadata["market_impact"] = classification.metadata()
                     tickers = set(_related_tickers_for_title(item.title, universe))
                     raw_tickers = metadata.get("tickers", [])
@@ -230,7 +246,7 @@ class FastNewsCollector:
                             for row in sentiment_rows
                             if isinstance(row, dict) and isinstance(row.get("ticker"), str)
                         )
-                    _, changed = await repo.upsert_article(
+                    article, changed = await repo.upsert_article(
                         source_id=source.id,
                         url=item.url,
                         title=item.title,
@@ -242,8 +258,16 @@ class FastNewsCollector:
                         related_tickers=sorted(tickers),
                         provider_metadata=metadata,
                     )
+                    if getattr(self.settings, "change_capture_enabled", False):
+                        from news_agent.v2.capture import capture_article
+
+                        await capture_article(session, article, current)
                     # Saved includes same-URL corrections and provider metadata updates.
                     counts["saved" if changed else "duplicates"] += 1
+            if not error and getattr(self.settings, "change_capture_enabled", False):
+                from news_agent.v2.capture import mark_captured
+
+                await mark_captured(session, current.id)
             current.config = config
             await session.commit()
         return counts

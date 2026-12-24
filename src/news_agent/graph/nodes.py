@@ -205,12 +205,15 @@ class SchedulerNodes:
         max_attempts: int,
         backoff_seconds: int,
         attempts: list[dict[str, Any]],
+        before_attempt=None,
     ):
         max_attempts = max(max_attempts, 1)
         last_error: Exception | None = None
         for attempt in range(1, max_attempts + 1):
             started_at = perf_counter()
             try:
+                if before_attempt is not None:
+                    await before_attempt()
                 result = await self._run_blocking_with_timeout(
                     label=f"{label} attempt={attempt}",
                     func=func,
@@ -404,8 +407,18 @@ class SchedulerNodes:
                 )
                 provider = self.ingest_registry.get(source["provider"])
                 source_payload = dict(source)
+                from news_agent.ingestion.pacing import reserve_host
+
+                pace = None
+                if getattr(self.settings, "change_capture_enabled", False):
+                    from functools import partial
+
+                    pace = partial(
+                        reserve_host, self.session_factory, _source_dict_to_model(source_payload)
+                    )
                 articles = await self._run_with_retries(
                     label=f"source source={source['name']}",
+                    before_attempt=pace,
                     attempts=attempts,
                     max_attempts=self.settings.source_fetch_max_attempts,
                     backoff_seconds=self.settings.source_fetch_retry_backoff_seconds,
@@ -452,16 +465,17 @@ class SchedulerNodes:
                             "published_at": article.published_at,
                             "summary": article.body_text,
                             "author": article.author,
-                            "provider_metadata": dict(article.metadata or {}),
+                            "provider_metadata": _capture_metadata(article),
                         }
                     )
-                async with self.session_factory() as session:
-                    await SourceRepository(session).mark_fetch_result(
-                        source["id"],
-                        fetched_at=datetime.now(UTC),
-                        success=True,
-                    )
-                    await session.commit()
+                if getattr(self.settings, "change_capture_enabled", False):
+                    metadata.setdefault("capture_successes", []).append(source["id"])
+                else:
+                    async with self.session_factory() as session:
+                        await SourceRepository(session).mark_fetch_result(
+                            source["id"], fetched_at=datetime.now(UTC), success=True,
+                        )
+                        await session.commit()
             except Exception as exc:
                 retry_count = max(len(attempts) - 1, 0)
                 fetch_metrics["retry_count"] += retry_count
@@ -634,6 +648,7 @@ class SchedulerNodes:
         source_quality: dict[str, dict[str, int]] = {}
         source_quality_by_id: dict[int, dict[str, int]] = {}
         classification_metadata: list[dict[str, Any]] = []
+        discovery_counts: dict[int, int] = {}
 
         async with self.session_factory() as session:
             article_repo = ArticleRepository(session)
@@ -668,6 +683,17 @@ class SchedulerNodes:
                     }
                 )
                 if not classification.accepted:
+                    if getattr(getattr(self, "settings", None), "change_capture_enabled", False):
+                        from news_agent.v2.capture import capture_uncertain
+
+                        await capture_uncertain(
+                            session, await session.get(Source, item["source_id"]),
+                            decision=classification, settings=self.settings,
+                            counts=discovery_counts,
+                            url=item["url"], title=title, text=text,
+                            published_at=item.get("published_at"),
+                            metadata=dict(item.get("provider_metadata") or {}),
+                        )
                     rejected_article_count += 1
                     quality["rejected"] += 1
                     quality_by_id["rejected"] += 1
@@ -688,6 +714,12 @@ class SchedulerNodes:
                     related_tickers=related_tickers,
                     provider_metadata=dict(item.get("provider_metadata") or {}),
                 )
+                if getattr(getattr(self, "settings", None), "change_capture_enabled", False):
+                    from news_agent.v2.capture import capture_article
+
+                    source = await session.get(Source, item["source_id"])
+                    if source is not None:
+                        await capture_article(session, article, source)
                 if created:
                     quality["saved"] += 1
                     quality_by_id["saved"] += 1
@@ -713,6 +745,14 @@ class SchedulerNodes:
                 )
 
             source_repo = SourceRepository(session)
+            if getattr(getattr(self, "settings", None), "change_capture_enabled", False):
+                from news_agent.v2.capture import mark_captured
+
+                for source_id in state.get("metadata", {}).get("capture_successes", []):
+                    await source_repo.mark_fetch_result(
+                        source_id, fetched_at=datetime.now(UTC), success=True,
+                    )
+                    await mark_captured(session, source_id)
             for source_id, quality in source_quality_by_id.items():
                 await source_repo.record_source_quality(source_id, **quality)
                 source = await source_repo.get_by_id(source_id)
@@ -778,15 +818,27 @@ class SchedulerNodes:
                     continue
                 expected_revision = article.revision
                 text = f"{article.title}\n{article.extracted_text or ''}"
+            capture = getattr(self.settings, "change_capture_enabled", False)
             embedding = await asyncio.wait_for(
-                self.embedding_service.embed_text(text), timeout=self.settings.llm_timeout_seconds,
+                self.embedding_service.embed_text(text, exact_dimension=True)
+                if capture else self.embedding_service.embed_text(text),
+                timeout=self.settings.llm_timeout_seconds,
             )
+            if capture:
+                from news_agent.v2.discovery import attach_embedding, valid_embedding
+
+                if not valid_embedding(embedding):
+                    continue
             async with self.session_factory() as session:
                 await EmbeddingRepository(session).save_article_embedding(
                     article_id=article_id, embedding=embedding,
                     embedding_model=self.settings.embedding_model,
                     expected_article_revision=expected_revision,
                 )
+                if capture:
+                    await attach_embedding(session, article_id=article_id,
+                                           revision=expected_revision, embedding=embedding,
+                                           model=self.settings.embedding_model)
                 await session.commit()
         return state
 
@@ -1108,3 +1160,9 @@ def _ensure_fetch_metrics(metadata: dict[str, Any]) -> dict[str, Any]:
     metrics["retry_count"] = int(metrics.get("retry_count", 0) or 0)
     metrics["failures"] = list(metrics.get("failures") or [])
     return metrics
+
+
+def _capture_metadata(item):
+    from news_agent.v2.capture import item_metadata
+
+    return item_metadata(item)
