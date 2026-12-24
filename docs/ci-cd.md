@@ -11,15 +11,16 @@ pgvector, and a `linux/amd64` container build. The publishing caller skips the p
 build and performs one authoritative build after validation. Protect `main` with the `Ruff`, both
 `Tests (Python ...)`, and `Container build` pull-request checks.
 
-## Publishing and automatic deployment
+## Publishing and manual promotion
 
 `.github/workflows/publish-container.yml` runs for `main`, `v*` tags, and manual dispatches. It
 publishes one `linux/amd64` image to GHCR with branch/tag, SHA, and (on `main`) `latest` tags.
 Compilation, tests, SBOM generation, and building happen on GitHub-hosted runners.
 
-A successful `main` publish deploys the exact
-`ghcr.io/<owner>/<repository>@sha256:<digest>` through the GitHub `production` Environment. Tags
-publish but never deploy. Package-write permission belongs only to the publish job.
+Merging into `main` **publishes only**. The deploy job is in the separate
+[Promote published image](../.github/workflows/promote.yml) workflow and runs only
+on an explicit dispatch from `main`. Protect the GitHub `production` environment
+with approvals and a main-only branch policy. Only the publish job has package-write access.
 
 Configure these `production` Environment secrets:
 
@@ -29,7 +30,7 @@ Configure these `production` Environment secrets:
 - `DEPLOY_SSH_PRIVATE_KEY`: its dedicated private key.
 - `DEPLOY_SSH_KNOWN_HOSTS`: an out-of-band-verified host-key line.
 
-The workflow uploads only Compose and the deployment scripts to `~/news-agent`. Application and
+Promotion stages Compose and the deployment scripts in a private candidate folder under `~/news-agent`. Application and
 database secrets stay exclusively in `~/news-agent/.env`. The GHCR package must be public, or the
 server must already be authenticated using a read-only package token:
 
@@ -80,19 +81,70 @@ memory, and 10 GiB free disk. Override thresholds only when necessary with
 PostgreSQL has no host port and is reachable only through the internal Docker network. The bot
 and scheduler also join Docker's default network for outbound provider and Telegram access.
 
-## Rollout and downtime
+## Release checklist
 
-For each successful `main` image, `scripts/deploy-production.sh`:
+Promotion assumes the v1 PostgreSQL service is already healthy and migrated through
+`0007_market_alerts` or later. Provision a fresh database separately. Use Linux with
+`flock`, GNU coreutils and Compose v2. Back up the previous private configuration
+in the operator vault and rehearse a restore to a separate database first.
 
-1. Validates the immutable digest, server, `.env`, and Compose configuration.
-2. Pulls that digest and starts or verifies PostgreSQL.
-3. Creates a PostgreSQL custom-format backup in `~/news-agent/backups`.
-4. Stops bot and scheduler so old and new application containers do not overlap.
-5. Runs `alembic upgrade head` once in a disposable migration container.
-6. Recreates bot and scheduler and verifies PostgreSQL health, process state, and running digest.
+1. Install an owner-controlled executable at `~/news-agent/verify-offsite-backup`.
+   It receives the absolute archive path, checksum file and pre-migration Alembic revision.
+   Copy to protected off-host storage and return zero only after verifying the remote
+   checksum. Until this hook is configured promotion stops before downtime.
+2. Freeze manual refreshes and parallel writers. Pause backfills and any private
+   research readers. Inspect pending sends and reservations. Choose a quiet window
+   away from scheduled reports. Record the existing project, volume and revision.
+   Never log secrets or expanded Compose configuration.
+3. In GitHub Actions, run **Promote published image** on `main`. Enter the immutable
+   `sha256:…` digest from the successful publish for that commit, the current database
+   revision and the exact mounted volume name. The script checks the image's revision
+   label, rootless daemon, database identity, environment, resources and host lock.
+4. The script saves the previous digest, Compose file, scripts, schema, database image
+   ID, volume and a checksum of the private configuration under `releases/release.*`.
+   It stops the writers with a 180-second grace period and checks for active jobs,
+   uncertain deliveries and killed processes. A new bot or scheduler handles SIGTERM
+   by finishing work. The original v1 binaries require manual quiescence first.
+5. After the drain, the script verifies the dump in `recovery/` by streaming it through
+   `pg_restore`, checks the off-host copy hook and runs one migration. It verifies the
+   expected head and recreates only bot and scheduler. PostgreSQL is never pulled or
+   recreated. A fresh finished scheduler job and matching running images are required
+   within the startup window. Review any completed-with-errors results separately.
+6. Reconcile delivery IDs, reports and budgets before resuming paused jobs. Keep the
+   rollback bundle, digest and recovery archive for at least 14 days and two successful
+   releases. These files are outside normal backup rotation. Retire old candidates
+   only after the rollback window. Recheck capacity before every release.
 
-Brief downtime is expected. A failed backup or migration leaves the application stopped and
-returns a failure to GitHub. Repair the issue and rerun the workflow or the same digest.
+Read-only inventory on the VPS
+
+```bash
+cd ~/news-agent
+docker compose --profile app ps
+docker inspect --format '{{range .Mounts}}{{.Name}} {{.Destination}}{{println}}{{end}}' "$(docker compose ps -q postgres)"
+docker compose exec -T postgres sh -ec 'psql -XAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version_num FROM alembic_version"'
+```
+
+## Failure and application-only rollback
+
+Preflight failures leave the running services alone. A failed dump, off-host verification
+or migration after shutdown leaves writers stopped. Startup failures trigger a stop of
+both apps. Confirm their actual state. A failed migration requires an object-level
+inspection before any restart. A matching revision string alone is insufficient.
+
+After verifying compatibility on a copy, confirming the saved configuration checksum,
+reconciling ambiguous sends and pausing new writers, run the **new controller** from
+the staged candidate, even if the active scripts are old. Substitute the logged bundle
+ID and the current verified revision. The host lock covers rollback too.
+
+```bash
+cd ~/news-agent
+EXPECTED_SCHEMA=0007_market_alerts bash .candidate.EXAMPLE/scripts/deploy-production.sh rollback release.EXAMPLE
+```
+
+This verifies the manifest and volume, restores the old files and image and requires
+new scheduler progress. It never invokes migrations or restores the database. If data
+is damaged, preserve the affected volume, restore to a new isolated target and reconcile
+later writes before an explicitly approved switch. See the [rollback matrix](../reports/hello-stock-migration.html#rollback).
 
 ## Four-gigabyte resource envelope
 
@@ -126,7 +178,7 @@ ls -lh backups/
 df -h .
 ```
 
-Backups use PostgreSQL custom format. A partial file is promoted only when non-empty; completed
+Backups use PostgreSQL custom format. A partial file is promoted only after a full archive read; completed
 backups older than `BACKUP_RETENTION_DAYS` (14 by default) are deleted after a successful new
 backup. Copy backups off-host if the data cannot be recreated. The helper can also be scheduled:
 
@@ -134,16 +186,8 @@ backup. Copy backups off-host if the data cannot be recreated. The helper can al
 0 3 * * * /home/<deploy-user>/news-agent/scripts/backup-database.sh >> /home/<deploy-user>/news-agent/backup.log 2>&1
 ```
 
-Test restoration on a copy first. Stop application containers, recreate or empty the target
-database as appropriate, then restore:
-
-```bash
-cd ~/news-agent
-docker compose --profile app stop bot scheduler
-docker compose exec -T postgres pg_restore \
-  --username news_agent --dbname news_agent --clean --if-exists \
-  < backups/news_agent_YYYYMMDDTHHMMSSZ.dump
-```
-
-After the first live rollout, confirm the digest and a fresh non-empty backup, send a Telegram
-smoke-test request, and record `docker stats --no-stream` during a scheduler refresh.
+Rehearse with compatible roles and pgvector in an empty, isolated database.
+Use `pg_restore --exit-on-error` against that target. Check row counts, Alembic
+revision, delivery checkpoints and budgets. Block outbound network access during the drill.
+After promotion verify a successful refresh, inspect the alert queue and compare resource
+usage with the rehearsed limits. A live send requires a verified test destination.

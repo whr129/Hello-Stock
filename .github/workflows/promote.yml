@@ -1,0 +1,68 @@
+name: Promote published image
+
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: "Published main image digest (sha256:...)"
+        required: true
+        type: string
+      schema:
+        description: "Verified current VPS Alembic revision"
+        required: true
+        type: string
+      volume:
+        description: "Verified current VPS PostgreSQL volume name"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Stage matching files and promote under the host lock
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+          USERNAME: ${{ secrets.DEPLOY_USER }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          HOST_KEYS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          DIGEST: ${{ inputs.digest }}
+          SCHEMA: ${{ inputs.schema }}
+          VOLUME: ${{ inputs.volume }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$USERNAME" = prod
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$SCHEMA" =~ ^[0-9A-Za-z_]+$ ]]
+          [[ "$VOLUME" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+$ ]]
+          image="ghcr.io/${GITHUB_REPOSITORY,,}@$DIGEST"
+          umask 077
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$HOST_KEYS" > "$HOME/.ssh/known_hosts"
+          tar -cf - docker-compose.yml scripts/deploy-production.sh scripts/backup-database.sh |
+            ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i "$HOME/.ssh/deploy_key" \
+              -p "$PORT" "$USERNAME@$HOST" "
+                set -eu
+                cd ~/news-agent
+                stage=\$(mktemp -d .candidate.XXXXXXXX)
+                echo Staged release: \$stage
+                tar -xf - -C \"\$stage\"
+                NEWS_AGENT_IMAGE='$image' RELEASE_SHA='$GITHUB_SHA' \
+                  EXPECTED_SCHEMA='$SCHEMA' EXPECTED_VOLUME='$VOLUME' \
+                  bash \"\$stage/scripts/deploy-production.sh\" promote"

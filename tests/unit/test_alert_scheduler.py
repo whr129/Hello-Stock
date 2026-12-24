@@ -15,7 +15,7 @@ async def test_slow_bulk_refresh_does_not_block_collection_decisions_or_delivery
     started = {name: asyncio.Event() for name in ('bulk', 'collect', 'assess', 'deliver')}
     never = asyncio.Event()
 
-    async def bulk(settings, session_factory):
+    async def bulk(settings, session_factory, stop):
         assert session_factory is factory
         started['bulk'].set()
         await never.wait()
@@ -81,3 +81,19 @@ async def test_periodic_task_records_failure_and_keeps_running():
             await task
     assert calls >= 2
     assert trace.record_error.await_args.kwargs['error_message'] == 'ValueError'
+
+
+@pytest.mark.asyncio
+async def test_drain_finishes_current_operation_without_waiting_for_next_tick():
+    stop = asyncio.Event()
+    trace = AsyncMock()
+
+    async def finish_current():
+        stop.set()
+        await asyncio.sleep(0)
+        return {"processed": 1}
+
+    await asyncio.wait_for(jobs._market_periodic("collect", finish_current, 600, trace, stop), 1)
+    trace.finish_run.assert_awaited_once_with(
+        trace.ensure_run.return_value, status="completed", summary="{'processed': 1}"
+    )
