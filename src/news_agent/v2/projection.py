@@ -27,7 +27,7 @@ from news_agent.v2.models import (
     UniverseMember,
     UniverseVersion,
 )
-from news_agent.v2.pilot_sources import ISSUER_FEEDS, issuer_source_ticker
+from news_agent.v2.pilot_sources import issuer_source_ticker, roster_feeds
 from news_agent.v2.scoring import PROMPT_VERSION
 
 SCORE_VERSION = "materiality-v2"
@@ -123,19 +123,15 @@ def covered_issuers(
     sources: list[Source], members: list[UniverseMember], cutoff: datetime, activated_at: datetime
 ) -> set[str]:
     """A successful issuer poll covers only its dated owner, never the entire roster."""
-    identities = {m.issuer_id: {m.ticker, *m.aliases} for m in members}
+    owners = roster_feeds(members)
     earliest = max(activated_at, cutoff - timedelta(hours=2))
     covered = set()
     for source in sources:
         ticker = issuer_source_ticker(source)
         if not ticker or source.last_error or not source.last_success_at:
             continue
-        issuer_id = ISSUER_FEEDS[ticker][2]
-        if (
-            ticker in identities.get(issuer_id, ())
-            and earliest <= source.last_success_at <= cutoff
-        ):
-            covered.add(issuer_id)
+        if ticker in owners and earliest <= source.last_success_at <= cutoff:
+            covered.add(owners[ticker])
     return covered
 
 
@@ -230,6 +226,11 @@ async def _publish_projection(
                 )
             )
         )
+        owners = roster_feeds(members)
+        sources = [
+            s for s in sources
+            if s.provider != "issuer_rss" or issuer_source_ticker(s) in owners
+        ]
         kinds = {approved_source(s) for s in sources}
         gaps = ["missing_approved_feed:" + k for k in PILOT_FEEDS if k not in kinds]
         for source in sources:
@@ -245,6 +246,7 @@ async def _publish_projection(
                 select(EventRevision)
                 .where(
                     EventRevision.known_at <= cutoff,
+                    EventRevision.known_at >= universe.activated_at,
                     EventRevision.known_at > boundary,
                     EventRevision.payload["historical_partial"].as_boolean().is_not(True),
                 )
@@ -297,6 +299,8 @@ async def _publish_projection(
                 if issuer_id in member_ids:
                     direct[observation_id].add(issuer_id)
             issuers = {issuer for ids in direct.values() for issuer in ids}
+            if not issuers and not any(approved_source(s) in PILOT_FEEDS for _, s in linked):
+                continue
             assessment = await session.scalar(
                 select(EventAssessment)
                 .where(

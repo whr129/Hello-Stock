@@ -4,8 +4,21 @@
 
 ## Coverage policy
 
-Use the largest 500 **US-domiciled Nasdaq operating companies**, measured by dated
-total issuer equity value in USD. Corporate domicile requires documented evidence.
+| Scope | Companies | Purpose |
+| --- | ---: | --- |
+| Headline collection | 100 | Screen Nasdaq company names and marked tickers locally. Record leads only. |
+| Direct releases | 9 of the 100 | Poll issuer websites hourly for attributable evidence. |
+| Research test | 6 of the 9 | Test NVDA, AMD, INTC, KLAC, MCHP and TER in one semiconductor and equipment group. |
+
+The custom list uses US incorporation, operating status, normal Nasdaq listings
+and distinct issuer IDs. It includes all nine feed owners and MU. It is neither
+the Nasdaq-100 index nor a market-cap ranking. The research group uses dated
+issuer disclosures. Its single industry limits what the test can establish.
+
+### Full ranking contract
+
+The original top-500 importer remains available separately. It requires dated
+total issuer equity values in USD. Corporate domicile requires documented evidence.
 A US listing or a screener country field alone does not establish domicile.
 Exclude foreign issuers and depositary receipts with unverified domicile. Represent
 one issuer once, with a primary ticker and reviewed share-class aliases.
@@ -20,7 +33,7 @@ Review classifications and companies near the cutoff before activation.
 ```mermaid
 flowchart LR
     Sources[Listing, domicile, valuation and industry evidence] --> Candidate[Candidate roster]
-    Candidate --> Review[Human review and evidence manifest]
+    Candidate --> Review[Record reviewer and evidence manifest]
     Review --> Check[Offline contract and consistency checks]
     Check --> Import[Transactional import]
     Import --> Active[One active dated version]
@@ -50,10 +63,10 @@ The exact validators are in [universe.py](../src/news_agent/v2/universe.py).
 
 | Object | Required fields and rules |
 | --- | --- |
-| Roster | `list_version`, timezone-aware `effective_at`, `source`, `currency=USD`, at least 500 `members` |
+| Roster | `list_version`, timezone-aware `effective_at`, `source`, `currency=USD`, `members`. For a smaller test, set `focus_size` to the exact member count. |
 | Member | `issuer_id`, `ticker`, `name`, `industry`, positive `market_cap`, `valuation_date`, `exchange=NASDAQ`, `security_type=operating_company`; optional `aliases` |
 | Identity | Unique issuers and unambiguous primary/alias ticker ownership |
-| Selection | Descending total issuer market cap, issuer ID as tie-breaker, first 500 |
+| Selection | A focused test keeps every supplied member. Full ranking requires 500 or more issuers and selects the first 500 by value, breaking ties by issuer ID. |
 | Dates | Valuation date no later than effective date; activation no earlier than availability |
 
 ## Evidence review
@@ -68,6 +81,12 @@ Each evidence record contains `issuer_id`, `valuation_date`, `listing_date`,
 and HTTPS `valuation_url`, `listing_url`, `domicile_url`, `classification_url`.
 Aliases also require `share_class_url`. Listing evidence must cover the effective
 date. The review covers every supplied issuer, including those below the cutoff.
+
+Only a focused test can use `valuation_basis=common_equity_estimate_usd`.
+It requires `shares_url` and `shares_as_of` on or before the price date.
+Price times disclosed common shares determines display order only. Rounded
+counts and excluded preferred shares prevent a precise issuer valuation.
+Record automated review explicitly. Pilot activation does not authorize delivery.
 
 The command checks consistency and recorded review completeness. It does not fetch
 or independently verify the referenced documents. Missing evidence, changed input,
@@ -128,6 +147,30 @@ Review the feed timestamp and avoid adding counts across overlapping windows.
 Measure issuers checked, issuers mentioned and verified primary coverage separately.
 An empty window cannot prove the absence of news. Neither source checks nor
 headline matches enable research scoring or qualify a day for the ranking pilot.
+
+## Headline collection
+
+Use a private JSON file with a `members` array. Each member has `issuer_id`,
+`ticker`, `name` and optional `aliases` and `news_names`. Duplicate owners,
+ambiguous names and lists of 150 or more companies are rejected. Configure
+the list on the scheduler host with capture enabled.
+
+```bash
+python -m news_agent.v2.headlines --configure collection.json
+python -m news_agent.v2.headlines --once
+python -m news_agent.v2.health
+```
+
+The scheduler samples one public GDELT feed about every 15 minutes. No company
+list leaves the host. Save at most 250 unique matching URLs per poll, with
+title, candidate tickers, observation time and a scope fingerprint. Ignore
+repeated windows and feeds over 30 minutes old. No article fetches, embeddings,
+events, paid decisions or Telegram sends originate from these leads.
+
+Compare `headline_discovery.companies` and `mentioned_24h` with
+`roster.active_members` and `issuer_feeds_matched` separately. An hour without
+a current discovery window raises a health warning. Sampling misses stories,
+and several links can repeat one story. [Benchmark](../reports/hello-stock-architecture.html#evaluation).
 
 ## Direct issuer collection
 

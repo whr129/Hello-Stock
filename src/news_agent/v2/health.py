@@ -13,6 +13,8 @@ from news_agent.settings import Settings, get_settings
 from news_agent.storage.database import create_session_factory
 from news_agent.storage.models import Source
 from news_agent.v2.eligibility import PILOT_FEEDS, approved_source
+from news_agent.v2.models import UniverseMember, UniverseVersion
+from news_agent.v2.projection import covered_issuers
 
 
 def feed_health(sources: list[Source], now: datetime) -> dict[str, dict[str, int]]:
@@ -54,13 +56,21 @@ async def health_report(
         async def row(sql: str) -> dict:
             return dict((await session.execute(text(sql), params)).mappings().one())
 
-        roster = await row("""
-            SELECT count(*) AS active_versions,
-              (SELECT count(*) FROM universe_members m JOIN universe_versions v
-               ON v.list_version=m.list_version WHERE v.active
-               AND v.effective_at<=:now AND v.activated_at<=:now) AS active_members
-            FROM universe_versions WHERE active AND effective_at<=:now AND activated_at<=:now
-        """)
+        active = await session.scalar(
+            select(UniverseVersion).where(
+                UniverseVersion.active,
+                UniverseVersion.effective_at <= now,
+                UniverseVersion.imported_at <= now,
+                UniverseVersion.activated_at <= now,
+            )
+        )
+        members = []
+        if active:
+            members = list(
+                await session.scalars(
+                    select(UniverseMember).where(UniverseMember.list_version == active.list_version)
+                )
+            )
         sources = list(
             await session.scalars(
                 select(Source).where(
@@ -69,13 +79,35 @@ async def health_report(
                 )
             )
         )
+        matched = covered_issuers(sources, members, now, active.activated_at) if active else set()
+        roster = {
+            "active_versions": int(active is not None),
+            "active_members": len(members),
+            "issuer_feeds_matched": len(matched),
+        }
         feeds = feed_health(sources, now)
+        discovery = await row("""
+            WITH scope AS (
+              SELECT jsonb_array_length(cursor->'members') AS companies,
+                cursor->>'latest_feed_time' AS latest_feed_time, cursor->>'scope_id' AS scope_id
+              FROM source_cursors WHERE source_identity='gdelt:discovery'
+            )
+            SELECT coalesce((SELECT companies FROM scope),0) AS companies,
+              (SELECT latest_feed_time FROM scope) AS latest_feed_time,
+              count(DISTINCT o.id) AS headlines_24h, count(DISTINCT t.symbol) AS mentioned_24h
+            FROM market_observations o JOIN sources s ON s.id=o.source_id
+            CROSS JOIN LATERAL jsonb_array_elements_text(o.metadata_json->'tickers') t(symbol)
+            WHERE s.provider='gdelt_gal' AND s.enabled AND s.owner_user_id IS NULL
+              AND o.observed_at BETWEEN :since AND :now
+              AND o.metadata_json->>'scope_id'=(SELECT scope_id FROM scope)
+        """)
         observations = await row("""
             SELECT count(*) AS public_live, count(*) FILTER (WHERE published_at IS NULL)
               AS missing_publication_time, count(*) FILTER (WHERE embedding IS NULL)
               AS missing_embedding, count(*) FILTER (WHERE published_at>:now) AS future_dated
             FROM market_observations o JOIN sources s ON s.id=o.source_id
             WHERE o.public AND s.enabled AND s.owner_user_id IS NULL
+              AND s.provider <> 'gdelt_gal'
               AND o.observed_at BETWEEN :since AND :now
               AND o.metadata_json->>'historical_partial' IS DISTINCT FROM 'true'
         """)
@@ -109,6 +141,8 @@ async def health_report(
             SELECT count(*) AS completed,
               max(cutoff) AS latest_cutoff, max(completed_at) AS latest_completed_at
             FROM projection_runs WHERE status='completed' AND cutoff<=:now AND completed_at<=:now
+              AND list_version IN (SELECT list_version FROM universe_versions
+                WHERE active AND activated_at<=:now AND effective_at<=:now AND imported_at<=:now)
         """)
         scheduler = await row("""
             SELECT count(*) AS runs,
@@ -144,10 +178,14 @@ async def health_report(
     issuer_feeds = feeds.get("issuer_release")
     if not issuer_feeds:
         gaps.append("company_feed_unavailable")
-    elif issuer_feeds["fresh"] < 500 or issuer_feeds["errors"]:
+    elif len(matched) < len(members):
         gaps.append("company_feed_partial")
-    if roster != {"active_versions": 1, "active_members": 500}:
-        gaps.append("active_500_company_roster_missing")
+    if not members:
+        gaps.append("active_roster_missing")
+    if discovery["companies"]:
+        stamp = discovery["latest_feed_time"]
+        if not stamp or datetime.fromisoformat(stamp) < now - timedelta(hours=1):
+            gaps.append("headline_discovery_stale")
     gaps.extend(
         "missing_approved_feed:" + key for key, value in feeds.items() if not value["approved"]
     )
@@ -175,6 +213,7 @@ async def health_report(
         "gaps": gaps,
         "flags": flags,
         "roster": roster,
+        "headline_discovery": discovery,
         "feeds": feeds,
         "observations_24h": observations,
         "research_assessments_24h": assessments,

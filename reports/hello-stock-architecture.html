@@ -59,6 +59,8 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 .track{background:#dbe6e4;border-radius:3px;position:relative;height:14px;overflow:hidden}
 .track i{display:block;height:100%;background:#087367;border-radius:3px}
 .track:after{content:"";position:absolute;left:66.6667%;top:0;bottom:0;border-left:2px solid #a1620b}
+.coverage .track:after{display:none}
+.coverage .bar:not(.selected) i{background:#6b838a}
 @media(max-width:600px){.bar{grid-template-columns:minmax(0,1fr) auto;gap:4px}.track{grid-column:1/-1;grid-row:2}}
 @media print{.track,.track i{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 @media(max-width:950px){.layout{display:block;max-width:850px}aside{padding:23px 0 0;position:static;max-height:none}aside small{display:none}nav{margin:18px 0 0;display:flex;flex-wrap:wrap;gap:5px 17px}nav a{padding:3px 0;border:0;gap:5px}main{padding:32px 0}}
@@ -87,7 +89,7 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <header>
 <div class="label">System design · V2</div>
 <h1>How Hello Stock works</h1>
-<p class="lead">Hello Stock collects market news on a private VPS. Telegram delivers time-sensitive alerts. Once a verified roster and the pilot are ready, a daily report will group changes by industry and company. Replies trace a result to its original evidence.</p>
+<p class="lead">Hello Stock monitors headlines for 100 companies and tests research on six. Telegram delivers alerts from approved sources. A reply can trace a result back to its original evidence.</p>
 <div class="note"><strong>Release boundary.</strong> Daily reports are paused. Scheduled research spending is disabled. Alerts use a separate policy and budget. <a href="#evaluation">See the evaluation and remaining checks</a>.</div>
 </header>
 <section id="architecture">
@@ -101,7 +103,7 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <div class="node read">Research path<small>Snapshot → MCP reads<br>Daily report → Telegram</small></div>
 <div class="node read">Alert path<small>Urgency check → Outbox<br>Confirmed send → Telegram</small></div>
 </div>
-<figcaption>The two paths run independently. Direct issuer feeds enter research only. Reading stored results never triggers collection, model calls or delivery.</figcaption>
+<figcaption>Alerts and research run independently. Headline leads stop at storage. Reading a snapshot never triggers a model call or sends a message.</figcaption>
 </figure>
 <p>The bot, scheduler and read-only MCP server run as separate containers. PostgreSQL stores evidence, issuer versions, decisions and delivery receipts. pgvector shares the same database.</p>
 <h3>Project layout</h3>
@@ -120,13 +122,18 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <section id="data">
 <h2><span class="index">02</span>Data and coverage</h2>
 <figure><div class="flow">
-<div class="node">Collect<small>Poll due sources</small></div><span class="arrow"></span>
+<div class="node">GDELT feed<small>About every 15 min</small></div><span class="arrow"></span>
+<div class="node core">100 companies<small>Match names and tickers</small></div><span class="arrow"></span>
+<div class="node read">Stored leads<small>Title, link and time</small></div>
+</div><figcaption>One shared feed. No article fetch, embedding, scoring or alert follows a headline match. Discovery time cannot establish publication time.</figcaption></figure>
+<figure><div class="flow">
+<div class="node">9 issuer feeds<small>Hourly releases</small></div><span class="arrow"></span>
 <div class="node">Validate<small>Origin and time</small></div><span class="arrow"></span>
-<div class="node core">Observation<small>Keep each revision</small></div><span class="arrow"></span>
-<div class="node">Event<small>Group supporting facts</small></div>
-</div></figure>
+<div class="node core">6 test companies<small>Match dated ownership</small></div><span class="arrow"></span>
+<div class="node">Snapshot<small>Events and gaps</small></div>
+</div><figcaption>All nine companies are among the 100. The six selected for the research test are NVDA, AMD, INTC, KLAC, MCHP and TER.</figcaption></figure>
 <table><thead><tr><th>Record</th><th>Contract</th></tr></thead><tbody>
-<tr><td>Roster</td><td>Rank 500 US-domiciled Nasdaq operating companies by total issuer equity value in USD. Count each issuer once. Verify domicile, industry and share classes before activation.</td></tr>
+<tr><td>Roster</td><td>Use distinct US-incorporated Nasdaq operating companies. The test groups semiconductors and equipment together. Dated common share estimates affect display order only.</td></tr>
 <tr><td>Observation</td><td>Preserve the source, URL, excerpt, publication time and first observation time. Keep imported history and recovered dates out of breaking news.</td></tr>
 <tr><td>Event revision</td><td>Attach direct issuer evidence using membership known at capture. Corrections create a new revision. Repeated copies do not count as separate events.</td></tr>
 <tr><td>Snapshot</td><td>Freeze the cutoff, roster, scoring version, coverage and evidence IDs together. Withhold a snapshot if its supporting evidence loses public access.</td></tr>
@@ -199,12 +206,23 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 
 <section id="evaluation">
 <h2><span class="index">07</span>Evaluation · 24 December 2026</h2>
-<p><strong>Decision — keep reports paused.</strong> The delivery rehearsal passed. The data still cannot support a fair industry ranking. No verified roster was active at the test cutoff.</p>
+<p><strong>Choose 100 for collection and six for research.</strong> The smaller test has direct release feeds and enough companies for the five-member industry rule. A single industry cannot validate cross-industry rankings. Keep reports paused.</p>
+<h3>How many companies to monitor?</h3>
+<figure class="coverage" aria-label="Distinct companies mentioned on a common scale from zero to 60">
+<div class="bar"><span>50 monitored</span><div class="track"><i style="width:61.667%"></i></div><b>37</b></div>
+<div class="bar selected"><span><strong>100 chosen</strong></span><div class="track"><i style="width:88.333%"></i></div><b>53</b></div>
+<div class="bar"><span>150 benchmark</span><div class="track"><i style="width:96.667%"></i></div><b>58</b></div>
+<figcaption>Distinct companies with possible matches. The 100-company list retained 53 of the 58 seen at 150. The 150-company list was used for comparison only.</figcaption></figure>
+<table><thead><tr><th>Companies</th><th>Distinct links</th><th>Distinct titles</th><th>Match time</th></tr></thead><tbody>
+<tr><td>50</td><td data-label="Links">2,410</td><td data-label="Titles">1,983</td><td data-label="Match time">2.72 s</td></tr>
+<tr><td>100 · chosen</td><td data-label="Links">2,449</td><td data-label="Titles">2,021</td><td data-label="Match time">3.43 s</td></tr>
+<tr><td>150 · benchmark</td><td data-label="Links">2,476</td><td data-label="Titles">2,048</td><td data-label="Match time">4.11 s</td></tr>
+</tbody></table>
+<p>23 December UTC · 281,542 rows from 95 of 96 one-minute samples spaced 15 minutes apart. Times cover matching and counting on parsed data. Restricting those samples to ten priority domains yielded just three matching links for two companies in each list. Several links can describe one story. Neither test measures accuracy or full-day coverage.</p>
 <h3>What the source tests found</h3>
 <table><thead><tr><th>Test</th><th>Measured result</th><th>Interpretation</th></tr></thead><tbody>
-<tr><td>Roster</td><td data-label="Measured">500 dated price checks. 464 reconstructed values within 1% of a screen.</td><td data-label="Limit">A screen timestamp cannot establish the valuation date. Of 64 flagged cases, 31 specific questions have supporting evidence and 33 remain open.</td></tr>
+<tr><td>Research group</td><td data-label="Measured">Six matching issuer IDs, public disclosures, Nasdaq listings and dated closes passed automated review.</td><td data-label="Limit">Two share counts were rounded. Estimated common equity cannot establish an issuer-wide ranking.</td></tr>
 <tr><td>Issuer collection</td><td data-label="Measured">9 of 9 feeds yielded 26 dated releases. 25 were older than 72 hours.</td><td data-label="Limit">One recent item. The isolated PostgreSQL run stored zero legacy articles and zero embeddings. All test writes rolled back.</td></tr>
-<tr><td>Headline discovery</td><td data-label="Measured">54 of 500 candidates mentioned across all outlets. 3 of 500 across ten priority domains.</td><td data-label="Limit">95 of 96 one-minute archive samples available on 23 December UTC. A mention cannot prove relevance or ownership.</td></tr>
 <tr><td>Release wires</td><td data-label="Measured">5 of 6 feeds returned 96 dated entries in total. Two matched a candidate ticker.</td><td data-label="Limit">Only one matched the issuer as publisher. The other came from a law firm. Keep this path in discovery.</td></tr>
 </tbody></table>
 <h3>OpenAI Decisions · public releases</h3>
@@ -227,7 +245,7 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <div class="links"><a href="eval/v2-decisions-20261224.md">Synthetic holdout</a><a href="../tests/regression/test_v2_delivery_rehearsal.py">Rehearsal test</a><a href="../docs/v2-data.md#direct-issuer-collection">Collection settings</a></div>
 <h3>Remaining release checks</h3>
 <ol>
-<li><strong>Verify coverage.</strong> Require 500 distinct eligible issuers, current primary evidence and a reviewed company source. Record missing dates and feed failures.</li>
+<li><strong>Verify coverage.</strong> Check freshness across all six issuer feeds. Review attribution and missed releases separately from headline volume.</li>
 <li><strong>Replay in time order.</strong> Build a 20-trading-day baseline. Freeze rankings before joining independent labels and one- and five-session benchmark-relative outcomes.</li>
 <li><strong>Compare for four weeks.</strong> Blind the rankings. Measure useful items in the top ten, critical misses, repetitions, latency and cost per useful item.</li>
 <li><strong>Review delivery.</strong> Check at least seven consecutive cycles, including corrections, missing vectors and outages. Check authorization and citations before judging prose.</li>
@@ -252,7 +270,7 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <h2><span class="index">09</span>Design tradeoffs</h2>
 <table><thead><tr><th>Decision</th><th>Benefit</th><th>Cost</th></tr></thead><tbody>
 <tr><td>One database</td><td data-label="Benefit">Evidence, vectors and receipts share transactions.</td><td data-label="Cost">Collection and reads compete for resources.</td></tr>
-<tr><td>Fixed universe</td><td data-label="Benefit">Stable issuer and industry comparisons.</td><td data-label="Cost">Smaller issuers fall outside rankings.</td></tr>
+<tr><td>100 monitored, six tested</td><td data-label="Benefit">Broader discovery without extra model calls.</td><td data-label="Cost">Only one industry is under test. Sampling can miss stories.</td></tr>
 <tr><td>Approved feeds</td><td data-label="Benefit">Bounded model spend and attributable facts.</td><td data-label="Cost">Important stories can be missed.</td></tr>
 <tr><td>Frozen results</td><td data-label="Benefit">Reproducible replies without paid reads.</td><td data-label="Cost">New evidence waits for publication.</td></tr>
 <tr><td>Human theme review</td><td data-label="Benefit">Similarity cannot silently assign exposure.</td><td data-label="Cost">Emerging topics take longer to appear.</td></tr>

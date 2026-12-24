@@ -6,6 +6,8 @@
 
 ```mermaid
 flowchart TD
+    Headlines[GDELT headlines] --> Match[Match 100 companies locally]
+    Match --> Leads[(PostgreSQL · discovery only)]
     Feeds[Public sources] --> Scheduler[Scheduled collection]
     Issuers[Direct issuer feeds] --> Verify[Check original release, time and owner]
     Scheduler --> DB[(PostgreSQL and pgvector)]
@@ -15,7 +17,7 @@ flowchart TD
     Score --> DB
     Gate -->|No| Unscored[Keep unassessed]
     Unscored --> DB
-    Roster[Verified dated roster] --> Views[Completed snapshots]
+    Roster[Six test companies with dated evidence] --> Views[Completed snapshots]
     DB --> Views
     Views --> MCP[Read-only MCP]
     MCP --> Bot[Telegram bot]
@@ -26,6 +28,10 @@ flowchart TD
     Chat --> Bot
     Bot --> Chat
 ```
+
+The six test companies and all nine direct feed owners are part of the 100-company
+list. A headline match ends at storage. Only dated, attributable evidence enters
+company research. Alerts have separate sources and spending rules.
 
 | Owner | Responsibility | Boundary |
 | --- | --- | --- |

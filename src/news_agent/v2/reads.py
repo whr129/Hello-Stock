@@ -244,7 +244,7 @@ async def read_query(
         "list_version": run.list_version,
         "score_version": run.score_version,
         "last_source_success": coverage.get("last_source_success"),
-        "coverage": _pick(coverage, "eligible checked baseline_available"),
+        "coverage": _pick(coverage, "eligible checked issuer_feeds_matched baseline_available"),
         "coverage_gaps": gaps,
         "stale": stale,
         "untrusted_content": True,

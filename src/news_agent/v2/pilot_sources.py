@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 from calendar import timegm
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from html import unescape
 from html.parser import HTMLParser
@@ -49,6 +50,16 @@ RELEASES = {
 ISSUER_FRESHNESS = timedelta(hours=72)
 # Apple publishes update-only entries; those cannot establish original publication time.
 ISSUER_FEEDS = {ticker: value for ticker, value in RELEASES.items() if ticker != "AAPL"}
+
+
+def roster_feeds(members) -> dict[str, str]:
+    """A ticker alone cannot identify a feed after a listing or ownership change."""
+    return {
+        ticker: member.issuer_id
+        for member in members
+        for ticker in (member.ticker, *member.aliases)
+        if ticker in ISSUER_FEEDS and ISSUER_FEEDS[ticker][2] == member.issuer_id
+    }
 
 
 def issuer_source_ticker(source) -> str | None:
@@ -98,8 +109,10 @@ def issuer_release_url(ticker: str, value: str) -> bool:
     return re.fullmatch(pattern, link.path) is not None
 
 
-def check_headlines(entries: list, members: list[dict]) -> dict:
-    """Count possible mentions only. GAL times can be discovery times, not publication."""
+def matched_headlines(
+    entries: Iterable[dict], members: list[dict]
+) -> Iterator[tuple[str, str, list[str]]]:
+    """Yield possible mentions only. Neither the headline nor its link proves attribution."""
     if len({row["issuer_id"] for row in members}) != len(members):
         raise ValueError("Duplicate candidate issuer")
     symbols = {}
@@ -116,21 +129,33 @@ def check_headlines(entries: list, members: list[dict]) -> dict:
     terms = [re.escape(k) for k, owners in names.items() if len(owners) == 1]
     pattern = re.compile(r"(?<!\w)(?:" + "|".join(terms) + r")(?!\w)") if terms else None
     marked = re.compile(r"(?<!\w)(?:\$|NASDAQ:\s*)([A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)*)(?!\w)")
-    hits: dict[str, set[str]] = {}
     for entry in entries:
-        title = entry.get("title", "")[:512]
+        title, url = entry.get("title"), entry.get("link")
+        if not isinstance(title, str) or not isinstance(url, str) or len(url) > 2048:
+            continue
+        title = " ".join(title[:512].split())
         try:
-            link = urlsplit(entry.get("link", ""))
+            link = urlsplit(url)
+            if link.scheme != "https" or not link.hostname or link.port not in (None, 443):
+                continue
         except ValueError:
             continue
-        if link.scheme != "https" or not link.hostname or "@" in link.netloc:
+        if "@" in link.netloc or len(link.hostname) > 255 or "\\" in url:
             continue
         found = {symbols[key] for key in marked.findall(title) if key in symbols}
         if pattern:
             for match in pattern.finditer(title.casefold()):
                 found.update(names[match.group()])
-        for ticker in found:
-            hits.setdefault(ticker, set()).add(link._replace(fragment="").geturl())
+        if found:
+            yield title, link._replace(fragment="").geturl(), sorted(found)
+
+
+def check_headlines(entries: Iterable[dict], members: list[dict]) -> dict:
+    """Count possible mentions only. GAL times can be discovery times, not publication."""
+    hits: dict[str, set[str]] = {}
+    for _, url, tickers in matched_headlines(entries, members):
+        for ticker in tickers:
+            hits.setdefault(ticker, set()).add(url)
     return {
         "discovery_only": True,
         "issuers_checked": len(members),
