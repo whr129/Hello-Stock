@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>06 · Telegram bot and Codex | Hello Stock v2</title>
+  <meta name="description" content="Follow a push alert, a reply and a deeper investigation.">
+  <link rel="stylesheet" href="hello-stock-design.css">
+</head>
+
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap row">
+      <a class="brand" href="hello-stock-option-b-plan.html">
+        <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+          <rect width="36" height="36" rx="10" fill="#0c3028"/>
+          <path d="M7 24l7-9 6 5 9-11m-7 0h7v7" stroke="#a6edb9" fill="none" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+        </svg>
+        Hello Stock
+      </a>
+      <nav aria-label="On this page">
+        <a href="#telegram">Bot</a>
+        <a href="#clients">Clients</a>
+        <a href="#alerting">Alerts</a>
+      </nav>
+      <a class="index-link" href="hello-stock-option-b-plan.html#directory">All chapters ↗</a>
+    </div>
+  </header>
+  <main class="wrap" id="main">
+    <div class="hero">
+      <div class="meta"><span class="stamp">Proposed design</span><span class="label">Hello Stock v2 &nbsp; / &nbsp; 06 of 09</span></div>
+      <h1>Telegram bot and Codex</h1>
+      <p>Telegram delivers the daily brief, urgent alerts and short answers. Codex can examine a longer timeline on the Mac. Both can cite the same published evidence.</p>
+    </div>
+    <section id="telegram">
+      <div class="label">Telegram &nbsp; / &nbsp; Recommended design</div>
+      <h2>Reports, alerts and short conversations</h2>
+      <p class="lead">Reply to any item for its original article, supporting detail or a short explanation. Keep Python now. Consider <a href="hello-stock-future.html#options">Go or Rust later</a> for the Telegram listener. <a href="hello-stock-telegram.html">Try six replies</a> or <a href="hello-stock-telegram.html#stack">compare Python, Go, Rust and TypeScript</a>.</p>
+      <div class="map preview" aria-label="Proposed Telegram alert with illustrative controls">
+        <span class="label">Proposed alert · Fictional issuer and dates</span>
+        <strong>Semiconductors · EXM</strong><span>18 June · Direct mention</span>
+        <p><strong>Shipment delayed</strong> &nbsp; EXM moved its June delivery to July. Its release gives no reason. The issuer confirmed the change 8 minutes ago.</p>
+        <small>Source · EXM release, 18 June</small><small>Sources &nbsp; · &nbsp; What changed? &nbsp; · &nbsp; Next check</small>
+      </div>
+      <article class="block">
+        <div><span class="label">Push · Automatic</span><h3>Deliver even if MCP is down</h3></div>
+        <div><p>Send one daily brief with a linked source per claim, a seven-day trend and the next verified development to check. Revisit it when new evidence arrives. Keep urgent alerts separate. The scheduler delivers directly, even if the Mac, MCP or chat model is offline.</p></div>
+      </article>
+      <article class="block">
+        <div><span class="label">Reply · On demand</span><h3>“Why did MU appear?”</h3></div>
+        <div><p><strong>Example reply</strong> &nbsp; “The story mentioned server RAM. Micron appeared because it makes memory chips. The article didn’t name Micron or report a change to its guidance.” Link the story and company evidence separately. If either is missing, explain the gap.</p>
+          <p>Handle source requests, including a typed “link?”, from saved evidence without a model. For explanations, use at most one short, cited model response. Keep existing commands available through the <a href="../src/news_agent/app/supervisor.py">supervisor</a>.</p></div>
+      </article>
+      <article class="block">
+        <div><span class="label">PRs 5–6</span><h3>Share four research queries</h3></div>
+        <div><p>Telegram → VPS bot → <a href="hello-stock-mcp.html#codex">private MCP server</a> ← Codex. Reuse the bot’s <a href="../src/news_agent/harness/mcp.py">MCP client</a> for changes, timelines, signal history and evidence. Resolve short <a href="https://core.telegram.org/bots/api#inlinekeyboardbutton">button IDs</a> inside the bot. Verify the chat, user and message, then pin replies to the original run and revision. Flag later corrections separately.</p>
+          <p>Keep the <a href="hello-stock-telegram.html#flow">message lookup</a>, chat, feedback and delivery reasons private. Codex cannot post or read conversations. If MCP fails, show saved links and flag unavailable updates.</p></div>
+      </article>
+    </section>
+    <section id="clients">
+      <div class="label">One report · Two clients</div>
+      <h2>What happens after a notification?</h2>
+      <p class="lead">Keep a small Python reply handler and one main agent for explanations. Resolve routine navigation locally. Keep source administration, general questions, memory and runtime inspection on their existing routes.</p>
+      <table>
+        <thead><tr><th scope="col">Action</th><th scope="col">Path</th><th scope="col">Result or fallback</th></tr></thead>
+        <tbody>
+          <tr><td>“Source?”</td><td data-title="Path">Validate caller, chat and reply target. Resolve the confirmed Telegram chunk to its ordered claims and private evidence references. Look up a saved URL locally.</td><td data-title="Result or fallback">Reply with publisher, date and original link without a model. Ask which claim if ambiguous. If expired or missing, explain the gap. Do not guess a URL.</td></tr>
+          <tr><td>“Why MU?”</td><td data-title="Path">Read the original event and its saved company relationship through <a href="hello-stock-mcp.html#contract">pinned MCP tools</a>. Use at most one short model response with permitted evidence.</td><td data-title="Result or fallback">Distinguish what the article says from indirect exposure. Cite both records. If the model or MCP is down, return saved evidence and describe the limitation.</td></tr>
+          <tr><td>“Has anything changed?”</td><td data-title="Path">Compare the linked report with the latest completed run. Follow the same event ID to a newer revision. Preserve the original reply target.</td><td data-title="Result or fallback">Label the dates, old claim, correction and outstanding uncertainty. Keep a missing assessment visible.</td></tr>
+          <tr><td>“Show the full timeline in Codex”</td><td data-title="Path">On the Mac, ask Codex for the event using a public run and event reference from the brief. Query timeline and evidence through the restricted SSH route.</td><td data-title="Result or fallback">No conversation forwarding. Codex can compare dated public signals and inspect evidence. It cannot send Telegram messages or see the user’s private history.</td></tr>
+          <tr><td>New shortcuts</td><td data-title="Path"><code>/changes</code> and <code>/timeline MU</code> query completed runs. Enable <code>/themes</code> after separate discovery review.</td><td data-title="Result or fallback">Keep v1 commands available. Repeated button taps reuse the same reference. A failed refresh never moves the reader to an incomplete result.</td></tr>
+        </tbody>
+      </table>
+      <aside class="callout"><p><strong>Delivery boundary.</strong> Persist the selected renderer and exact text before sending. Save Telegram message IDs with confirmed chunk progress. Only advance the audience’s report baseline on completion. Hold an ambiguous send for <a href="hello-stock-migration.html#uncertain">manual reconciliation</a>.</p></aside>
+      <p class="sources"><a href="hello-stock-telegram.html#flow">Interactive Telegram examples</a> · <a href="hello-stock-mcp.html#codex">HTTPS and SSH configuration</a> · <a href="hello-stock-data-evaluation.html#judge">Mock reply tests</a></p>
+    </section>
+    <section id="alerting">
+      <div class="label">Market alerts &nbsp; / &nbsp; Current behavior and proposed changes</div>
+      <h2>When should Telegram interrupt you?</h2>
+      <p class="lead">Reserve urgent messages for a verified change that matters now. A high research score alone cannot trigger a send. The existing scheduler handles breaking news and sustained shifts in news sentiment. Runtime failures have a separate operator channel.</p>
+      <figure class="map" aria-labelledby="alert-flow-title">
+        <div class="row"><span class="label" id="alert-flow-title">Current VPS scheduler</span><small>Code defaults · Live server settings unverified</small></div>
+        <div class="network">
+          <div class="node"><span class="label">Every 60 seconds</span><strong>Collect</strong><small>Check eligible breaking feeds when due. Group related stories and preserve new revisions.</small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="node"><span class="label">Every 5 seconds</span><strong>Assess</strong><small>Check evidence and budget. Jev (default) or OpenAI recommends immediate, daily or ignore.</small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="node"><span class="label">Local rules</span><strong>Decide</strong><small>Check the recipient, confidence, sources and delivery limits. Save the decision and any queued send together.</small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="node"><span class="label">Every 5 seconds</span><strong>Deliver</strong><small>Recheck eligibility and record each sent part. If Telegram acceptance is uncertain, hold for review.</small></div>
+        </div>
+        <figcaption>Alerts default to off. When enabled, shadow mode defaults to on. It can incur model charges and contribute to the daily report while suppressing immediate sends. These intervals set the polling schedule. Delivery can take longer.</figcaption>
+      </figure>
+      <article class="block">
+        <div><span class="label">Today</span><h3>What passes the checks?</h3></div>
+        <div><p>Live delivery requires an immediate recommendation, a destination, delivery confidence ≥ 0.70 and evidence published within 30 minutes. One trusted primary source or two distinct trusted website hosts qualify. The default cooldown is 60 minutes per event, with an exception for material revisions. The hourly cap is five.</p>
+          <p>Quiet hours are optional. Only qualifying critical Jev decisions can bypass them. If a hold outlasts the evidence, the alert expires. Use <code>/alerts</code> to inspect recent decisions and delivery states.</p>
+          <p>For sentiment, compare adjacent 24-hour windows with at least five stories and two sources each. A change of at least 0.4 in the same direction across two fresh batches qualifies for assessment.</p></div>
+      </article>
+      <article class="block">
+        <div><span class="label">First fix</span><h3>Count independent reporting</h3></div>
+        <div><p><strong>Offline check.</strong> With the same simulated immediate decision, one secondary story failed the guard. An identical copy on a second trusted host made it pass. No message was sent.</p>
+          <p>Group copies by original publisher, wire attribution and matching text. Count an uncertain copy once. Keep the primary-source route. A verified new filing can justify an alert. Ten copies of a wire story or an inferred RAM → MU connection alone cannot.</p></div>
+      </article>
+      <article class="block">
+        <div><span class="label">Before live use</span><h3>Protect the destination and the daily brief</h3></div>
+        <div><p>Require a verified alert chat. Today the fallback goes from the alert chat to the daily chat and then the most recent user chat. Keep trial decisions out of published reports. For delivered events, show only new facts in the digest. Link material corrections to the original message.</p>
+          <p>Replay historical events, then compare both policies silently on the same decisions. Review duplicate sends, false alarms, missed urgent events, time to delivery and cost per useful alert. Check for missed urgent cases before changing delivery rules. <a href="hello-stock-scoring.html#paid-review">Limit paid assessments separately ↗</a></p></div>
+      </article>
+      <p class="sources"><a href="../src/news_agent/alerts/policy.py">Delivery rules</a> · <a href="../src/news_agent/alerts/destination.py">Destination</a> · <a href="../src/news_agent/alerts/sentiment.py">Sentiment</a> · <a href="../src/news_agent/alerts/service.py">Daily context</a> · <a href="../docs/market-research/alerts.md">Runbook</a> · <a href="hello-stock-architecture-research.html#telegram-research">AWS and Meta findings ↗</a></p>
+    </section>
+
+  </main>
+  <footer>
+    <div class="wrap row">
+      <a href="hello-stock-mcp.html">← 05 · Private MCP server</a>
+      <a href="#main">Back to top ↑</a>
+      <a href="hello-stock-data-evaluation.html">07 · Observability and evaluation →</a>
+    </div>
+  </footer>
+</body>
+</html>

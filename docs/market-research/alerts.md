@@ -70,11 +70,17 @@ same budget, shadow, and delivery settings as the scheduler and can send real me
 | `MARKET_ALERT_COOLDOWN_MINUTES` | 60 | Cooldown between related alerts |
 | `MARKET_ALERT_MAX_PER_HOUR` | 5 | Delivery cap per hour |
 
-Globally owned breaking sources are eligible by default. Source settings
+Globally owned breaking sources qualify for fast polling by default. Source settings
 `alert_enabled`, `alert_poll_seconds`, and `provider_min_interval_seconds` control
-eligibility and pacing. Paid providers also retain `fetch_interval_seconds`.
+fast collection and pacing. Paid providers also retain `fetch_interval_seconds`.
 Alert timestamps are independent of bulk refresh timestamps. Missing publication
 times cannot establish urgent freshness.
+
+**Cost caveat.** Setting `alert_enabled=false` skips the [fast collector](../../src/news_agent/alerts/collector.py)
+for that feed. The [assessment service](../../src/news_agent/alerts/service.py) can still
+use articles from regular ingestion for enabled global sources. The hourly limit caps
+messages. It does not cap paid reviews. Use the monthly budget to limit assessment
+spend or disable market alerts to stop those tasks.
 
 Configure `MARKET_ALERT_QUIET_START` and `MARKET_ALERT_QUIET_END` together in `HH:MM`
 using `MARKET_ALERT_TIMEZONE`. With `MARKET_ALERT_CRITICAL_OVERRIDE=true`, qualifying

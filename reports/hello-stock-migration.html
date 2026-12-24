@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>09 · Migration from v1 to v2 | Hello Stock v2</title>
+  <meta name="description" content="Rehearse deployment, cut over safely and roll back by component.">
+  <link rel="stylesheet" href="hello-stock-design.css">
+</head>
+
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap row">
+      <a class="brand" href="hello-stock-option-b-plan.html">
+        <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+          <rect width="36" height="36" rx="10" fill="#0c3028"/>
+          <path d="M7 24l7-9 6 5 9-11m-7 0h7v7" stroke="#a6edb9" fill="none" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+        </svg>
+        Hello Stock
+      </a>
+      <nav aria-label="On this page">
+        <a href="#deploy">Checklist</a>
+        <a href="#rollback">Recovery</a>
+        <a href="#build">Build order</a>
+        <a href="#config">Settings</a>
+      </nav>
+      <a class="index-link" href="hello-stock-option-b-plan.html#directory">All chapters ↗</a>
+    </div>
+  </header>
+  <main class="wrap" id="main">
+    <div class="hero">
+      <div class="meta"><span class="stamp">Rehearsal plan</span><span class="label">Hello Stock v2 &nbsp; / &nbsp; 09 of 09</span></div>
+      <h1>Migration from v1 to v2</h1>
+      <p>Keep the existing VPS, Compose project and PostgreSQL volume. Expand the schema before changing readers. Compare results privately and switch only one sender on a new report date.</p>
+    </div>
+    <section id="deploy">
+      <div class="label">Production migration</div>
+      <h2>Upgrade in place, one release at a time</h2>
+      <p class="lead">Use the existing rootless Docker Compose stack. Rehearse on an isolated copy first. Plan a short maintenance window for the schema change, then backfill in small batches after service resumes. Measure downtime in rehearsal before committing to a window.</p>
+      <div class="callout warn">
+        <p><strong>First change to make</strong> &nbsp; Put production promotion under explicit control before merging a schema change. The current workflow deploys successful builds on <code>main</code>, including a manual run on that ref. A <code>v*</code> tag publishes an image without starting the production job.</p>
+        <p><strong>First change to avoid</strong> &nbsp; Never run a second copy of the production bot or scheduler for a side-by-side test. Use recorded inputs, a fake sender and a separate database.</p>
+      </div>
+      <p class="note">Reviewed <code>cdade08</code>, merged in <a href="https://github.com/whr129/Hello-Stock/pull/23">PR #23</a>. The <a href="https://github.com/whr129/Hello-Stock/actions/runs/51176421881">merge workflow</a> recorded a successful deployment. Local Alembic head is <code>0007_market_alerts</code>. Verify the current VPS image, schema and service settings on release day.</p>
+      <p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/.github/workflows/publish-container.yml#L74-L120">Deployment trigger and upload · 74–120</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/docker-compose.yml#L10-L108">Services and volume · 10–108</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/migrations/versions/0007_market_alerts.py#L13-L15">Migration head · 13–15</a></p>
+      <div class="block">
+        <div><span class="label">Release order</span><h3>Three promotion decisions</h3></div>
+        <div>
+          <p><strong>1 · Safeguards only.</strong> Ship PR 1 and rehearse steps 1–2 before promoting any database change. Keep current user behavior.</p>
+          <p><strong>2 · Expand and observe.</strong> Stage PRs 2–3 together. Use steps 3–6 to migrate once, restore the current service and verify the 500-company list and starting themes. Capture evidence without starting new paid assessments or sends.</p>
+          <p><strong>3 · Score privately, then publish.</strong> Start the budgeted PR 4 scoring pilot. Connect PR 5 over SSH and compare PR 6 privately at step 7. Switch the daily report only after the <a href="hello-stock-data-evaluation.html#review">release checks</a> pass. PR 7 adds private feedback after cutover. Repeat the preflight and recovery drill for every schema change.</p>
+        </div>
+      </div>
+      <p class="sources"><a href="#build">Implementation sequence</a> · <a href="hello-stock-data-evaluation.html#review">Release criteria</a> · <a href="#signoff">Decision record</a>. Recursive improvement and all <a href="hello-stock-future.html">other deferred work</a> are outside this migration.</p>
+      <div class="row bar">
+        <p class="note"><strong id="count" aria-live="polite">Review checklist</strong> &nbsp; Marks last only until reload. They record your review and run no commands.</p>
+        <div class="action" hidden>
+          <button id="print" type="button">Print checklist</button>
+          <button id="expand" type="button">Expand all</button><button id="collapse" type="button">Collapse all</button>
+        </div>
+      </div>
+
+      <details id="release-lock" open>
+        <summary><span class="num">01</span>Record the live baseline and control promotion</summary>
+        <div class="body">
+          <ol>
+            <li><strong>Release owner.</strong> Before the first code merge, verify the production environment’s approval rules. If unavailable, make the first workflow change a publish-only default with a separate, explicit promotion job. Check that the change itself cannot invoke the old deploy job. Serialize promotions and manual rollbacks with the same host lock.</li>
+            <li><strong>Save a complete release.</strong> Before the workflow uploads files, retain the current Compose file, scripts, source revision, application digest, database image digest, project name, actual volume name, Alembic revision and a private reference to the working environment configuration. Keep the old image available. The current upload overwrites the files needed for rollback.</li>
+            <li><strong>Preserve identity.</strong> Stay under <code>prod</code> on the same rootless daemon in <code>~/news-agent</code>. Keep the Compose project name and actual mounted volume unchanged. A different project can create a fresh database. Stop if either identity differs.</li>
+          </ol>
+          <h4>Read-only inventory on the VPS</h4>
+          <pre><code>cd ~/news-agent
+docker compose --profile app ps
+docker compose --profile app config --quiet
+for service in postgres bot scheduler; do
+  id=$(docker compose --profile app ps -q "$service")
+  test -n "$id" || break
+  docker inspect --format '{{.Name}} {{.Config.Image}} {{.Image}}' "$id"
+done
+docker inspect --format '{{range .Mounts}}{{.Name}} {{.Destination}}{{println}}{{end}}' \
+  "$(docker compose ps -q postgres)"
+docker compose exec -T postgres sh -ec \
+  'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version_num FROM alembic_version"'
+docker stats --no-stream
+df -h .</code></pre>
+          <p class="note">Run only after confirming the intended host and account. Record the pullable <code>ghcr.io/…@sha256:…</code> reference separately from the local image ID. Keep resolved Compose configuration and credentials out of logs.</p>
+          <label class="check"><input type="checkbox"><span><b>Review criterion</b> &nbsp;The release owner can identify the previous digest, files, database and volume. Publishing a candidate alone cannot deploy it.</span></label>
+          <p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/.github/workflows/publish-container.yml#L14-L23">Current concurrency · 14–23</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/.github/workflows/publish-container.yml#L101-L120">File replacement · 101–120</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/scripts/deploy-production.sh#L57-L76">Required inputs · 57–76</a></p>
+        </div>
+      </details>
+      <details id="rehearse">
+        <summary><span class="num">02</span>Rehearse a restore, upgrade and rollback away from production</summary>
+        <div class="body">
+          <ol>
+            <li>Use CI’s disposable PostgreSQL 16 + pgvector database for synthetic tests. Separately restore an authorized, protected backup to a quarantined environment with independent volumes and restricted access. Never point destructive tests at the restored user data. Block Telegram and provider traffic.</li>
+            <li>Provision compatible roles, ownership and the vector extension first. A single database dump excludes cluster roles. Inspect the dump with <code>pg_restore --list</code>, then run a full <code>pg_restore --exit-on-error</code> into an empty rehearsal database. A readable index alone is insufficient.</li>
+            <li>Compare the schema revision, table counts, recent signal IDs, alert decisions, delivery states, budget totals, date keys and chunk counters with the recorded baseline. Check that candidate migrations preserve all of them.</li>
+            <li>Start the candidate against the upgraded copy, then rehearse the previous image against that same expanded schema with migrations bypassed. Run the new backfill twice, interrupt it once and resume. Inject a migration failure and a startup failure. Simulate a lost Telegram response with a fake sender.</li>
+            <li>Measure restore time, write downtime, database locks, disk growth, peak memory and connections. Agree on a maintenance window and an acceptable recovery time. Keep the long backfill outside the current 20-minute deploy job.</li>
+          </ol>
+          <label class="check"><input type="checkbox"><span><b>Review criterion</b> &nbsp;A clean restore, repeatable migration, old-image boot and interrupted backfill all pass with no external sends or model charges.</span></label>
+          <p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/.github/workflows/ci.yml#L44-L85">Database tests · 44–85</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/scripts/backup-database.sh#L14-L27">Dump format · 14–27</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/.github/workflows/publish-container.yml#L74-L80">Deploy timeout · 74–80</a></p>
+        </div>
+      </details>
+      <details id="stage">
+        <summary><span class="num">03</span>Stage one approved digest and a safe configuration</summary>
+        <div class="body">
+          <ol>
+            <li>Build once for <code>linux/amd64</code>. Promote the exact tested GHCR digest with matching scripts and Compose from the same revision. A fresh build from a merge may produce a different digest. Do not promote <code>latest</code>.</li>
+            <li>Stage files separately, then activate under the existing project identity. Pull application images before downtime. Pin the current PostgreSQL image by digest or exclude the healthy database from the application pull and recreate steps. The current script pulls the floating <code>pgvector/pgvector:pg16</code> tag before taking its backup. Preserve the VPS host, existing volume, network isolation and database major version.</li>
+            <li>Check the private <code>.env</code> permissions and existing required variables. Keep the production database credentials and bot token unchanged. Check effective values after environment and harness overrides. Set explicit, verified report and alert chat IDs before reducing chat memory.</li>
+            <li>Record the live policy. For a cold start after the schema change, temporarily disable daily sends and market alerts, pause operator notifications and leave the proposed features off. Plan for that alert gap. Recreate affected containers when settings change.</li>
+          </ol>
+          <p class="callout"><strong>Capacity check.</strong> The existing limits are 768 MiB for PostgreSQL, 640 MiB for the bot and 1,024 MiB for the scheduler, with 40 database connections. The deploy script checks about 4 GB total memory, 768 MiB available and 10 GiB free disk. Also budget for the dump, indexes, write-ahead log and backfill. Postpone the release if the rehearsal exceeds the host’s headroom.</p>
+          <label class="check"><input type="checkbox"><span><b>Review criterion</b> &nbsp;The exact digest is available, current PostgreSQL is healthy, destinations are confirmed, and the candidate cannot send scheduled messages at startup.</span></label>
+          <p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/docker-compose.yml#L10-L60">Database and migration · 10–60</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/scripts/deploy-production.sh#L77-L109">Capacity and pull order · 77–109</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/alerts/destination.py#L9-L14">Chat fallback · 9–14</a></p>
+        </div>
+      </details>
+      <details id="cutover" open>
+        <summary><span class="num">04</span>Drain writers, make the final backup and migrate once</summary>
+        <div class="body">
+          <p><strong>Change the order in the deploy script first.</strong> It currently backs up before stopping either process. Its early backup failure exits before the stop commands, despite what the runbook says. A post-stop migration failure leaves the applications down. Update the runbook with the script.</p>
+          <ol>
+            <li>Pick a quiet interval away from the daily cutoff and long refreshes. Freeze changes from operators and scheduled jobs, pause any MCP queries and block new work. Drain active refreshes, provider requests and sends. Record incomplete delivery IDs and the last successful report. Halt if an acknowledgement is unresolved.</li>
+            <li>Under the release lock, stop the bot and scheduler only. Confirm no other writer or poller remains. Keep PostgreSQL running. Allow enough shutdown time for measured jobs. The current 30-second timeout is not a drain mechanism.</li>
+            <li>Run the existing backup helper again after writes stop. Record the timestamp, checksum, byte size and schema head. Validate the archive, copy it to protected off-host storage and verify the copy. Preserve the rollback backup past the normal 14-day rotation. A failed final backup blocks migration.</li>
+            <li>Recheck the expected starting revision. Verify the <code>market_mentions</code> uniqueness key includes <code>article_revision</code> as required by <code>0007_market_alerts</code>. Use one disposable migration container from the tested digest for additive DDL only. Require the expected new Alembic head and unchanged legacy checkpoint counts. Never edit migrations <code>0001–0007</code>.</li>
+          </ol>
+          <h4>Operator sequence after the new safeguards pass</h4>
+          <pre><code># Reference sequence only. The approved release job owns these steps.
+# NEWS_AGENT_IMAGE must already contain the tested immutable digest.
+docker compose --profile app stop --timeout "${DRAIN_SECONDS:?use the rehearsed timeout}" bot scheduler
+bash scripts/backup-database.sh
+# Hold here for archive verification, off-host copy and revision checks.
+docker compose --profile app run --rm --no-deps migrate</code></pre>
+          <p class="note">Run one step at a time with fail-fast checks. Do not run these manually alongside the deployment workflow. The revised script must enforce the holds and shutdown timeout.</p>
+          <label class="check"><input type="checkbox"><span><b>Review criterion</b> &nbsp;Only the intended schema additions exist. The original database volume, all legacy rows and the final pre-migration recovery point are intact.</span></label>
+          <p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/scripts/deploy-production.sh#L108-L126">Actual order · 108–126</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/docs/ci-cd.md#L85-L95">Current description · 85–95</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/scripts/backup-database.sh#L4-L27">Retention and archive · 4–27</a></p>
+        </div>
+      </details>
+      <details id="restart">
+        <summary><span class="num">05</span>Restart the existing services and verify real work</summary>
+        <div class="body">
+          <ol>
+            <li>After the one-shot migration succeeds, recreate the bot and scheduler from the candidate with <code>--no-deps --no-build</code>. Verify the intended image on both, PostgreSQL health and one bot poller. Do not start a second stack against the same database.</li>
+            <li>Check a fresh scheduler heartbeat, a completed refresh, <code>/sourcehealth</code>, <code>/signals</code> for a known stored ticker, <code>/candidates</code> and <code>news-agent-alerts inspect</code>. Compare runtime errors and memory with the baseline. Use an approved test chat or isolated test bot for send checks.</li>
+            <li>Compare report date, target, saved text and <code>chunks_sent</code> before resuming a partially sent report. Inspect <code>pending</code>, <code>sending</code>, <code>unknown</code> and failed alerts, leases and costs. Check whether the daily cutoff passed while offline. Never replay all old deliveries.</li>
+            <li>Once reconciled, restore the previous report, market-alert and operator-notification policy one channel at a time. Recreate the affected service with the pinned image. Verify the next eligible send. Keep a release log of the confirmed cutoff and all unresolved messages outside the database. Keep the new change report, MCP service and scoring changes disabled.</li>
+          </ol>
+          <p class="note">The existing deployment checks running containers, expected images and PostgreSQL health after a default 20-second wait. Add a separate application check that covers a real scheduler tick.</p>
+          <label class="check"><input type="checkbox"><span><b>Review criterion</b> &nbsp;The previous product is functioning on the expanded schema. There is one delivery path, no unexplained backlog and no unexpected provider spend.</span></label>
+          <p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/scripts/deploy-production.sh#L125-L138">Startup checks · 125–138</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/scheduler/reports.py#L78-L115">Chunk progress · 78–115</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/alerts/storage.py#L557-L599">Lease recovery · 557–599</a></p>
+        </div>
+      </details>
+      <details id="backfill">
+        <summary><span class="num">06</span>Capture new changes, then backfill the retained history</summary>
+        <div class="body">
+          <ol>
+            <li>Load a dated membership file from an approved listings, classification and company-value source. Preview additions, departures, alias changes and missing industries against the previous file. Confirm 500 distinct eligible issuers, then activate the version in one transaction. Leave the existing price list intact.</li>
+            <li>Import the current configured themes and aliases as a versioned starting set. Reconcile existing theme memories without treating them as verified company links. Reuse compatible article vectors. Inventory missing, stale or zero vectors. Keep any paid regeneration out of the migration.</li>
+            <li>Enable the proposed capture path alongside existing processing. Save a stable high-water mark and start new observation capture before copying old rows. Bound the backfill by that mark. Reconcile overlaps and late commits with a second pass.</li>
+            <li>Run a resumable, single-worker job in the approved image with a separate restricted role. Start with small batches, for example 250 rows. Commit each batch with its cursor and keep the job restartable. Throttle on pool waits, memory pressure, disk growth or late alerts.</li>
+            <li>Seed from retained articles, summaries, mentions, signal snapshots and alert revisions. Mark inferred or partial coverage. Do not invent old article bodies, original publication times or missing links. Prevent retention cleanup from racing this copy, then restore the recorded policy.</li>
+            <li>Use only membership known at each historical cutoff. Flag missing versions and absent vectors. Compare input counts to inserted, already-present and skipped rows with reasons. Re-run to verify zero logical duplicates. Historical replay uses stored data only, with provider calls and delivery disabled.</li>
+          </ol>
+          <label class="check"><input type="checkbox"><span><b>Review criterion</b> &nbsp;A second run creates zero duplicates, no legacy records change, and all missing history appears as a coverage gap.</span></label>
+          <p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/storage/repositories.py#L455-L493">Article updates · 455–493</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/research/scheduler.py#L137-L140">Signal pruning · 137–140</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/scheduler/service.py#L102-L125">Retention cleanup · 102–125</a></p>
+        </div>
+      </details>
+      <details id="promote">
+        <summary><span class="num">07</span>Compare outputs privately and enable one surface at a time</summary>
+        <div class="body">
+          <ol>
+            <li><strong>Start the scoring pilot.</strong> Validate the scheduler’s OpenAI access and separate research spending limit. Replay the <a href="hello-stock-scoring.html#paid-review">five-feed trial</a> with calls disabled. Check bulk imports, mixed-source events, sentiment and queued retries. Enable scoring only for new qualifying events. Keep Telegram on the old report. Log requests, cache reuse, unscored reasons, processing time and actual cost. Stop research calls when the limit is reached. Never enable urgent alerts to start scoring.</li>
+            <li><strong>Run discovery privately.</strong> Enable candidate writes with a separate spending limit. Compare exact keywords, vectors and the combined method on the same labeled stories. Review proposed names, aliases and company evidence before publishing any theme. Keep direct-event reporting available if discovery is paused.</li>
+            <li><strong>Compare saved results.</strong> Freeze the rules and run a proposed four-week <a href="hello-stock-nasdaq-hierarchy.html#experiment">ranking evaluation</a> after collecting 20 comparable trading days for the activity baseline. Render both formats from the same evidence and link statuses. The comparison itself uses no paid calls, link updates, delivery queue or checkpoints.</li>
+            <li>Within that pilot, review at least seven consecutive scheduled cycles. Include a quiet day, correction, provider outage and missing vector. Simulate missing scenarios in isolation. Compare eligible evidence, independent publishers, stale data, latency, cost, duplicates and missed events.</li>
+            <li>Test Codex and the bot with separate credentials. Disconnect MCP and verify scheduled sends still work with a fake sender. Then enable Telegram replies. Switch the daily renderer only at a new, unclaimed report date. Preserve the saved renderer version and exact text for any in-progress run.</li>
+            <li>Keep alert routing thresholds unchanged in this rollout. Introduce feedback next. Review a separate change to alert policy only after observing its precision and missed events. Keep old paths available through the rollback window.</li>
+          </ol>
+          <label class="check"><input type="checkbox"><span><b>Review criterion</b> &nbsp;The new path passes the <a href="hello-stock-data-evaluation.html#review">release criteria</a>. Restoring the previous renderer or revoking MCP access requires no schema rollback.</span></label>
+          <p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/research/service.py#L25-L68">Report inputs and writes · 25–68</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/alerts/delivery.py#L54-L76">Dispatch guard · 54–76</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/scheduler/reports.py#L42-L99">Existing report reuse · 42–99</a></p>
+        </div>
+      </details>
+    </section>
+
+    <section id="rollback">
+      <div class="label">Recovery decisions</div>
+      <h2>Roll back the smallest affected part</h2>
+      <p class="lead">Keep the previous image, matching scripts and configuration through at least two successful releases and 14 days, whichever is longer. This is a proposed recovery window. Protect the selected backup separately from automatic pruning.</p>
+      <table aria-label="Failure decisions">
+        <thead><tr><th scope="col">Failure point</th><th scope="col">Stop or isolate</th><th scope="col">Recovery and proof</th></tr></thead>
+        <tbody>
+          <tr><td>Before the stop</td><td data-title="Stop or isolate">Cancel promotion if the digest, backup rehearsal, free space or volume is wrong. Verify the current containers are still healthy.</td><td data-title="Recovery and proof">Leave the existing service in place. Restore overwritten deployment files if needed. Reschedule after the failed condition is resolved.</td></tr>
+          <tr><td>Final backup fails</td><td data-title="Stop or isolate">Keep the migration blocked. Check disk and permissions. Verify no DDL ran.</td><td data-title="Recovery and proof">If the schema is unchanged, resume the previous digest with the saved files and policy. Investigate the backup before any retry.</td></tr>
+          <tr><td>Migration fails</td><td data-title="Stop or isolate">Keep writers off. Capture the revision, actual object changes and failing operation. A revision string alone cannot prove that DDL rolled back.</td><td data-title="Recovery and proof">If the old schema is intact, restart the matching application. Otherwise repair forward in rehearsal first. Restore only when data integrity requires it.</td></tr>
+          <tr><td>New app fails on an expanded schema</td><td data-title="Stop or isolate">Disable new producers and stop MCP, stop the failed image and confirm the old version passed the compatibility rehearsal.</td><td data-title="Recovery and proof">Recreate only the previous bot and scheduler. Keep the additive tables. Check heartbeats and reconcile delivery state before enabling sends.</td></tr>
+          <tr><td>Bad membership or matching</td><td data-title="Stop or isolate">Stop publication of affected runs. Revert to the previous validated list or bypass semantic matching if vectors are faulty.</td><td data-title="Recovery and proof">Show stale or partial coverage. Rebuild a private comparison from stored evidence. Verify issuer counts, aliases and corrections. Preserve historical versions.</td></tr>
+          <tr><td>False theme or company link</td><td data-title="Stop or isolate">Pause discovery and hide the affected theme note. Restore the last approved theme and relationship version. Keep direct events visible.</td><td data-title="Recovery and proof">Mark affected associations retracted and preserve prior runs. Replay source IDs and corrections privately. Publish a correction if readers saw the error. Verify that the next run cannot revive a rejected duplicate.</td></tr>
+          <tr><td>Wrong scores or excess spend</td><td data-title="Stop or isolate">Pause new research assessments independently of alerts. Keep outstanding reservations until reconciled. Mark missing results unscored.</td><td data-title="Recovery and proof">Keep or restore the legacy report. Reconcile request IDs, costs and mismatched input versions. Test fixes on recorded cases before any new paid run.</td></tr>
+          <tr><td>Incorrect change report</td><td data-title="Stop or isolate">Set the proposed report mode back to legacy for future dates. Hold any partly delivered run.</td><td data-title="Recovery and proof">Finish from saved text only after checking the target and chunk position. Never format the remaining chunks from fresh data.</td></tr>
+          <tr><td>Codex exposes disallowed data</td><td data-title="Stop or isolate">Stop the MCP service, revoke its token and disable its private route. Preserve sanitized access records.</td><td data-title="Recovery and proof">Identify affected queries and recipients. Narrow the permitted views, rotate credentials and test isolation before reopening access. Handle any retained results under the incident policy.</td></tr>
+          <tr><td>Database damage</td><td data-title="Stop or isolate">Stop all writers and the MCP service. Preserve the failed database and any newer records. Restore the verified archive into a separate empty target.</td><td data-title="Recovery and proof">Validate revision, vector extension, counts, budgets and delivery records. Reconcile writes after the dump and obtain explicit approval before switching targets. Retain the old volume for investigation.</td></tr>
+        </tbody>
+      </table>
+      <div class="callout warn">
+        <p><strong>Do not run the normal deployment script with an old image as a rollback shortcut.</strong> It always runs <code>alembic upgrade head</code>. A revision introduced by the new image can be unknown to the old one. Do not downgrade blindly, edit the version table, reset data or remove the volume.</p>
+      </div>
+      <details id="rollback-example">
+        <summary>Application-only rollback procedure</summary>
+        <div class="body">
+          <p>Proposed recovery path for a rehearsed, backward-compatible expansion. The deploy owner holds the lock, has verified the prior release bundle, and has paused scheduled sends, backfill and MCP access. Stop new-only services before restoring the older Compose definition.</p>
+          <pre><code># Run from the same Compose project on the intended rootless host.
+# PREVIOUS_IMAGE is the recorded and validated GHCR digest.
+export NEWS_AGENT_IMAGE="${PREVIOUS_IMAGE:?previous digest required}"
+docker compose --profile app config --quiet
+docker compose --profile app pull bot scheduler
+docker compose --profile app up -d --no-build --no-deps --force-recreate bot scheduler
+docker compose --profile app ps</code></pre>
+          <p>Use the same project name, saved Compose configuration and known-compatible secrets. Check image references, database health, fresh processing and the outbox again. Re-enable sends only after reconciliation. If change capture was unavailable, mark the interval as a coverage gap and repair it before resuming comparisons.</p>
+        </div>
+      </details>
+      <details id="uncertain">
+        <summary>Why a database restore must not replay Telegram messages</summary>
+        <div class="body">
+          <p><strong>Daily reports.</strong> A successful Telegram send precedes its database commit. If the commit is missing, compare the destination chat with the saved date, target, exact message and chunk index. Hold the run for manual resolution when acceptance cannot be confirmed.</p>
+          <p><strong>Market alerts.</strong> The dispatcher can mark an ambiguous send <code>unknown</code>. Expired sending leases also become unknown. Check the chat and confirmed message IDs. Never bulk-reset those rows to pending. A restored backup can predate both an accepted message and the associated provider spend.</p>
+          <p><strong>After any restore.</strong> Reconcile the off-host release record with the restored database and provider usage. Fence deliveries through the last confirmed cutoff until each ambiguous item is resolved. Inspect stale queued decisions before activation. Resume with a fresh event and verify that it arrives once.</p>
+          <p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/scheduler/reports.py#L91-L99">Daily send order · 91–99</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/alerts/delivery.py#L91-L151">Alert outcomes · 91–151</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/alerts/storage.py#L557-L599">Expired leases · 557–599</a></p>
+        </div>
+      </details>
+    </section>
+
+    <section id="build">
+      <div class="label">Delivery roadmap</div>
+      <h2>Seven implementation changes</h2>
+      <p class="lead">Build the review checks alongside each change. Merge in dependency order. Promote only a tested bundle. The first useful milestone is a read-only view of material changes with evidence. New tables, flags and commands named below are proposals.</p>
+
+      <article class="block">
+        <div><span class="label">PR 1 · Release controls</span><h3>Make promotion reversible</h3></div>
+        <div><p>Update <code>publish-container.yml</code>, <code>deploy-production.sh</code>, <code>backup-database.sh</code> and <code>docs/ci-cd.md</code>. Separate publishing from promotion, lock the host, preserve the prior bundle, isolate PostgreSQL updates, drain writers and verify the final backup. Add a guarded app-only rollback path and a check that the scheduler actually made progress.</p>
+          <p><strong>Exit.</strong> Rehearse backup failure, migration failure and old-image restart. Prove the last healthy version can be resumed from its digest without regenerating the image.</p><p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/scripts/deploy-production.sh#L94-L137">Release script · 94–137</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/.github/workflows/publish-container.yml#L74-L120">GitHub Actions · 74–120</a></p></div>
+      </article>
+
+      <article class="block">
+        <div><span class="label">PR 2 · Data contract</span><h3>Version the 500 and its evidence</h3></div>
+        <div><p>Create an additive migration after the verified head. Link a dated <code>universe_members</code> roster to existing ticker records by stable issuer ID and dated aliases. Follow the <a href="hello-stock-collection.html#schema">schema and relationship keys</a> for event versions, evidence and direct issuer links. Add <code>market_observations</code> for immutable source revisions, <code>event_assessments</code> for research scores and reservations, and <code>projection_runs</code> for frozen results and backfill progress. Keep existing articles, mentions, snapshots, alert decisions and budgets intact.</p>
+          <p>Build a repeatable import with a preview of changes. Rank company values in a common currency, break exact ties by stable issuer ID, and preserve the membership date and data provenance. Reject partial imports. The <a href="hello-stock-nasdaq-hierarchy.html#sources">research sample</a> uses company names as proxies and needs reconciliation before production use.</p>
+          <p>Seed the <a href="hello-stock-collection.html#theme-data">theme tables</a> from configuration. Preserve existing theme memories and isolate private vectors. Test alias collisions, merging two names, reactivation and an import that runs twice.</p>
+          <p><strong>Exit.</strong> Test an empty database and a populated copy upgraded from <code>0007_market_alerts</code>. The old application must still work on the expanded schema. Add no destructive cleanup to this migration.</p><p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/storage/models.py#L67-L84">Article model · 67–84</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/storage/models.py#L186-L210">Signal model · 186–210</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/alerts/storage.py#L37-L55">Alert event · 37–55</a></p></div>
+      </article>
+
+      <article class="block">
+        <div><span class="label">PR 3 · Observation pipeline</span><h3>Capture revisions and compute changes</h3></div>
+        <div><p>Fix <a href="hello-stock-collection.html#pipeline">Atom time parsing</a> and share provider limits across polling jobs. Save observations and source progress together. Resolve tickers against the dated list even on news-only refreshes. Preserve corrections and retractions as new observations. Record the reporting origin so <a href="hello-stock-integration.html#alerting">syndicated copies</a> count once. Add resumable backfill and chronological signal history. Keep quote selection separate from research membership. The <a href="../src/news_agent/graph/nodes.py">current collector</a> combines configured symbols, active entities and recent mentions, then fetches individual quotes.</p>
+          <p>Reuse article vectors. Check model and dimension before padding or truncation. Reject invalid vectors. Restrict issuer searches to permitted evidence at the cutoff. Run <a href="hello-stock-scoring.html#discovery">theme discovery</a> across issuers and unnamed stories. Save candidate clusters privately, deduplicate across scheduler retries and record which matching method found each item.</p>
+          <p>Log what the <a href="hello-stock-scoring.html#paid-review">source filter</a> would skip, without model calls. Measure a full refresh before widening quote collection. Use the existing scheduler pool and a resumable cursor. A delayed discovery job must leave urgent alerts and the daily cutoff unaffected.</p>
+          <p><strong>Exit.</strong> A repeated item adds no event, a correction creates a linked revision, and an independent report strengthens corroboration without fabricating a second event. An unavailable baseline yields an explicit gap.</p><p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/storage/repositories.py#L428-L493">Article write path · 428–493</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/alerts/evidence.py#L107-L178">Event matching · 107–178</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/storage/repositories.py#L761-L773">History query · 761–773</a></p></div>
+      </article>
+
+      <article class="block">
+        <div><span class="label">PR 4 · Research scoring</span><h3>Rate new events with OpenAI Decisions</h3></div>
+        <div><p>Only the scheduler can claim a paid assessment. Check approved sources at intake and before a billable attempt. Test that removing approval blocks pending work. Use the <a href="../src/news_agent/alerts/openai_decision.py">existing client</a>, validate inputs and enforce the <a href="hello-stock-scoring.html#scoring">cache and budget rules</a>. Reuse the <a href="../src/news_agent/alerts/storage.py">reservation pattern</a> with an independent research cap. Keep paid work outside database transactions and outside report generation.</p>
+          <p>Supply only verified facts and directly affected issuers. The current adapter accepts at most ten tickers for sentiment. For a broader event, omit optional per-ticker sentiment questions and retain the audited issuer links locally. One materiality judgment covers the event. Ignore suggested delivery actions on this path.</p>
+          <p>Keep theme validation separate from event scoring. Ask whether a proposed topic is new, narrower, equivalent or unrelated and whether cited passages support a company link. Store the reasons and evidence IDs. Cache each cluster revision and charge discovery work to its own limit. Never copy a theme rating to a company.</p>
+          <p><a href="hello-stock-data-evaluation.html#replay">Replay existing news</a> at its historical cutoff, then join corrections and market-relative moves after one and five sessions. Compare ranking usefulness, critical misses, duplicate rate and cost. Record missing days.</p>
+          <p>Freeze the ranked companies, breadth and gaps. Test <a href="hello-stock-scoring.html#baseline">actual prior-window counts</a> separately. Compare existing attention, distinct event counts and Decisions on identical days. Review the first ten entries blind and log independent misses by industry.</p>
+          <p><strong>Exit.</strong> Replay with recorded responses. Two workers claiming the same input produce one chargeable request. A correction supersedes its predecessor. Refusals, outages and exhausted limits leave gaps. No research run creates an alert or changes its budget.</p></div>
+      </article>
+
+      <article class="block">
+        <div><span class="label">PR 5 · First usable release</span><h3>Share evidence with Telegram and Codex</h3></div>
+        <div><p>Save confirmed report message IDs and their item references alongside chunk progress. Reuse the alert delivery IDs. Expose the CLI’s read functions through one private Model Context Protocol (MCP) service. Connect the VPS bot with its existing client. Connect Codex on the Mac through a restricted SSH tunnel. Deliver changes, timelines, evidence and signals first. The <a href="hello-stock-future.html#tailscale">Tailscale and Nginx upgrade</a> can follow independently.</p>
+          <p><strong>Exit.</strong> On the same cutoff the bot, CLI and Codex return the same event revisions, scores, evidence IDs and coverage flags. Verify that a disconnected Mac leaves Telegram running. An interrupted refresh must preserve the last complete result and flag stale coverage.</p><p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/harness/mcp.py#L82-L108">Existing outbound client · 82–108</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/research/service.py#L25-L48">Current report cache writes · 25–48</a></p></div>
+      </article>
+
+      <article class="block">
+        <div><span class="label">PR 6 · User cutover</span><h3>Switch to the industry report</h3></div>
+        <div><p>Start with <a href="hello-stock-telegram.html#ship">replies and source buttons</a>. Handle multiple tickers, missing links and corrections. Keep old commands. Add <code>/changes</code> and <code>/timeline &lt;ticker&gt;</code> as shortcuts. Compare against the last completed report for the same audience and window. Show new, corrected and withdrawn events, explain the biggest score drivers, and include working citations and missing evidence. On a quiet day, say whether collection succeeded.</p>
+          <p><strong>Industry → ticker → event.</strong> Read the same completed run as Codex. Use the <a href="hello-stock-scoring.html#scoring">company and industry calculations</a> for the custom top 500. Show coverage, one dated and sourced sentence per featured company, corrections and exceptional outside events. Use explicit “baseline unavailable” wording for the first report.</p>
+          <p>After the separate discovery review, enable <code>/themes</code> and show how distinct events and affected issuers changed over two comparable seven-day windows. Link the evidence and label incomplete coverage. Label inferred exposure and explain each company connection. Keep unpublished candidates out of Telegram and MCP.</p>
+          <p>Before promotion, run <a href="hello-stock-data-evaluation.html#judge">Telegram and MCP cases</a> with deterministic checks before live judging. Reserve a final unseen period for the human release decision.</p>
+          <p><strong>Exit.</strong> Reuse the existing date lock and stored chunks. Persist the report cutoff and renderer version with the saved text. Advance the baseline only after completion. If refreshes regularly delay delivery, test a separate timer with an explicit freshness limit before changing scheduling.</p><p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/scheduler/service.py#L147-L160">Tick order · 147–160</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/scheduler/reports.py#L42-L115">Report lifecycle · 42–115</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/agent/router.py#L6-L34">Command map · 6–34</a></p></div>
+      </article>
+
+      <article class="block">
+        <div><span class="label">PR 7 · Quality feedback</span><h3>Measure feedback after cutover</h3></div>
+        <div><p>Add <em>Useful</em>, <em>Already knew</em> and <em>Irrelevant</em> callbacks to confirmed alerts. Verify the user, chat and delivery. Extend the existing feedback model only if it can enforce one response per user and delivery, otherwise add a small keyed relation. Keep feedback private.</p>
+          <p>Compare post-launch usefulness with the <a href="hello-stock-nasdaq-hierarchy.html#experiment">pilot results</a>. Audit critical events outside the 500 and relevance errors in thin industries. Test the <a href="hello-stock-integration.html#alerting">proposed alert rules</a> separately in shadow mode. Isolate trial results from daily reports and live delivery.</p>
+          <p><strong>Exit.</strong> Repeated callbacks cannot duplicate ratings, other chats cannot rate the message, and private ratings stay outside public views.</p><p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/storage/models.py#L306-L314">Existing feedback · 306–314</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/alerts/storage.py#L92-L130">Delivery records · 92–130</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/bot/handlers.py#L9-L36">Telegram handlers · 9–36</a></p></div>
+      </article>
+    </section>
+    <section id="config">
+      <div class="label">Configuration</div>
+      <h2>Separate today’s controls from new ones</h2>
+      <p class="lead">Record the effective settings per profile before rollout. Preserve existing provider and budget choices. The following plan assumes an in-place migration. If the host or database identity changes, stop and plan a separate infrastructure migration.</p>
+      <table aria-label="Deployment configuration">
+        <thead><tr><th scope="col">Control</th><th scope="col">During maintenance</th><th scope="col">After validation</th></tr></thead>
+        <tbody>
+          <tr><td>Existing report settings</td><td data-title="During maintenance">Temporarily use <code>DAILY_RESEARCH_REPORT_ENABLED=false</code> for initial restart. Preserve the local date, time zone and the existing destination of in-flight runs.</td><td data-title="After validation">Restore the previous setting. Use an explicit verified <code>DAILY_RESEARCH_REPORT_CHAT_ID</code> for new runs. Verify the first eligible date before enabling.</td></tr>
+          <tr><td>Existing alert settings</td><td data-title="During maintenance">Use <code>MARKET_ALERTS_ENABLED=false</code> to halt the alert tasks. <code>MARKET_ALERT_SHADOW_MODE=true</code> suppresses immediate delivery but can incur assessment charges.</td><td data-title="After validation">Restore the recorded values. Validate <code>MARKET_ALERT_CHAT_ID</code>, credentials, budget and queue first. Do not enable a previously disabled channel.</td></tr>
+          <tr><td>Proposed source restriction</td><td data-title="During maintenance">Record existing source settings. Rehearse the <a href="hello-stock-scoring.html#paid-review">explicit approvals</a> without provider calls. An empty list permits no paid alert reviews.</td><td data-title="After validation">Enable only reviewed feeds. If paid traffic escapes the list, pause assessment. Before returning to older code, disable market alerts because older versions only apply the flag to collection.</td></tr>
+          <tr><td>Existing operator alerts</td><td data-title="During maintenance">Set <code>RUNTIME_ALERT_TELEGRAM_CHAT_ID=0</code> during a no-send rehearsal. Monitor failures through the release job and sanitized logs.</td><td data-title="After validation">Restore the approved operator destination and verify separation from the market alert audience.</td></tr>
+          <tr><td>Proposed capture switch</td><td data-title="During maintenance"><code>CHANGE_CAPTURE_ENABLED=false</code> by default. Enabling it records observations only after the additive migration is present.</td><td data-title="After validation">Turn on before backfill. Disabling it stops new capture. Track missing time ranges that require repair.</td></tr>
+          <tr><td>Proposed list version</td><td data-title="During maintenance">Stage a dated roster without activating it. Avoid placing all 500 tickers in <code>MARKET_UNIVERSE_SYMBOLS</code> or marking them all active for quotes.</td><td data-title="After validation">Select the approved roster in PostgreSQL. Save its version with every completed run. Keep the last valid version available.</td></tr>
+          <tr><td>Proposed research scoring</td><td data-title="During maintenance">Keep <code>RESEARCH_DECISIONS_ENABLED=false</code> and a zero research spending limit. Existing <code>MARKET_ALERT_DECISION_PROVIDER</code> and <code>JEV_*</code> govern alerts independently.</td><td data-title="After validation">Enable only in the scheduler with <code>OPENAI_API_KEY</code> and a positive, approved monthly research cap. Account for embeddings separately. Disabling this switch stops new research assessments without changing alert routing.</td></tr>
+          <tr><td>Proposed theme discovery</td><td data-title="During maintenance"><code>THEME_DISCOVERY_MODE=off</code> blocks discovery work and hides theme notes. Keep the discovery spending limit at zero.</td><td data-title="After validation">Use <code>observe</code> with a capped budget for private candidates, naming and validation. Use <code>publish</code> only for reviewed themes. Return to <code>off</code> independently of scoring, alerts and memory.</td></tr>
+          <tr><td>Proposed report mode</td><td data-title="During maintenance"><code>CHANGE_REPORT_MODE=legacy</code> by default. <code>compare</code> evaluates both renderers with only the legacy sender active.</td><td data-title="After validation">Use <code>changes</code> for a new date after the comparison gate. Return to <code>legacy</code> for future dates if quality drops.</td></tr>
+          <tr><td>Proposed MCP profile</td><td data-title="During maintenance">Keep the <code>mcp</code> service off during migrations. Separate the database role, bot access token and Codex access token.</td><td data-title="After validation">Test the Mac tunnel and the bot’s private HTTPS endpoint. Revoke one client and confirm the other still works. Stop MCP independently if it fails.</td></tr>
+        </tbody>
+      </table>
+      <p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/settings.py#L60-L93">Alert settings · 60–93</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/settings.py#L135-L138">Operator alerts · 135–138</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/settings.py#L255-L274">Daily report · 255–274</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/alerts/config.py#L9-L18">Effective alert profile · 9–18</a></p>
+    </section>
+
+    <section id="signoff">
+      <div class="label">Record the release decision</div>
+      <h2>One record for each promotion</h2>
+      <p class="lead">Record the approver, UTC window, old and new release digests, Compose project and volume identity, database revisions, verified backup reference, restore time, gate evidence and fallback owner in the private release log. Keep secrets out of the record.</p>
+      <aside class="callout warn"><p><strong>Hold the release</strong> if the <a href="hello-stock-data-evaluation.html#review">quality or safety checks</a> fail, if the destination is uncertain, or if restore, capacity or compatibility remains unverified. The seven checklist marks track review only. They never deploy a release.</p></aside>
+      <details id="references">
+        <summary>Implementation references and rehearsal tests</summary>
+        <div class="body">
+          <p><strong>Project guides.</strong> <a href="../docs/ci-cd.md">Deployment</a> · <a href="../docs/architecture.md">Architecture</a> · <a href="../docs/market-research/alerts.md">Alert operations</a> · <a href="../docs/market-research/evidence-grounding.md">Evidence rules</a> · <a href="../tests/README.md">Test database safety</a></p>
+          <p class="sources"><strong>Recovery tests.</strong> <a href="../tests/regression/test_daily_research_report.py">Daily chunks</a> · <a href="../tests/regression/test_alert_storage_postgres.py">Leases and migrations</a> · <a href="../tests/regression/test_market_alert_flow_postgres.py">Delivery and retractions</a> · <a href="../tests/regression/test_scheduler_service.py">Tick order</a></p>
+          <h4>Operational references</h4>
+          <ul>
+            <li>PostgreSQL 16 documents the <a href="https://www.postgresql.org/docs/16/backup-dump.html">snapshot timing</a>, <a href="https://www.postgresql.org/docs/16/app-pgdump.html">scope of a database dump</a>, <a href="https://www.postgresql.org/docs/16/app-pgrestore.html">restore behavior</a> and <a href="https://www.postgresql.org/docs/16/ddl-priv.html">role privileges</a>.</li>
+            <li>Docker covers <a href="https://docs.docker.com/compose/how-tos/project-name/">Compose project identity</a>, <a href="https://docs.docker.com/reference/cli/docker/compose/run/">one-shot jobs</a> and <a href="https://docs.docker.com/reference/cli/docker/compose/up/">container recreation</a>.</li>
+            <li>See the <a href="https://modelcontextprotocol.io/specification/2025-11-25/basic/transports">MCP transport specification</a> and <a href="https://learn.chatgpt.com/docs/extend/mcp">Codex connection guide</a> for the read-only VPS service.</li>
+          </ul>
+          <p class="sources">Code references point to the reviewed source revision on GitHub. Local guides follow the checkout. The deployment state on the VPS, provider credentials and actual backup recoverability were not inspected.</p>
+        </div>
+      </details>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap row">
+      <a href="hello-stock-future.html">← 08 · Future upgrades</a>
+      <a href="#main">Back to top ↑</a>
+      <a href="hello-stock-option-b-plan.html#directory">Back to all chapters →</a>
+    </div>
+  </footer>
+  <script>
+    const panels = [...document.querySelectorAll("details")];
+    const checks = [...document.querySelectorAll(".check input")];
+    function reviewCount() {
+      const reviewed = checks.filter(box => box.checked).length;
+      document.getElementById("count").textContent = reviewed + " of " + checks.length + " steps reviewed";
+    }
+    for (const box of checks) box.addEventListener("change", reviewCount);
+    reviewCount();
+    document.querySelector(".action").hidden = false;
+    document.getElementById("expand").onclick = () => panels.forEach(panel => panel.open = true);
+    document.getElementById("collapse").onclick = () => panels.forEach(panel => panel.open = false);
+    function revealStep() {
+      const panel = document.getElementById(location.hash.slice(1));
+      if (panel instanceof HTMLDetailsElement) panel.open = true;
+    }
+    window.addEventListener("hashchange", revealStep);
+    revealStep();
+
+    const printButton = document.getElementById("print");
+    printButton.onclick = () => window.print();
+    let closed = [];
+    window.addEventListener("beforeprint", () => {
+      closed = panels.filter(panel => !panel.open);
+      for (const panel of closed) panel.open = true;
+    });
+    window.addEventListener("afterprint", () => {
+      for (const panel of closed) panel.open = false;
+    });
+  </script>
+</body>
+</html>

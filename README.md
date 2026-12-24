@@ -6,6 +6,7 @@ in the data. It also answers general web questions and can deliver daily researc
 time-sensitive alerts. Its reports are informational and do not recommend trades.
 
 **[Architecture walkthrough](reports/hello-stock-architecture.html)** ·
+[Proposed v2 design](reports/hello-stock-option-b-plan.html) ·
 [System design](docs/architecture.md) · [Telegram commands](#telegram-commands) ·
 [Deployment](docs/ci-cd.md)
 
@@ -48,6 +49,10 @@ flowchart LR
 Open [the HTML walkthrough](reports/hello-stock-architecture.html) in a browser from
 your checkout to trace individual requests and background jobs. On GitHub, download
 the HTML file to view it. The page works offline. Its source links use the checkout.
+
+For the proposed upgrade, open the [nine design chapters](reports/hello-stock-option-b-plan.html#directory)
+or go straight to the [v1 to v2 migration checklist](reports/hello-stock-migration.html).
+Keep the HTML files and `hello-stock-design.css` together in `reports/` for offline review.
 
 ## Local setup
 

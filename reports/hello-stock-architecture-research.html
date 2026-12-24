@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Architecture research · Hello Stock</title>
+  <meta name="description" content="Four architecture options for Hello Stock, tested examples, proposed experiments and an annotated reading list.">
+  <style>
+    :root {
+      --paper: #f7f8f4; --ink: #152e26; --green: #106148; --muted: #4a635b;
+      --line: #cddbd0; --night: #0d3229; --mint: #a6edb9; --gold: #f6ce87;
+      --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-padding-top: 22px; }
+    body { margin: 0; font: 16px/1.55 system-ui, sans-serif; color: var(--ink); background: var(--paper); }
+    .wrap { width: min(1120px, 91%); margin: auto; }
+    p, h1, h2, h3, ol, ul, dl, dd, figure { margin: 0; }
+    h1, h2, .choice h3 { font: 500 clamp(2rem, 4vw, 2.95rem)/1.08 Georgia, serif; letter-spacing: -.04em; text-wrap: balance; }
+    h1 { font-size: clamp(2.8rem, 5.7vw, 5rem); }
+    h3 { font-size: 1.14rem; letter-spacing: -.02em; line-height: 1.3; }
+    a { color: var(--green); text-underline-offset: .2em; }
+    a:hover { text-decoration-thickness: 2px; }
+    a:focus-visible, button:focus-visible { outline: 3px solid #cf7615; outline-offset: 3px; }
+    button { cursor: pointer; color: inherit; background: none; border: 1px solid var(--line); padding: 8px 15px; border-radius: 8px; font: 550 .88rem system-ui; }
+    button:hover { border-color: var(--green); }
+    code { font: .9em var(--mono); overflow-wrap: anywhere; }
+    [hidden] { display: none !important; }
+    .line, .brand, nav, .facts, .flow, .filters { display: flex; align-items: center; gap: 22px; }
+    .line { justify-content: space-between; flex-wrap: wrap; }
+    header { border-bottom: 1px solid var(--line); }
+    header .line { min-height: 76px; }
+    header a { text-decoration: none; color: var(--ink); }
+    header a:hover { text-decoration: underline; }
+    .brand { font-weight: 740; letter-spacing: -.045em; font-size: 1.2rem; gap: 10px; }
+    nav { font-size: .9rem; font-weight: 550; }
+    .eyebrow, .kind, .step, .meta { font: 600 .73rem/1.5 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--green); }
+    .hero { padding: 48px 0 36px; }
+    .hero .eyebrow { margin-bottom: 15px; }
+    .hero p { color: var(--muted); font-size: 1.15rem; max-width: 800px; margin-top: 16px; text-wrap: pretty; }
+    .facts { border-top: 1px solid var(--line); margin-top: 28px; padding-top: 17px; gap: 28px; flex-wrap: wrap; }
+    .facts a { text-decoration: none; font-size: .9rem; color: var(--muted); }
+    .facts a:hover { text-decoration: underline; }
+    .facts b { font: 650 .95rem var(--mono); color: var(--green); margin-right: 4px; }
+    .facts a:last-child { margin-left: auto; color: var(--green); font-weight: 600; }
+    .options { background: var(--night); color: white; border-radius: 19px; padding: 33px 36px 36px; }
+    .options .eyebrow { color: var(--mint); }
+    .options .line { border-bottom: 1px solid #49685c; padding-bottom: 20px; margin-bottom: 26px; }
+    .options h2 { font: 570 1.18rem system-ui; letter-spacing: -.02em; }
+    .choices { display: grid; grid-template-columns: 30% 1fr; gap: 5%; }
+    .choices nav { flex-direction: column; align-items: stretch; gap: 7px; }
+    .choices nav a { display: flex; gap: 15px; align-items: center; padding: 16px; border-radius: 10px; border: 1px solid #426359; color: #f5faf6; text-decoration: none; }
+    .choices nav a:hover { background: #214b3f; }
+    .choices nav b { font: 600 .85rem var(--mono); color: var(--mint); }
+    .choices nav small { display: block; color: #bbd4c9; font-weight: 400; margin-top: 4px; }
+    .choices nav a[aria-current] { background: var(--mint); border-color: var(--mint); color: var(--night); }
+    .choices nav a[aria-current] b, .choices nav a[aria-current] small { color: #204d3e; }
+    .choice + .choice { margin-top: 30px; }
+    .interactive .choice { margin-top: 0; }
+    .choice .meta { color: var(--gold); }
+    .choice h3 { font-size: clamp(1.8rem, 3.1vw, 2.45rem); margin-top: 8px; }
+    .choice p, .choice dd { color: #e0eee7; font-size: .97rem; }
+    .choice p { margin-top: 14px; }
+    .choice a { color: var(--mint); }
+    .flow { margin: 19px 0; gap: 12px; flex-wrap: wrap; font: 500 .83rem/1.5 var(--mono); }
+    .flow span { border: 1px solid #507369; background: #193f35; padding: 7px 10px; border-radius: 6px; }
+    .flow i { font: 1.1rem system-ui; color: var(--mint); }
+    dl { display: grid; grid-template-columns: 90px 1fr; gap: 9px 16px; }
+    dt { font-weight: 650; font-size: .93rem; }
+    .choice .related { font-size: .85rem; margin-top: 20px; }
+    .chapter { margin-top: 62px; }
+    .chapter > .eyebrow { margin-bottom: 12px; }
+    .lead { margin: 14px 0 25px; color: var(--muted); max-width: 800px; }
+    .finding, .experiment { display: grid; grid-template-columns: 32% 1fr; gap: 7%; padding: 27px 0; border-top: 1px solid var(--line); }
+    .finding h3, .experiment h3 { margin: 6px 0 12px; font-size: 1.22rem; }
+    .finding p, .experiment p { color: var(--muted); }
+    .finding p + p, .experiment p + p { margin-top: 12px; }
+    .finding .related, .experiment .related { font-size: .87rem; }
+    .evidence { border-collapse: collapse; width: 100%; text-align: left; font-size: .9rem; font-variant-numeric: tabular-nums; }
+    th, td { padding: 9px; border-bottom: 1px solid var(--line); }
+    th { font-weight: 600; background: #e5efe5; }
+    .yes { color: var(--green); font-weight: 650; }
+    figcaption { color: var(--muted); font-size: .87rem; margin-top: 12px; }
+    .bars { display: flex; align-items: center; margin: 18px 0 12px; color: white; font-size: .89rem; font-weight: 600; }
+    .bars span { padding: 10px; text-align: center; }
+    .bars span:first-child { width: 48%; background: #166147; border-radius: 8px 0 0 8px; }
+    .bars span:last-child { width: 52%; background: #b8e0c6; color: #133d30; border-radius: 0 8px 8px 0; }
+    .trial { border-top: 3px solid var(--green); background: #e6f0e6; border-radius: 0 0 10px 10px; padding: 21px 24px; }
+    .trial p { margin-top: 8px; }
+    .filters { gap: 8px; flex-wrap: wrap; margin: 24px 0 20px; }
+    .filters button[aria-pressed="true"] { color: white; background: var(--green); border-color: var(--green); }
+    .filters span { margin-left: auto; color: var(--muted); font-size: .85rem; }
+    .library { padding: 0; list-style: none; }
+    .library li { display: grid; grid-template-columns: 11% 40% 1fr; gap: 3%; padding: 21px 0; border-top: 1px solid var(--line); }
+    .library a { line-height: 1.4; font-weight: 620; }
+    .library a::after { content: " ↗"; }
+    .library small, .library p { color: var(--muted); font-size: .93rem; }
+    .library small { display: block; margin-top: 6px; font-size: .84rem; }
+    .kind { margin-top: 4px; white-space: nowrap; }
+    .kind span { color: var(--muted); margin-right: 7px; }
+    footer { border-top: 1px solid var(--line); margin-top: 44px; padding: 26px 0; font-size: .9rem; color: var(--muted); }
+    @media screen and (max-width: 890px) {
+      .options { padding: 25px; }
+      .choices { grid-template-columns: 1fr; gap: 24px; }
+      .choices nav { display: grid; grid-template-columns: 1fr 1fr; }
+      .choices nav a { padding: 12px; gap: 10px; }
+      .library li { grid-template-columns: 14% 1fr; column-gap: 20px; row-gap: 6px; }
+      .library p { grid-column: 2; }
+      .facts { gap: 12px 20px; }
+      .facts a:last-child { margin-left: 0; }
+      .finding, .experiment { grid-template-columns: 1fr; gap: 14px; }
+    }
+    @media screen and (max-width: 680px) {
+      header .line { gap: 14px; padding: 14px 0; }
+      header nav { order: 3; width: 100%; gap: 8px; justify-content: space-between; font-size: .85rem; }
+      .wrap { width: calc(100% - 34px); }
+      .hero { padding: 26px 0; }
+      .hero p { font-size: 1rem; }
+      .facts { gap: 10px 16px; margin-top: 18px; }
+      .facts a { font-size: .82rem; }
+      .options { padding: 19px 16px; }
+      .options .line { gap: 6px; margin-bottom: 15px; padding-bottom: 16px; }
+      .choices nav a { padding: 12px 8px; font-size: .85rem; line-height: 1.25; gap: 6px; }
+      .choices nav small { display: none; }
+      .flow { gap: 7px; font-size: .78rem; }
+      .flow span { padding: 5px 7px; }
+      dl { grid-template-columns: auto; gap: 4px; }
+      dt { margin-top: 8px; }
+      .chapter { margin-top: 38px; }
+      .library li { display: block; padding: 16px 0; }
+      .library p, .kind { margin: 9px 0; }
+      .filters span { margin: 0; }
+      th, td { padding: 8px 4px; font-size: .81rem; }
+      .bars span { font-size: .8rem; padding: 9px 0; }
+      .trial { padding: 17px; }
+    }
+    @media print {
+      @page { margin: 14mm; }
+      body { background: white; font-size: 10pt; }
+      .wrap { width: 100%; }
+      nav, .filters, .facts, button, footer { display: none; }
+      header .line { min-height: 34px; }
+      .hero { padding: 18px 0; }
+      h1 { font-size: 31pt; }
+      h2, .choice h3 { font-size: 19pt; }
+      .chapter { margin: 0; break-before: page; }
+      .chapter .lead { margin: 6px 0 10px; }
+      .finding h3, .experiment h3 { margin: 4px 0 6px; font-size: 13pt; }
+      .finding p, .experiment p, .evidence, figcaption { font-size: 10pt; line-height: 1.4; }
+      .finding p + p, .experiment p + p { margin-top: 6px; }
+      th, td { padding: 5px; }
+      .experiment .related, .finding .related { font-size: 9pt; margin: 3px 0 7px; }
+      .options { background: white; color: var(--ink); padding: 0; }
+      .options .line { margin-bottom: 0; padding-bottom: 8px; }
+      .options .eyebrow, .choice .meta, .choice a { color: var(--green); }
+      .choices, .finding, .experiment { display: block; }
+      .choice[hidden] { display: block !important; }
+      .library li[hidden] { display: grid !important; }
+      .choice, .finding, .experiment, .library li, .trial { padding: 10px 0; break-inside: avoid; }
+      .choice p, .choice dd, .lead, .hero p, .library p, .library small, .choice dt { font-size: 10pt; color: var(--ink); }
+      .flow { margin: 8px 0; }
+      .flow span, .flow i, .bars span:first-child { color: var(--ink); background: #edf3eb; }
+      .library li { grid-template-columns: 12% 39% 1fr; padding-block: 7px; }
+      .library li:nth-child(11), .library li:nth-child(21) { break-before: page; }
+      .library small { margin-top: 3px; }
+      .library a, .library p, .library small { font-size: 9.5pt; line-height: 1.3; }
+      h2, h3, .eyebrow, .lead { break-after: avoid; }
+      figure, .bars { margin: 8px 0; }
+    }
+  </style>
+</head>
+
+<body>
+  <header>
+    <div class="wrap line">
+      <a class="brand" href="hello-stock-architecture.html">
+        <svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true">
+          <rect width="36" height="36" rx="10" fill="#0c3028"/>
+          <path d="M7 24l7-9 6 5 9-11m-7 0h7v7" stroke="#a6edb9" fill="none" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+        </svg>
+        Hello Stock
+      </a>
+      <nav aria-label="On this page">
+        <a href="#options">Options</a>
+        <a href="#findings">Findings</a>
+        <a href="#experiments">Experiments</a>
+        <a href="#library">References</a>
+      </nav>
+      <button id="print" type="button" hidden>Print report</button>
+    </div>
+  </header>
+  <main class="wrap" id="main">
+    <div class="hero">
+      <div class="eyebrow">Engineering review &nbsp; / &nbsp; 23 December 2026</div>
+      <h1>Architecture research</h1>
+      <p>This background review compares four experiments. The letters below label those experiments. For the selected product design, see the <a href="hello-stock-option-b-plan.html">v2 design guide</a> and its <a href="hello-stock-scoring.html#discovery">theme discovery workflow</a>.</p>
+      <div class="facts">
+        <a href="#options"><b>04</b> options</a>
+        <a href="#findings"><b>03</b> local findings</a>
+        <a href="#telegram-research">Alerts and Telegram ↓</a>
+        <a href="hello-stock-data-evaluation.html">Evaluation ↗</a>
+        <a href="#library"><b>29</b> annotated sources</a>
+        <a href="hello-stock-architecture.html#map">View current architecture →</a>
+      </div>
+    </div>
+
+    <section id="options" class="options" aria-labelledby="options-title">
+      <div class="line">
+        <h2 id="options-title">What do you want to improve?</h2>
+        <span class="eyebrow">Compare approaches</span>
+      </div>
+      <div class="choices">
+        <nav aria-label="Architecture options">
+          <a href="#audit"><b>A</b><span>Answer quality<small>Audit cited claims</small></span></a>
+          <a href="#search"><b>B</b><span>Search recall<small>Combine two rankings</small></span></a>
+          <a href="#agents"><b>C</b><span>Research depth<small>Delegate selected questions</small></span></a>
+          <a href="#delivery"><b>D</b><span>Delivery time<small>Separate the daily check</small></span></a>
+        </nav>
+        <div aria-live="polite">
+          <article class="choice" id="audit">
+            <div class="meta">A &nbsp; / &nbsp; Start here &nbsp; · &nbsp; Evaluation only</div>
+            <h3>Check each claim against its source</h3>
+            <p>Hello Stock checks link availability and filters invalid evidence IDs. A reachable article can mention the right company while supporting a different quarter or a different cause.</p>
+            <div class="flow"><span>Saved answer</span><i>→</i><span>Individual claims</span><i>→</i><span>Source passages</span></div>
+            <dl>
+              <dt>Try</dt><dd>For a saved set of answers, pair each material claim with its cited passage. Mark it supported, contradicted or unsupported. Record correct abstentions separately.</dd>
+              <dt>Trade-off</dt><dd>Manual labels cost reviewer time. An offline audit leaves the live reply path unchanged.</dd>
+              <dt>Decide</dt><dd>If the right article was available but the answer misused it, fix synthesis. If the article was stored but missing from the results, try B. If it never arrived, check ingestion first.</dd>
+            </dl>
+            <p class="related"><a href="https://aclanthology.org/2023.emnlp-main.398/">ALCE ↗</a> · <a href="https://aclanthology.org/2023.emnlp-main.741/">FActScore ↗</a> · <a href="https://arxiv.org/abs/2311.11944">FinanceBench ↗</a> · <a href="#link-check">Local result ↓</a></p>
+          </article>
+          <article class="choice" id="search">
+            <div class="meta">B &nbsp; / &nbsp; When relevant articles are missed</div>
+            <h3>Combine exact terms and semantic matches</h3>
+            <p>The optional stored-article tool retrieves up to five vector matches. A filing code like “8-K” and a paraphrase like “lowered outlook” test different search strengths. Start with the same PostgreSQL database.</p>
+            <div class="flow"><span>Text + vector lists</span><i>→</i><span>Rank fusion</span><i>→</i><span>Top five</span></div>
+            <dl>
+              <dt>Try</dt><dd>Run PostgreSQL text and vector searches with identical ticker and date constraints. Combine ranks by article ID using reciprocal rank fusion, then compare with each search alone.</dd>
+              <dt>Trade-off</dt><dd>Another index and query add work. Keep the signal score and publication rules fixed so the test isolates retrieval.</dd>
+              <dt>Decide</dt><dd>Adopt only if the combined list finds more labeled evidence than the better single method within the latency budget. Test text-only fallback when embeddings are unavailable.</dd>
+            </dl>
+            <p class="related"><a href="https://cormack.uwaterloo.ca/cormack/cormacksigir09-rrf.pdf">Rank fusion ↗</a> · <a href="https://github.com/pgvector/pgvector#hybrid-search">pgvector ↗</a> · <a href="https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/azure-ai-search-outperforming-vector-search-with-hybrid-retrieval-and-reranking/3929167">Azure AI Search ↗</a> · <a href="#search-test">Trial design ↓</a></p>
+          </article>
+          <article class="choice" id="agents">
+            <div class="meta">C &nbsp; / &nbsp; Only for broad comparisons</div>
+            <h3>Delegate independent research questions</h3>
+            <p>Company research can already run concurrently. A new lead agent would add the ability to choose different subtasks. Test that capability on a comparison that needs filings, supplier statements and conflicting reports.</p>
+            <div class="flow"><span>Lead question</span><i>→</i><span>Read-only branches</span><i>→</i><span>One cited answer</span></div>
+            <dl>
+              <dt>Try</dt><dd>Compare the existing company searches with two bounded specialists. Give each a distinct question, share the parent’s budget, and merge claims by evidence ID before final review.</dd>
+              <dt>Trade-off</dt><dd>Workers can repeat searches, disagree or exhaust the budget. Keep source changes, user memory writes and alert delivery outside their permissions.</dd>
+              <dt>Decide</dt><dd>Require more independent, supported findings at acceptable cost. Keep single-ticker commands on their current direct route.</dd>
+            </dl>
+            <p class="related"><a href="https://arxiv.org/abs/2210.03629">ReAct ↗</a> · <a href="https://www.anthropic.com/research/multi-agent-research-system">Multi-agent research ↗</a> · <a href="https://arxiv.org/abs/2407.01502">Agent costs ↗</a> · <a href="#agent-test">Trial design ↓</a></p>
+          </article>
+          <article class="choice" id="delivery">
+            <div class="meta">D &nbsp; / &nbsp; When reports miss the delivery window</div>
+            <h3>Give the daily check its own timer</h3>
+            <p>Due refreshes and memory work run before the daily check. Alert tasks already have independent timers. A separate daily task in the same scheduler could check the clock on time while research continues.</p>
+            <div class="flow"><span>Due date</span><i>→</i><span>Freshness check</span><i>→</i><span>Locked send</span></div>
+            <dl>
+              <dt>Try</dt><dd>Keep the date lock, destination and chunk checkpoints. Define how old a completed snapshot may be. Wait for fresh data or disclose the cutoff when a refresh is still running.</dd>
+              <dt>Trade-off</dt><dd>Earlier delivery may use older evidence. Separate tasks still share a connection pool. A timer cannot resolve a lost Telegram acknowledgement.</dd>
+              <dt>Decide</dt><dd>Move the check only if measured lateness falls without violating freshness, duplicate-send or recovery requirements. Consider a separate worker only after measuring contention.</dd>
+            </dl>
+            <p class="related"><a href="https://sre.google/sre-book/distributed-periodic-scheduling/">Google SRE ↗</a> · <a href="https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html">Transactional outbox ↗</a> · <a href="https://core.telegram.org/bots/api#sendmessage">Telegram API ↗</a> · <a href="#delivery-test">Trial design ↓</a></p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="findings">
+      <div class="eyebrow">01 &nbsp; / &nbsp; Local evidence</div>
+      <h2>What the code and tests show</h2>
+      <p class="lead">These checks use revision <code>cdade08</code>, repository defaults and synthetic inputs. They describe implementation behavior. Production traffic, search quality and delivery delays were not measured.</p>
+
+      <article class="finding" id="link-check">
+        <div>
+          <div class="step">Link validation</div>
+          <h3>Five outcomes at the same score</h3>
+          <p>Each candidate began strong, with two synthetic links and an attention score of 80. I varied source family, trust and the number of reachable links.</p>
+          <p class="related"><a href="../src/news_agent/research/link_validation.py">Link validator</a> · <a href="../src/news_agent/research/analysis.py">Visibility rules</a> · <a href="../tests/regression/test_research_link_validation.py">Tests</a></p>
+        </div>
+        <figure>
+          <table class="evidence" aria-label="Synthetic link validation results. Listed means shown under default candidate settings.">
+            <thead><tr><th>Source</th><th>Trust</th><th>Live</th><th>Result</th><th>Listed</th></tr></thead>
+            <tbody>
+              <tr><td>Commentary</td><td>0.99</td><td>2</td><td>Strong</td><td class="yes">Yes</td></tr>
+              <tr><td>Commentary</td><td>0.99</td><td>1</td><td>Developing</td><td>No</td></tr>
+              <tr><td>Official</td><td>0.95</td><td>1</td><td>Strong</td><td class="yes">Yes</td></tr>
+              <tr><td>Official</td><td>0.949</td><td>1</td><td>Developing</td><td>No</td></tr>
+              <tr><td>Official</td><td>0.95</td><td>0</td><td>Weak</td><td>No</td></tr>
+            </tbody>
+          </table>
+          <figcaption>“Live” counts simulated working URLs. These examples isolate the link check by supplying an initial strength directly. An official item can qualify for the direct-source exception at 0.95. The score stayed at 80 in every row.</figcaption>
+        </figure>
+      </article>
+
+      <article class="finding">
+        <div>
+          <div class="step">Evaluation coverage</div>
+          <h3>The corpus needs article labels</h3>
+          <p class="related"><a href="../tests/evaluation/market_research_cases.jsonl">Prompt corpus</a> · <a href="eval/market_research_eval_20260831T024650Z.md">August evaluation</a></p>
+        </div>
+        <div>
+          <p>I counted 25 prompts. Each has an ID, a prompt and a written expectation. None identifies a reference set of article IDs for computing retrieval recall.</p>
+          <div class="bars"><span>12 commands</span><span>13 free-text prompts</span></div>
+          <p>The archived August 31 run passed all 25 cases using fallback checks, with zero live judgments. It tells us about answer structure. To measure what the search missed, label the relevant articles first.</p>
+        </div>
+      </article>
+
+      <article class="finding">
+        <div>
+          <div class="step">Scoring and search</div>
+          <h3>Vector retrieval and ranking are separate</h3>
+          <p class="related"><a href="../src/news_agent/research/agents.py">Stored-article tool</a> · <a href="../src/news_agent/storage/repositories.py">Query</a> · <a href="../src/news_agent/research/scoring.py">Scorer</a> · <a href="../src/news_agent/settings.py">Weights</a></p>
+        </div>
+        <div>
+          <p><code>stored_articles</code> orders by cosine distance and can filter by ticker. The optional research loop requires web research to be enabled and a configured client. A direct <code>/signals</code> request reads ticker snapshots.</p>
+          <p>The signal scorer sets semantic similarity to zero. Its default weight is still 1 out of 10. In a synthetic call to <code>weighted_total</code>, setting the nine other components to 60 produced <strong>54</strong>. Setting only the semantic weight to zero in memory produced <strong>60</strong>.</p>
+          <p>Changing the denominator rescales existing scores. It cannot find an omitted article. Evaluate any scoring change separately from search.</p>
+        </div>
+      </article>
+    </section>
+
+    <section class="chapter" id="experiments">
+      <div class="eyebrow">02 &nbsp; / &nbsp; Proposed experiments</div>
+      <h2>How to choose between the options</h2>
+      <p class="lead">Start with A. Run B when retrieval misses a source. Run C when a comparison overlooks an independent line of inquiry. D addresses delivery independently. The tests below are proposals, with no projected performance gains.</p>
+
+      <article class="experiment" id="audit-test">
+        <div>
+          <div class="step">A &nbsp; / &nbsp; Evidence</div>
+          <h3>Which claims can a reader verify?</h3>
+          <p class="related"><a href="../src/news_agent/research/web_search.py">Evidence IDs</a> · <a href="../docs/market-research/evidence-grounding.md">Evidence rules</a></p>
+        </div>
+        <div>
+          <p><strong>Freeze the evidence.</strong> Save a dated set of articles, their revisions, link status and expected source families in an isolated database. Label the relevant passage and acceptable answer for each fact. Include duplicated wire stories and questions with insufficient evidence.</p>
+          <p><strong>Example.</strong> A hypothetical article says “The company lowered its outlook.” It supports the change. It does not establish that a supplier delay caused it. Score those as two claims.</p>
+          <p><strong>Compare</strong> the share of verifiable claims supported by their citations, the share of cited passages that actually support a claim, and correct abstentions. Have a reviewer resolve disputed labels. Track duplicate source families separately.</p>
+          <p class="related"><a href="https://aclanthology.org/2023.emnlp-main.398/">ALCE ↗</a> · <a href="https://aclanthology.org/2023.emnlp-main.741/">FActScore ↗</a> · <a href="https://arxiv.org/abs/2311.11944">FinanceBench ↗</a> · <a href="https://www.anthropic.com/research/demystifying-evals-for-ai-agents">Agent evaluations ↗</a></p>
+        </div>
+      </article>
+
+      <article class="experiment" id="search-test">
+        <div>
+          <div class="step">B &nbsp; / &nbsp; Retrieval</div>
+          <h3>Does a second search find better evidence?</h3>
+          <p class="related"><a href="../src/news_agent/memory/embeddings.py">Embedding fallback</a> · <a href="../src/news_agent/research/agents.py">Research loop</a></p>
+        </div>
+        <div>
+          <p><strong>Compare three lists.</strong> Use the same eligible articles for vector search, text search and rank fusion. For each list containing an article, add <code>1 / (k + rank)</code> to that article’s total. Fix the same positive constant <code>k</code> before the test, rank from one and return five unique articles.</p>
+          <p><strong>Measure recall at five.</strong> For each question with labeled evidence, divide relevant articles in the first five by all relevant articles. Average across questions. Report exact ticker, filing code and paraphrase results separately alongside 95th-percentile latency.</p>
+          <p><strong>Stress the fallback.</strong> The embedding helper returns a zero vector when the client is missing or an API error occurs. Simulate that case. Compare a text-only fallback with an explicit evidence gap. Avoid presenting a zero vector as a meaningful similarity match.</p>
+          <p>Anthropic reported a top-20 passage miss rate of 5.7% for its baseline and 2.9% with contextual embeddings and contextual BM25. That experiment changed both context and retrieval. It cannot isolate the gain from fusion here. <a href="https://www.anthropic.com/research/contextual-retrieval">Contextual retrieval ↗</a></p>
+          <p class="related"><a href="https://papers.nips.cc/paper/2020/hash/6b493230205f780e1bc26945df7481e5-Abstract.html">RAG ↗</a> · <a href="https://cormack.uwaterloo.ca/cormack/cormacksigir09-rrf.pdf">Rank fusion ↗</a> · <a href="https://github.com/pgvector/pgvector#hybrid-search">pgvector ↗</a> · <a href="https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/azure-ai-search-outperforming-vector-search-with-hybrid-retrieval-and-reranking/3929167">Azure AI Search ↗</a></p>
+        </div>
+      </article>
+
+      <article class="experiment" id="agent-test">
+        <div>
+          <div class="step">C &nbsp; / &nbsp; Agent design</div>
+          <h3>Does a second agent add independent evidence?</h3>
+          <p class="related"><a href="../src/news_agent/app/supervisor.py">Supervisor</a> · <a href="../src/news_agent/research/orchestration.py">Company searches</a> · <a href="../src/news_agent/harness/executor.py">Executor</a></p>
+        </div>
+        <div>
+          <p><strong>Use the right baseline.</strong> Known commands route to domain handlers. Free text reaches the main agent. Optional company research already defaults to three companies and up to three concurrent searches when enabled. The alternative is a lead agent that chooses distinct questions for each worker.</p>
+          <p><strong>Compare under one budget.</strong> Use the same model, time cutoff, source set and token ceiling. Repeat broad comparisons and simple lookups. Record unique supported findings, repeated sources, slowest branches, permission denials and total cost divided by passing answers. Count failed calls in the cost.</p>
+          <p>Anthropic describes gains on broad research along with substantial token use. The relevant comparison here is against existing parallel company research. <a href="https://www.anthropic.com/research/building-effective-agents">Agent patterns ↗</a> · <a href="https://www.anthropic.com/research/multi-agent-research-system">Multi-agent research ↗</a> · <a href="https://arxiv.org/abs/2407.01502">Agent costs ↗</a></p>
+          <p><strong>Isolate reflection.</strong> Compare zero retries with the existing one-retry default. Count wrong answers fixed and correct answers spoiled. Separate retries that retrieved fresh evidence from rewrites using the same input. <a href="https://proceedings.neurips.cc/paper_files/paper/2023/hash/91edff07232fb1b55a505a9e9f6c0ff3-Abstract-Conference.html">Self-Refine ↗</a> · <a href="https://proceedings.iclr.cc/paper_files/paper/2024/hash/8b4add8b0aa8749d80a34ca5d941c355-Abstract-Conference.html">Self-correction limits ↗</a></p>
+        </div>
+      </article>
+
+      <article class="experiment" id="delivery-test">
+        <div>
+          <div class="step">D &nbsp; / &nbsp; Scheduling</div>
+          <h3>Can the report arrive sooner and stay fresh?</h3>
+          <p class="related"><a href="../src/news_agent/scheduler/service.py">Bulk tick</a> · <a href="../src/news_agent/scheduler/reports.py">Daily checkpoint</a> · <a href="../src/news_agent/alerts/storage.py">Outbox</a> · <a href="../src/news_agent/alerts/delivery.py">Dispatcher</a></p>
+        </div>
+        <div>
+          <p><strong>Replay the due time.</strong> Hold a refresh open across 18:00 Toronto time. Compare the current loop with an independent daily timer using the same database pool. Measure minutes late, newest completed snapshot age, pool wait and missed dates. Test a restart and two competing schedulers.</p>
+          <p><strong>Simulate lost acknowledgements.</strong> Use a fake Telegram sender that accepts a chunk, then fails before the database checkpoint. Daily retries may repeat that chunk. The alert dispatcher stops automatic replay on an uncertain outcome and records <code>unknown</code>. Count duplicates and unresolved sends separately.</p>
+          <p><strong>Keep the guarantees explicit.</strong> An outbox commits a decision and the intent to send together. PostgreSQL can skip locked queue rows. Neither step makes the Telegram call atomic with the checkpoint. The documented send method has no client idempotency key.</p>
+          <p class="related"><a href="https://sre.google/sre-book/distributed-periodic-scheduling/">Google SRE ↗</a> · <a href="https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html">Transactional outbox ↗</a> · <a href="https://www.postgresql.org/docs/16/sql-select.html#SQL-FOR-UPDATE-SHARE">PostgreSQL 16 ↗</a> · <a href="https://core.telegram.org/bots/api#sendmessage">Telegram API ↗</a></p>
+        </div>
+      </article>
+
+      <article class="experiment">
+        <div>
+          <div class="step">Across all options</div>
+          <h3>Protect memory boundaries</h3>
+          <p class="related"><a href="../src/news_agent/memory/consolidation.py">Memory consolidation</a> · <a href="../docs/harness.md">Profile permissions</a></p>
+        </div>
+        <div>
+          <p>The chat window is keyed by chat. Durable memories are filtered by user. Compare no memory, chat history alone and full memory with synthetic identities. Test a corrected preference, a forgotten fact, two users in one group, and a question with no prior answer.</p>
+          <p>Require zero cross-user disclosure of private memories and no personal context in daily reports. Check stale recall and correct abstention separately. <a href="https://proceedings.iclr.cc/paper_files/paper/2025/hash/d813d324dbf0598bbdc9c8e79740ed01-Abstract-Conference.html">LongMemEval ↗</a></p>
+        </div>
+      </article>
+      <aside class="trial">
+        <h3>Decision rule for model-facing changes</h3>
+        <p>Use the <a href="hello-stock-data-evaluation.html#judge">mocked Telegram and MCP tests</a> first. The <a href="../docs/market-research/evaluation.md">project’s evaluation guide</a> requires live judgments throughout, at least 90% passing cases, no invented sources, wrong tickers, broken links or investment advice, and no decline in mean relevance, grounding or usefulness. A 25-case run needs at least 23 passes.</p>
+        <p>Agree on latency, cost and freshness limits before the trial. Reserve unseen cases for the final comparison. Retain the simplest option that meets those limits and improves the intended outcome. Use isolated data and preserve financial guardrails.</p>
+      </aside>
+    </section>
+
+    <section class="chapter" id="telegram-research">
+      <div class="eyebrow">03 &nbsp; / &nbsp; Telegram and market alerts</div>
+      <h2>Which work needs an agent?</h2>
+      <p class="lead">Use a saved link for a source request, a single model call for an explanation and a scheduled process for alerts. The strongest case for more agents is an investigation with independent lines of evidence.</p>
+      <article class="experiment">
+        <div>
+          <div class="step">Research access</div>
+          <h3>One answer across two clients</h3>
+          <p class="related"><a href="hello-stock-telegram.html">Interactive Telegram design</a> · <a href="hello-stock-telegram.html#stack">Python, Go, Rust and TypeScript</a> · <a href="hello-stock-mcp.html#codex">MCP queries</a></p>
+        </div>
+        <div>
+          <p><a href="https://openai.com/index/inside-our-in-house-data-agent/">OpenAI’s internal data agent</a> serves several interfaces, including Slack and Codex CLI via MCP. <a href="https://learn.microsoft.com/en-us/azure/architecture/ai-ml/guide/ai-agent-design-patterns">Microsoft’s architecture guide</a> recommends choosing the simplest design that reliably handles the task.</p>
+          <p><strong>For Hello Stock</strong>, use the same saved research in Telegram and Codex. Connect the bot and Codex as separate read-only MCP clients. Compare their results at the same event revision. Keep Telegram delivery independent of MCP.</p>
+          <p><a href="https://openai.com/index/how-we-built-intelligent-ui/">OpenAI’s 18 December engineering post</a> describes rendering interactive answers with native controls. Telegram already provides buttons. Use them for sources, timelines and explanations without making the user type another prompt.</p>
+        </div>
+      </article>
+      <article class="experiment">
+        <div>
+          <div class="step">Agent count</div>
+          <h3>Split the investigation only when the work separates</h3>
+          <p class="related"><a href="#agent-test">Controlled comparison</a></p>
+        </div>
+        <div>
+          <p><a href="https://research.google/blog/towards-a-science-of-scaling-agent-systems-when-and-why-agent-systems-work/">Google Research</a> tested 180 configurations. A coordinator with workers improved performance by 80.9% relative to one agent on parallelizable Finance-Agent tasks. On sequential PlanCraft tasks, every team design lost 39–70%. These benchmark results cannot predict our bot’s accuracy.</p>
+          <p><a href="https://www.anthropic.com/institute/scaling-agents">Anthropic’s 15 December field report</a> describes large teams accelerating demanding projects and coordination slowing routine work. “Why did MU appear?” needs one evidence trail. “Do suppliers and customers agree on memory demand?” can justify two separate searches.</p>
+          <p><strong>Try parallel tool calls first.</strong> Add a second researcher only if independent investigation uncovers more verified facts under the same cost and response-time limits. Neither researcher should be able to send alerts.</p>
+        </div>
+      </article>
+      <article class="experiment">
+        <div>
+          <div class="step">Notification quality</div>
+          <h3>Reduce repeats without losing corrections</h3>
+          <p class="related"><a href="hello-stock-integration.html#alerting">Current rules and proposed fixes</a> · <a href="#delivery-test">Delivery tests</a></p>
+        </div>
+        <div>
+          <p><a href="https://aws.amazon.com/blogs/mt/how-moeve-reduced-response-times-with-automated-notifcations/">AWS and Moeve</a> describe filtering alerts and routing by urgency and recipient. <a href="https://engineering.fb.com/2025/09/02/ml-applications/a-new-ranking-framework-for-better-notification-quality-on-instagram/">Meta Engineering</a> compares candidate notifications with recent sends to reduce repetition. Both are useful analogies. Neither validates a financial alert threshold.</p>
+          <p>Here, two hosts can repeat the same wire story. Check <a href="hello-stock-scoring.html#paid-review">approved feeds and event types</a> before paid review. Group copies and compare new facts with the last delivered revision. Preserve corrections even if the wording barely changed. Measure missed material events alongside the number of unnecessary interruptions.</p>
+        </div>
+      </article>
+    </section>
+
+    <section class="chapter" id="library">
+      <div class="eyebrow">04 &nbsp; / &nbsp; Annotated bibliography</div>
+      <h2>Reading list</h2>
+      <p class="lead">For alerts and Telegram, start with entries 21–29. For evidence quality and search, start with ALCE and rank fusion. Sources reviewed 22–23 December 2026.</p>
+      <div class="filters" role="group" aria-label="Filter by source type" hidden>
+        <button type="button" data-filter="All" aria-pressed="true">All</button>
+        <button type="button" data-filter="Paper" aria-pressed="false">Papers</button>
+        <button type="button" data-filter="Blog" aria-pressed="false">Blogs</button>
+        <button type="button" data-filter="Guide" aria-pressed="false">Guides</button>
+        <span role="status">29 sources</span>
+      </div>
+      <ol class="library">
+        <li data-kind="Paper">
+          <div class="kind"><span>01</span>Paper</div>
+          <div><a href="https://aclanthology.org/2023.emnlp-main.398/">Enabling Large Language Models to Generate Text with Citations</a><small>Gao et al. · EMNLP 2023</small></div>
+          <p>Separates answer correctness from citation quality. Use it to ask whether a citation supports its sentence and whether claims lack citations.</p>
+        </li>
+        <li data-kind="Paper">
+          <div class="kind"><span>02</span>Paper</div>
+          <div><a href="https://aclanthology.org/2023.emnlp-main.741/">FActScore: Fine-grained Atomic Evaluation of Factual Precision in Long Form Text Generation</a><small>Min et al. · EMNLP 2023</small></div>
+          <p>Splits prose into individual facts. Apply that method to dates, values and causes separately. Its biography benchmark uses a different domain.</p>
+        </li>
+        <li data-kind="Paper">
+          <div class="kind"><span>03</span>Paper</div>
+          <div><a href="https://arxiv.org/abs/2311.11944">FinanceBench: A New Benchmark for Financial Question Answering</a><small>Islam et al. · Preprint · 2023</small></div>
+          <p>Pairs financial questions with answers and evidence passages. Borrow the labeling format. Breaking news also needs an explicit time cutoff.</p>
+        </li>
+        <li data-kind="Blog">
+          <div class="kind"><span>04</span>Blog</div>
+          <div><a href="https://www.anthropic.com/research/demystifying-evals-for-ai-agents">Demystifying evals for AI agents</a><small>Anthropic · Jan 2026</small></div>
+          <p>Distinguishes a trace from an outcome and combines different graders. Check both the chosen tool and the final evidence or persisted delivery.</p>
+        </li>
+        <li data-kind="Paper">
+          <div class="kind"><span>05</span>Paper</div>
+          <div><a href="https://papers.nips.cc/paper/2020/hash/6b493230205f780e1bc26945df7481e5-Abstract.html">Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks</a><small>Lewis et al. · NeurIPS 2020</small></div>
+          <p>Shows how generation can use retrieved passages. Hello Stock retrieves at tool time and does not train the joint model studied here.</p>
+        </li>
+        <li data-kind="Paper">
+          <div class="kind"><span>06</span>Paper</div>
+          <div><a href="https://cormack.uwaterloo.ca/cormack/cormacksigir09-rrf.pdf">Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods</a><small>Cormack, Clarke &amp; Büttcher · SIGIR 2009</small></div>
+          <p>Combines result lists by rank, avoiding a common score scale. The original TREC experiments provide a baseline to retest on ticker questions.</p>
+        </li>
+        <li data-kind="Blog">
+          <div class="kind"><span>07</span>Blog</div>
+          <div><a href="https://www.anthropic.com/research/contextual-retrieval">Introducing Contextual Retrieval</a><small>Anthropic · Sep 2024</small></div>
+          <p>Tests document context, lexical matching and reranking. Its top-20 passage measurements cannot predict recall for five news articles.</p>
+        </li>
+        <li data-kind="Guide">
+          <div class="kind"><span>08</span>Guide</div>
+          <div><a href="https://github.com/pgvector/pgvector#hybrid-search">Hybrid search with pgvector</a><small>pgvector maintainers · Project documentation</small></div>
+          <p>Explains how to pair vector search with PostgreSQL full-text search and combine rankings. Check the extension version installed on the server.</p>
+        </li>
+        <li data-kind="Blog">
+          <div class="kind"><span>09</span>Blog</div>
+          <div><a href="https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/azure-ai-search-outperforming-vector-search-with-hybrid-retrieval-and-reranking/3929167">Azure AI Search: Outperforming vector search with hybrid retrieval and reranking</a><small>Alec Berntson · Microsoft · Sep 2023</small></div>
+          <p>Compares keyword, vector, combined and reranked retrieval. Borrow its controlled comparisons. PostgreSQL text ranking differs from Azure’s BM25.</p>
+        </li>
+        <li data-kind="Paper">
+          <div class="kind"><span>10</span>Paper</div>
+          <div><a href="https://arxiv.org/abs/2210.03629">ReAct: Synergizing Reasoning and Acting in Language Models</a><small>Yao et al. · Preprint · 2022</small></div>
+          <p>Studies reasoning interleaved with external actions. A useful model for tool selection and observation, with no guarantee about financial accuracy.</p>
+        </li>
+        <li data-kind="Blog">
+          <div class="kind"><span>11</span>Blog</div>
+          <div><a href="https://www.anthropic.com/research/building-effective-agents">Building effective agents</a><small>Anthropic · Dec 2024</small></div>
+          <p>Distinguishes fixed workflows, routing and dynamic delegation. Use the decision criteria here. The specific tooling has evolved.</p>
+        </li>
+        <li data-kind="Blog">
+          <div class="kind"><span>12</span>Blog</div>
+          <div><a href="https://www.anthropic.com/research/multi-agent-research-system">How we built our multi-agent research system</a><small>Anthropic · Jun 2025</small></div>
+          <p>Explains the value and token cost of parallel searches with separate contexts. The reported results come from the authors’ own research product.</p>
+        </li>
+        <li data-kind="Paper">
+          <div class="kind"><span>13</span>Paper</div>
+          <div><a href="https://arxiv.org/abs/2407.01502">AI Agents That Matter</a><small>Kapoor et al. · Preprint · 2024</small></div>
+          <p>Makes cost a first-class comparison alongside accuracy. Price all trials, including failed branches, when measuring cost per satisfactory answer.</p>
+        </li>
+        <li data-kind="Paper">
+          <div class="kind"><span>14</span>Paper</div>
+          <div><a href="https://proceedings.neurips.cc/paper_files/paper/2023/hash/91edff07232fb1b55a505a9e9f6c0ff3-Abstract-Conference.html">Self-Refine: Iterative Refinement with Self-Feedback</a><small>Madaan et al. · NeurIPS 2023</small></div>
+          <p>Reports gains from iterative feedback on seven tasks. Use it to motivate a comparison with one retry, then check the corrected evidence.</p>
+        </li>
+        <li data-kind="Paper">
+          <div class="kind"><span>15</span>Paper</div>
+          <div><a href="https://proceedings.iclr.cc/paper_files/paper/2024/hash/8b4add8b0aa8749d80a34ca5d941c355-Abstract-Conference.html">Large Language Models Cannot Self-Correct Reasoning Yet</a><small>Huang et al. · ICLR 2024</small></div>
+          <p>Shows that reasoning can deteriorate without external feedback. A retry that obtains new evidence is a distinct case worth measuring separately.</p>
+        </li>
+        <li data-kind="Paper">
+          <div class="kind"><span>16</span>Paper</div>
+          <div><a href="https://proceedings.iclr.cc/paper_files/paper/2025/hash/d813d324dbf0598bbdc9c8e79740ed01-Abstract-Conference.html">LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory</a><small>Wu et al. · ICLR 2025</small></div>
+          <p>Tests recall, updates, timing and abstention across sessions. Add separate privacy checks for shared Telegram chats and user boundaries.</p>
+        </li>
+        <li data-kind="Guide">
+          <div class="kind"><span>17</span>Guide</div>
+          <div><a href="https://sre.google/sre-book/distributed-periodic-scheduling/">Distributed Periodic Scheduling with Cron</a><small>Štěpán Davidovič · Google SRE book · Ch. 24</small></div>
+          <p>Explores missed and repeated launches. Deciding whether a late report is preferable to a stale one is a product decision.</p>
+        </li>
+        <li data-kind="Guide">
+          <div class="kind"><span>18</span>Guide</div>
+          <div><a href="https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html">Transactional outbox pattern</a><small>AWS Prescriptive Guidance · Design pattern</small></div>
+          <p>Commits an event alongside the domain change, then relays it separately. A relay can publish twice after a failure.</p>
+        </li>
+        <li data-kind="Guide">
+          <div class="kind"><span>19</span>Guide</div>
+          <div><a href="https://www.postgresql.org/docs/16/sql-select.html#SQL-FOR-UPDATE-SHARE">SELECT and the locking clause</a><small>PostgreSQL Global Development Group · v16</small></div>
+          <p>Explains why SKIP LOCKED can help queue consumers. The resulting view can be inconsistent, so it is unsuitable for assembling a complete research snapshot.</p>
+        </li>
+        <li data-kind="Guide">
+          <div class="kind"><span>20</span>Guide</div>
+          <div><a href="https://core.telegram.org/bots/api#sendmessage">sendMessage</a><small>Telegram · Bot API</small></div>
+          <p>Describes the message returned on success. The documented parameters offer no caller-supplied idempotency key to resolve a lost acknowledgement.</p>
+        </li>
+        <li data-kind="Blog">
+          <div class="kind"><span>21</span>Blog</div>
+          <div><a href="https://openai.com/index/how-we-built-intelligent-ui/">How we built Intelligent UI in ChatGPT</a><small>OpenAI · 18 Dec 2026</small></div>
+          <p>Use native controls to let someone inspect a cited event in place. Telegram’s inline keyboard is enough for this interaction.</p>
+        </li>
+        <li data-kind="Blog">
+          <div class="kind"><span>22</span>Blog</div>
+          <div><a href="https://www.anthropic.com/institute/scaling-agents">Evidence from scaling agents at Anthropic</a><small>Anthropic · 15 Dec 2026</small></div>
+          <p>Reports benefits for large projects and coordination failures on routine tasks. Test the distinction with broad comparisons and simple ticker queries.</p>
+        </li>
+        <li data-kind="Blog">
+          <div class="kind"><span>23</span>Blog</div>
+          <div><a href="https://aws.amazon.com/blogs/mt/how-moeve-reduced-response-times-with-automated-notifcations/">How Moeve reduced response times with automated notifications</a><small>AWS Cloud Operations · 12 Feb 2026</small></div>
+          <p>Filter by priority, destination and time. Keep service failures separate from market news so operators and readers see the right messages.</p>
+        </li>
+        <li data-kind="Blog">
+          <div class="kind"><span>24</span>Blog</div>
+          <div><a href="https://openai.com/index/inside-our-in-house-data-agent/">Inside OpenAI’s in-house data agent</a><small>OpenAI · 29 Jan 2026</small></div>
+          <p>A precedent for serving governed data through multiple interfaces. Restrict our MCP endpoint to the four reviewed research queries.</p>
+        </li>
+        <li data-kind="Blog">
+          <div class="kind"><span>25</span>Blog</div>
+          <div><a href="https://research.google/blog/towards-a-science-of-scaling-agent-systems-when-and-why-agent-systems-work/">Towards a science of scaling agent systems</a><small>Google Research · 28 Jan 2026</small></div>
+          <p>Shows how task structure affects the value of additional agents. Evaluate parallel and sequential questions separately.</p>
+        </li>
+        <li data-kind="Blog">
+          <div class="kind"><span>26</span>Blog</div>
+          <div><a href="https://engineering.fb.com/2025/09/02/ml-applications/a-new-ranking-framework-for-better-notification-quality-on-instagram/">A new ranking framework for better notification quality on Instagram</a><small>Meta Engineering · 2 Sep 2025</small></div>
+          <p>Compare against recently delivered content. In market research, judge success by useful coverage and missed events, independent of clicks.</p>
+        </li>
+        <li data-kind="Guide">
+          <div class="kind"><span>27</span>Guide</div>
+          <div><a href="https://learn.microsoft.com/en-us/azure/architecture/ai-ml/guide/ai-agent-design-patterns">AI agent orchestration patterns</a><small>Microsoft · Azure Architecture Center</small></div>
+          <p>Choose between direct functions, one agent with tools and coordinated specialists by looking at task complexity and failure cases.</p>
+        </li>
+        <li data-kind="Guide">
+          <div class="kind"><span>28</span>Guide</div>
+          <div><a href="https://modelcontextprotocol.io/docs/learn/architecture">Architecture overview</a><small>Model Context Protocol</small></div>
+          <p>Distinguishes hosts, clients and servers. A server can expose saved evidence without running another model.</p>
+        </li>
+        <li data-kind="Guide">
+          <div class="kind"><span>29</span>Guide</div>
+          <div><a href="https://core.telegram.org/bots/api#inlinekeyboardbutton">Inline keyboard buttons</a><small>Telegram · Bot API</small></div>
+          <p>Use a short reference within the 64-byte limit. Acknowledge the <a href="https://core.telegram.org/bots/api#callbackquery">callback</a> promptly and check authorization before returning evidence.</p>
+        </li>
+      </ol>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap line">
+      <span>Source links use your checkout. Papers and blogs require internet access.</span>
+      <a href="hello-stock-architecture.html">Architecture guide</a>
+      <a href="#main">Back to top ↑</a>
+    </div>
+  </footer>
+  <script>
+    const choices = [...document.querySelectorAll(".choices nav a")];
+    function selectChoice() {
+      const match = choices.find(link => link.hash === location.hash);
+      if (!match && document.querySelector(".choices [aria-current]")) return;
+      for (const link of choices) {
+        const active = link === (match || choices[0]);
+        document.getElementById(link.hash.slice(1)).hidden = !active;
+        if (active) link.setAttribute("aria-current", "location");
+        else link.removeAttribute("aria-current");
+      }
+      if (match) document.getElementById("options").scrollIntoView();
+    }
+    document.querySelector(".choices").classList.add("interactive");
+    selectChoice();
+    window.addEventListener("hashchange", selectChoice);
+    window.addEventListener("load", selectChoice);
+    for (const link of choices) {
+      link.addEventListener("click", event => {
+        if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        if (location.hash !== link.hash) history.pushState(null, "", link.hash);
+        selectChoice();
+      });
+    }
+
+    const filters = document.querySelector(".filters");
+    const sources = [...document.querySelectorAll(".library li")];
+    filters.hidden = false;
+    for (const button of filters.querySelectorAll("button")) {
+      button.addEventListener("click", () => {
+        const kind = button.dataset.filter;
+        filters.querySelector('[aria-pressed="true"]').setAttribute("aria-pressed", "false");
+        button.setAttribute("aria-pressed", "true");
+        for (const item of sources) item.hidden = kind !== "All" && item.dataset.kind !== kind;
+        filters.querySelector("span").textContent = sources.filter(item => !item.hidden).length + " sources";
+      });
+    }
+    const printButton = document.getElementById("print");
+    printButton.hidden = false;
+    printButton.addEventListener("click", () => window.print());
+  </script>
+</body>
+</html>

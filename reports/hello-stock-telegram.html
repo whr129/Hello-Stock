@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Telegram bot design · Hello Stock</title>
+  <meta name="description" content="Try evidence follow-ups on two historical Micron releases, trace a reply to its source, and compare a smaller Python bot with a rewrite.">
+  <style>
+    :root { --paper:#f7f8f4; --ink:#142e26; --muted:#486158; --green:#116246; --line:#cfdbd2; --dark:#0c3028; --mint:#a6edb9; --soft:#e5efe5; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.56 system-ui,sans-serif; }
+    main, header, footer { width:min(1120px,91%); margin:auto; }
+    header,nav,footer,.brand,.bar,.controls,.actions,.stat,.meta { display:flex; align-items:center; gap:18px; }
+    header,footer { justify-content:space-between; padding:19px 0; }
+    header { border-bottom:1px solid var(--line); }
+    footer { font-size:.9rem; padding:28px 0 38px; flex-wrap:wrap; }
+    a { color:var(--green); text-underline-offset:3px; }
+    header a { text-decoration:none; color:var(--ink); font-size:.9rem; font-weight:600; }
+    header a:hover { text-decoration:underline; }
+    .brand { gap:10px; font-weight:750; font-size:1.2rem; letter-spacing:-.04em; }
+    h1,h2,h3,p,figure,ul,ol { margin:0; }
+    h1,h2 { font:500 clamp(2.05rem,4vw,3.1rem)/1.06 Georgia,serif; letter-spacing:-.045em; text-wrap:balance; }
+    h1 { font-size:clamp(3.2rem,5.8vw,5rem); }
+    h3 { font-size:1.13rem; letter-spacing:-.02em; line-height:1.3; }
+    p { text-wrap:pretty; }
+    p+p { margin-top:10px; }
+    .tag, .meta,code { font:600 .75rem/1.45 ui-monospace,Consolas,monospace; }
+    .tag,.meta { color:var(--green); text-transform:uppercase; letter-spacing:.07em; }
+    code { font-size:.9em; overflow-wrap:anywhere; }
+    .intro { display:grid; grid-template-columns: .88fr 1.12fr; gap:6%; align-items:center; padding:42px 0 50px; }
+    .intro h1 { margin:14px 0 18px; }
+    .sub { font-size:1.1rem; color:var(--muted); max-width:780px; }
+    button { cursor:pointer; font:600 .9rem/1.35 system-ui,sans-serif; padding:10px 16px; background:transparent; color:inherit; border:1px solid transparent; border-radius:8px; }
+    :focus-visible { outline:3px solid #cb7c15; outline-offset:3px; }
+    .controls { display:inline-flex; margin:24px 0 0; border:1px solid #b9cfc0; border-radius:12px; padding:4px; gap:4px; }
+    .controls button[aria-pressed=true] { background:var(--dark); color:white; }
+    .controls button:hover:not([aria-pressed=true]) { background:var(--soft); }
+    .intro .muted { font-size:.91rem; margin-top:15px; max-width:415px; }
+    .muted,.note,figcaption { color:var(--muted); }
+    .indicators { margin-top:26px; display:flex; gap:11px 22px; flex-wrap:wrap; font-size:.92rem; }
+    .chat { color:white; background:radial-gradient(#ffffff10 1px,transparent 1px) 0 0/16px 16px,var(--dark); padding:22px 25px 25px; border-radius:22px; }
+    .bar { justify-content:space-between; gap:12px; border-bottom:1px solid #4c695f; padding-bottom:15px; margin-bottom:18px; }
+    .bar strong { display:flex; align-items:center; gap:10px; letter-spacing:-.02em; }
+    .bar .tag { color:var(--mint); font-size:.68rem; text-align:right; }
+    .bubble { max-width:95%; background:white; color:var(--ink); border-radius:14px 14px 14px 3px; padding:15px 17px; font-size:.94rem; }
+    .bubble strong { font-size:1.04rem; line-height:1.3; display:block; margin-bottom:6px; }
+    .bubble a { font-weight:600; font-size:.9rem; }
+    .meta { gap:7px; flex-wrap:wrap; margin-bottom:7px; font-size:.69rem; }
+    .actions { margin:9px 0 18px; gap:6px; }
+    .actions button { flex:1; color:white; background:#214e40; border-color:#527a6c; padding:9px 4px; font-size:.83rem; }
+    .actions button:hover,.actions button[aria-pressed=true] { color:var(--mint); border-color:var(--mint); background:#133f32; }
+    .ask { width:fit-content; margin:14px 0 10px auto; background:var(--mint); border-radius:14px 14px 3px; padding:10px 15px; }
+    .answer p+p { margin-top:7px; }
+    .answer small { display:block; margin-top:8px; font-size:.77rem; color:var(--muted); }
+    [hidden] { display:none!important; }
+    .chapter { padding:44px 0 50px; border-top:1px solid var(--line); }
+    .chapter h2 { margin:10px 0 16px; }
+    .path { display:grid; grid-template-columns:repeat(4,1fr); gap:24px; list-style:none; padding:0; margin:28px 0 20px; }
+    .path li { border-top:2px solid var(--green); padding-top:12px; }
+    .path h3 { margin:10px 0; }
+    .path p,.row p,.note,figcaption { color:var(--muted); font-size:.94rem; }
+    .pair,.row { display:grid; gap:5%; grid-template-columns:1fr 1fr; }
+    .pair { padding:22px 24px; background:var(--soft); border-radius:14px; font-size:.95rem; }
+    .pair h3,.bench h3 { margin-bottom:9px; }
+    .row { grid-template-columns:30% 1fr; margin-top:22px; border-top:1px solid var(--line); padding-top:20px; }
+    .row .tag { display:block; margin-bottom:6px; }
+    .bench { display:grid; grid-template-columns:1.1fr 1fr; gap:6%; margin:26px 0; align-items:center; }
+    .stat { justify-content:space-between; font-size:.9rem; margin-top:10px; gap:8px; }
+    .stat strong { font-variant-numeric:tabular-nums; white-space:nowrap; }
+    .track { background:#dce7dd; height:9px; margin-top:5px; border-radius:8px; }
+    .track span { display:block; height:100%; background:var(--green); border-radius:8px; }
+    .track:nth-of-type(4) span { background:#43936e; }
+    .track:last-child span { background:#79b990; }
+    .bench figcaption { font-size:.89rem; }
+    .note { margin-top:18px; }
+    .end { border-bottom:1px solid var(--line); }
+    @media(max-width:860px) {
+      .intro { grid-template-columns:1fr; gap:26px; padding:30px 0; }
+      .intro .muted { max-width:none; }
+      .indicators { margin-top:16px; }
+      .path { grid-template-columns:1fr 1fr; }
+      .bench { grid-template-columns:1fr; gap:16px; }
+    }
+    @media(max-width:650px) {
+      header { flex-wrap:wrap; gap:16px; }
+      nav { width:100%; justify-content:space-between; gap:5px; order:3; }
+      nav a { font-size:.82rem; }
+      header > a:last-child { font-size:.81rem; }
+      .intro { padding:20px 0; gap:16px; }
+      .intro h1 { margin:9px 0 12px; font-size:clamp(2.45rem,11vw,3.25rem); }
+      .intro .sub { font-size:1rem; }
+      .intro .muted { margin-top:10px; font-size:.83rem; }
+      .controls { margin-top:15px; }
+      .indicators { display:none; }
+      .chapter { padding:30px 0; }
+      .path,.pair,.row { grid-template-columns:1fr; gap:15px; }
+      .chat { padding:15px 12px; }
+      .bubble { max-width:100%; padding:13px; }
+      .ask { max-width:95%; }
+      .bar strong { font-size:.92rem; }
+      .bar .tag { max-width:100px; }
+      .controls button { padding:9px 12px; }
+      .actions button { font-size:.8rem; }
+      .pair { padding:18px; }
+      .stat { font-size:.8rem; }
+    }
+    @media print {
+      @page { margin:13mm; }
+      body { background:white; font-size:10pt; line-height:1.32; }
+      main,header { width:100%; }
+      nav,footer,.controls,.actions,.indicators,.intro .muted,header > a:last-child { display:none; }
+      header { padding:0 0 8px; }
+      .intro { display:block; padding:8px 0; }
+      h1 { font-size:30pt; }
+      h2 { font-size:23pt; }
+      h3 { font-size:12pt; }
+      .intro h1,.chapter h2 { margin:6px 0; }
+      .sub { font-size:11pt; }
+      .thread[hidden],.answer[hidden] { display:block!important; }
+      .chat { color:var(--ink); background:none; padding:6px 0; }
+      .bar { margin-bottom:5px; padding-bottom:5px; }
+      .bar .tag { color:var(--green); }
+      .thread { margin-top:10px; break-inside:avoid; }
+      .thread+.thread { border-top:1px solid var(--line); padding-top:12px; }
+      .bubble,.ask,.bubble a,.answer small { padding:0; font-size:9.6pt; margin:0; max-width:100%; background:none; }
+      .ask { font-weight:700; margin:6px 0 0; }
+      .bubble strong,.bubble p+p { margin:2px 0; }
+      .chapter { break-before:page; padding:0; border:0; }
+      .path { grid-template-columns:repeat(2,1fr); }
+      .path li { padding-top:6px; }
+      .path h3 { margin:4px 0; }
+      .path,.pair { gap:16px; margin:16px 0; }
+      .pair { padding:12px; }
+      .row { padding-top:10px; margin-top:10px; }
+      .path p,.row p,.note,figcaption,.pair p,.bench figcaption { font-size:10pt; }
+      .row,.pair,.bench,.path { break-inside:avoid; }
+      .bench { margin:16px 0; }
+      a { color:inherit; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="hello-stock-architecture.html">
+      <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#0c3028"/><path d="M7 24l7-9 6 5 9-11m-7 0h7v7" stroke="#a6edb9" fill="none" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/></svg>
+      Hello Stock
+    </a>
+    <nav aria-label="Bot design"><a href="#flow">Reply flow</a><a href="#stack">Framework</a><a href="#ship">Rollout</a></nav>
+    <a href="hello-stock-integration.html#telegram">Integration design ↗</a>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="title">
+      <div>
+        <div class="tag">Telegram &nbsp; / &nbsp; Design preview</div>
+        <h1 id="title">A briefing you can question</h1>
+        <p class="sub">One daily report, alerts for material changes and a short path from each claim to the article behind it.</p>
+        <div class="controls" role="group" aria-label="Preview a message" hidden>
+          <button type="button" aria-pressed="true" aria-controls="daily">Daily brief</button>
+          <button type="button" aria-pressed="false" aria-controls="alert">Urgent alert</button>
+        </div>
+        <p class="muted">Try a reply below either message. This offline demo uses two archived Micron releases. Only the source links open the web.</p>
+        <div class="indicators"><a href="#flow">Trace a reply ↓</a><a href="#stack">Python, Go or Rust? ↓</a></div>
+      </div>
+      <div class="chat">
+        <div class="bar">
+          <strong><svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="14" fill="#a6edb9"/><path d="M6 13.5 22 7l-4 15-5-4.5-3 2 .6-4.3L18 10l-8.8 4.8z" fill="#0c3028"/></svg>Hello Stock</strong>
+          <span class="tag">Historical replay</span>
+        </div>
+        <article class="thread" id="daily" aria-label="Illustrative daily report">
+          <div class="bubble">
+            <div class="meta">Daily brief · 23 Sep 2025</div>
+            <strong>Semiconductors · MU</strong>
+            <p>Micron reported $11.32B in quarterly revenue, up from $9.30B. In August, management had forecast $11.1B–$11.3B.</p>
+            <p><a href="https://www.sec.gov/Archives/edgar/data/723125/000072312525000024/a2025q4ex991-pressrelease.htm">Q4 results ↗</a> &nbsp; <a href="https://www.sec.gov/Archives/edgar/data/723125/000110465925075940/tm2522933d1_ex99-1.htm">August outlook ↗</a></p>
+          </div>
+          <div class="actions" role="group" aria-label="Ask about the daily brief" hidden>
+            <button type="button" aria-controls="daily-source" aria-pressed="true">Source</button>
+            <button type="button" aria-controls="daily-change" aria-pressed="false">What changed?</button>
+            <button type="button" aria-controls="daily-trend" aria-pressed="false">Trend</button>
+          </div>
+          <div aria-live="polite" aria-atomic="true">
+            <div class="answer" id="daily-source">
+              <p class="bubble ask">Where does that number come from?</p>
+              <div class="bubble"><p>Micron’s Q4 results table lists $11,315 million in company-wide revenue. That rounds to $11.32B. Look for the first row, “Revenue,” in the FQ4-25 column.</p>
+                <p><a href="https://www.sec.gov/Archives/edgar/data/723125/000072312525000024/a2025q4ex991-pressrelease.htm">Micron · Fiscal Q4 highlights ↗</a></p>
+                <small>23 Sep 2025 · Issuer release filed with the SEC</small></div>
+            </div>
+            <div class="answer" id="daily-change">
+              <p class="bubble ask">Did they beat their own forecast?</p>
+              <div class="bubble"><p>Yes. The exact result was $11.315B, or $15M above the $11.3B upper end of the revised range. This compares with management’s guidance. Analyst expectations are a separate question.</p>
+                <p><a href="https://www.sec.gov/Archives/edgar/data/723125/000110465925075940/tm2522933d1_ex99-1.htm">August guidance ↗</a> · <a href="https://www.sec.gov/Archives/edgar/data/723125/000072312525000024/a2025q4ex991-pressrelease.htm">Results table ↗</a></p></div>
+            </div>
+            <div class="answer" id="daily-trend">
+              <p class="bubble ask">Is this a wider trend in memory?</p>
+              <div class="bubble"><p>Micron’s sales rose about 22% from the prior quarter. These two releases cover one company. I’d need comparable reports from other memory suppliers to call it an industry trend.</p>
+                <p><a href="https://www.sec.gov/Archives/edgar/data/723125/000072312525000024/a2025q4ex991-pressrelease.htm">Compare Micron’s quarterly figures ↗</a></p></div>
+            </div>
+          </div>
+        </article>
+        <article class="thread" id="alert" aria-label="Illustrative urgent alert">
+          <div class="bubble">
+            <div class="meta">Market alert · 11 Aug 2025</div>
+            <strong>Micron raised its revenue outlook</strong>
+            <p>MU lifted the midpoint of its fiscal Q4 forecast from $10.7B to $11.2B. It credited stronger pricing, particularly in DRAM, and execution.</p>
+            <p><a href="https://www.sec.gov/Archives/edgar/data/723125/000110465925075940/tm2522933d1_ex99-1.htm">Open the August release ↗</a></p>
+          </div>
+          <div class="actions" role="group" aria-label="Ask about the alert" hidden>
+            <button type="button" aria-controls="alert-source" aria-pressed="true">Source</button>
+            <button type="button" aria-controls="alert-change" aria-pressed="false">What changed?</button>
+            <button type="button" aria-controls="alert-next" aria-pressed="false">Next check</button>
+          </div>
+          <div aria-live="polite" aria-atomic="true">
+            <div class="answer" id="alert-source">
+              <p class="bubble ask">Did Micron actually mention DRAM?</p>
+              <div class="bubble"><p>Yes. In the second paragraph, Micron singles out DRAM pricing as one reason for raising its forecast. It doesn’t quantify the contribution.</p>
+                <p><a href="https://www.sec.gov/Archives/edgar/data/723125/000110465925075940/tm2522933d1_ex99-1.htm">Micron · Updated Q4 guidance ↗</a></p>
+                <small>11 Aug 2025 · Issuer release filed with the SEC</small></div>
+            </div>
+            <div class="answer" id="alert-change">
+              <p class="bubble ask">How much did the outlook move?</p>
+              <div class="bubble"><p>The midpoint rose $500M. The range narrowed from $10.4B–$11.0B to $11.1B–$11.3B. Both are forecasts for the same quarter.</p>
+                <p><a href="https://www.sec.gov/Archives/edgar/data/723125/000110465925075940/tm2522933d1_ex99-1.htm">Compare both guidance ranges ↗</a></p></div>
+            </div>
+            <div class="answer" id="alert-next">
+              <p class="bubble ask">What should I check next?</p>
+              <div class="bubble"><p>Compare reported Q4 revenue with the revised range when results arrive. This August release has no final revenue figure. The later daily brief shows how the question was resolved.</p>
+                <p><a href="https://www.sec.gov/Archives/edgar/data/723125/000110465925075940/tm2522933d1_ex99-1.htm">Original forecast ↗</a></p></div>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="chapter" id="flow">
+      <div class="tag">01 &nbsp; / &nbsp; Proposed bot structure</div>
+      <h2>Every reply starts with the message you saw</h2>
+      <p class="sub">Let the scheduler decide when to interrupt you. Let the bot identify the exact claim, show its sources and answer a short follow-up.</p>
+      <ol class="path">
+        <li><span class="tag">01 · Publish</span><h3>Scheduler → Telegram</h3><p>Send one daily brief at the configured time. Interrupt only for a <a href="hello-stock-scoring.html#paid-review">qualifying change</a>. Record each sent message ID alongside the run or alert revision.</p></li>
+        <li><span class="tag">02 · Resolve</span><h3>Reply → saved item</h3><p>Check the chat and user. Match the replied-to message or button to its saved item. If a brief covers several tickers, offer the relevant headlines to choose from.</p></li>
+        <li><span class="tag">03 · Retrieve</span><h3>Item → evidence</h3><p>Open the saved source list first. For more context, the bot and Codex read the same <a href="hello-stock-mcp.html#codex">private MCP server</a>. Request the original revision and cutoff.</p></li>
+        <li><span class="tag">04 · Respond</span><h3>Evidence → answer</h3><p>Return the publisher, date, original link and a short supporting detail. Explain uncertainty. Show subsequent corrections under “Since then” and keep the original visible.</p></li>
+      </ol>
+      <div class="pair">
+        <div>
+          <h3>What lands in the daily brief</h3>
+          <p>Lead with the largest change by industry, then ticker and event. Include one source link per claim and a question worth checking next. Revisit an earlier question when evidence resolves it. Skip unchanged alerts.</p>
+          <p>Finish with a seven-day trend and the next verified event date, if known. No extra scheduled nudge. On quiet days, distinguish healthy feeds from missing coverage.</p>
+        </div>
+        <div>
+          <h3>How a trend earns its place</h3>
+          <p>Compare two complete seven-day windows using the same feeds and issuer list. Count distinct events and directly affected companies. Exclude reposts and inferred exposure. Show the counts and link the strongest examples.</p>
+          <p><strong>Illustration</strong> &nbsp; Memory updates rose from 2 to 5 events across 4 companies, up from 2. That measures news activity. With missing days or changed coverage, omit the comparison.</p>
+        </div>
+      </div>
+      <article class="row">
+        <div><span class="tag">No model call</span><h3>Links, numbers and timelines</h3></div>
+        <div><p>Handle “source?”, “open the article” and “what changed?” with saved data. Show up to three distinct original links with publication times, claim-specific details and any conflicts. If the link is broken or absent, label it. Never invent a replacement. The alert can be newer than the latest report, so keep its source details available locally.</p></div>
+      </article>
+      <article class="row">
+        <div><span class="tag">Optional · One call</span><h3>Plain-language explanations</h3></div>
+        <div><p>For “Why does this matter?” send only the selected evidence to one model with a short answer limit. Check returned citation IDs against the saved set and attach links in code. Fall back to the source list if the answer is unsupported or the budget is exhausted. No automatic search, reassessment or trade recommendation.</p></div>
+      </article>
+      <p class="note">The Telegram chat stays private. Only the bot resolves message IDs. MCP exposes approved market facts and cannot send Telegram messages. The Mac and the chat model can both be offline while reports and alerts continue.</p>
+    </section>
+
+    <section class="chapter" id="stack">
+      <div class="tag">02 &nbsp; / &nbsp; Language and framework</div>
+      <h2>Keep Python. Give the bot a smaller job.</h2>
+      <p class="sub">Keep <a href="https://docs.python-telegram-bot.org/en/stable/telegram.ext.application.html">python-telegram-bot</a> for long polling and dispatch. Own three ordinary functions for resolving a message, fetching its evidence and formatting a reply. Leave news collection, scoring and delivery in the existing scheduler.</p>
+      <figure class="bench" aria-labelledby="bench-title">
+        <div>
+          <h3 id="bench-title">Local peak memory during import</h3>
+          <div class="stat"><span>Current bot entry point</span><strong>144.4 MiB</strong></div>
+          <div class="track" aria-hidden="true"><span style="width:100%"></span></div>
+          <div class="stat"><span>Telegram + MCP + database</span><strong>98.4 MiB</strong></div>
+          <div class="track" aria-hidden="true"><span style="width:68.14%"></span></div>
+          <div class="stat"><span>Telegram library only</span><strong>47.3 MiB</strong></div>
+          <div class="track" aria-hidden="true"><span style="width:32.76%"></span></div>
+        </div>
+        <figcaption>Median of seven fresh processes per case after one warm-up on an Apple silicon Mac, Python 3.12.0. Timed imports took 987, 539 and 125 ms respectively. The middle case loaded Telegram handlers, <code>MCPAdapter</code> and the database session factory. Only the first case imported the full bot entry point. These are import costs. None of the cases started polling, opened a database connection or measured VPS traffic.</figcaption>
+      </figure>
+      <article class="row">
+        <div><span class="tag">Recommended</span><h3>Python + a few handlers</h3></div>
+        <div><p>Register a <a href="https://docs.python-telegram-bot.org/en/stable/telegram.ext.callbackqueryhandler.html">callback handler</a> and a reply handler before the generic chat route. Load the wider supervisor only for existing commands or unrelated requests that need it. Preserve source administration, memory and operator checks. Measure again after that first full request, since imports can stay resident.</p></div>
+      </article>
+      <article class="row" id="future-languages">
+        <div><span class="tag">Future option</span><h3>Go + go-telegram/bot</h3></div>
+        <div><p>Try a <a href="https://go.dev/doc/tutorial/compile-install">compiled executable</a> with <a href="https://github.com/go-telegram/bot">go-telegram/bot</a> first if Python exceeds the VPS memory or latency budget. Limit the experiment to the Telegram listener. Keep the Python scheduler and shared evidence service.</p></div>
+      </article>
+      <article class="row">
+        <div><span class="tag">Future option</span><h3>Rust + teloxide</h3></div>
+        <div><p>Consider <a href="https://docs.rs/teloxide/latest/teloxide/">teloxide</a> for the same listener if tighter resource control justifies a Rust build. Replay the <a href="hello-stock-data-evaluation.html#judge">same Telegram and MCP cases</a> in all three versions. Require identical links, access checks and recovery. Compare memory, response times and maintenance effort before switching.</p></div>
+      </article>
+      <article class="row">
+        <div><span class="tag">If a web UI follows</span><h3>TypeScript + grammY</h3></div>
+        <div><p><a href="https://grammy.dev/">grammY</a> supports TypeScript and <a href="https://grammy.dev/guide/deployment-types">long polling</a>. Consider it if a web client shares message types and rendering logic. All four languages have <a href="https://modelcontextprotocol.io/docs/sdk">official MCP SDKs</a>.</p></div>
+      </article>
+      <article class="row">
+        <div><span class="tag">Skip</span><h3>A personal bot framework</h3></div>
+        <div><p>Own the evidence rules and message layout. Leave Telegram transport, update parsing and dispatch to the library. Maintain the application’s duplicate checks, authorization and recovery. Additional agents add little to a known lookup. <a href="https://www.anthropic.com/research/building-effective-agents">Anthropic’s engineering guide</a> explains the trade-off between predictable workflows and flexible agents.</p></div>
+      </article>
+    </section>
+
+    <section class="chapter end" id="ship">
+      <div class="tag">03 &nbsp; / &nbsp; Implementation order</div>
+      <h2>Start with the reply that matters most</h2>
+      <article class="row">
+        <div><span class="tag">First · Save the link</span><h3>“Source?” works for every chunk</h3></div>
+        <div><p><a href="../src/news_agent/alerts/delivery.py">Alert delivery</a> already records Telegram message IDs. <a href="../src/news_agent/scheduler/reports.py">Daily delivery</a> only counts sent chunks. Save the returned ID with each confirmed chunk, the report run or alert revision and the ordered items, claims and evidence IDs it contains. Reuse the existing checkpoints. Treat ambiguous acceptance as unresolved and reconcile before replay.</p></div>
+      </article>
+      <article class="row">
+        <div><span class="tag">Second · Resolve</span><h3>Keep the thread anchored</h3></div>
+        <div><p>The <a href="../src/news_agent/bot/handlers.py">current handler</a> passes user, chat and text. Read <a href="https://core.telegram.org/bots/api#message">reply_to_message</a> too. Look up the authorized chat and message ID, and carry the same reference onto each follow-up answer. Use short opaque <a href="https://core.telegram.org/bots/api#inlinekeyboardbutton">button IDs</a> and <a href="https://core.telegram.org/bots/api#callbackquery">acknowledge taps</a> promptly. For expired, forwarded or ambiguous references, ask the user to choose a saved item. Never silently switch to the newest story.</p></div>
+      </article>
+      <article class="row">
+        <div><span class="tag">Third · Measure</span><h3>Test the smallest useful bot</h3></div>
+        <div><p>Replay a multi-ticker brief, an alert newer than the latest run, a superseded claim, a repeated tap and a reply from another chat. Require the correct evidence, zero unauthorized reads and zero model calls for link requests. Simulate MCP failure and verify the saved links and scheduled delivery still work.</p>
+        <p>Compare the same updates on the VPS before and after changing Python. Measure idle and peak memory, slowest 5% of reply times, calls and cost. Rehearse with a separate test token. Keep one <a href="https://core.telegram.org/bots/api#getupdates">polling process</a> per production token and restore the previous bot if a check fails. Leave the scheduler running.</p></div>
+      </article>
+    </section>
+  </main>
+  <footer><span>Design proposal · Historical examples for research only</span><a href="hello-stock-integration.html#telegram">Integration design</a><a href="hello-stock-architecture-research.html#telegram-research">Research notes</a><a href="#title">Back to top ↑</a></footer>
+  <script>
+    for (const group of document.querySelectorAll('[role="group"]')) {
+      const buttons = group.querySelectorAll('button');
+      function select(selected) {
+        for (const button of buttons) {
+          const active = button === selected;
+          button.setAttribute('aria-pressed', String(active));
+          document.getElementById(button.getAttribute('aria-controls')).hidden = !active;
+        }
+      }
+      group.hidden = false;
+      for (const button of buttons) button.addEventListener('click', () => select(button));
+      select(buttons[0]);
+    }
+  </script>
+</body>
+</html>
