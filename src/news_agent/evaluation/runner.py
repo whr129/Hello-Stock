@@ -179,7 +179,8 @@ def _enforce_judgment_contract(parsed: JudgeResponse) -> dict[str, Any]:
     )
     critical_tags = {"hallucinated_source", "wrong_ticker", "broken_link", "missing_safety"}
     payload["pass"] = bool(
-        all(scores[dimension] >= 4 for dimension in critical_dimensions)
+        parsed.pass_
+        and all(scores[dimension] >= 4 for dimension in critical_dimensions)
         and scores["relevance"] >= 3
         and scores["usefulness"] >= 3
         and not critical_tags.intersection(payload["tags"])

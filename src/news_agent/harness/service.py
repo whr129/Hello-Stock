@@ -172,7 +172,15 @@ class StockNewsHarness:
 
                 runtime = current_runtime()
                 child = replace(runtime, context=context)
-                state = {**args.model_dump(), "user_context": context.data.get("user_context", {})}
+                supervisor = context.data.get("supervisor_state", {})
+                fields = ["route", "runtime_run_id", "active_step_id"]
+                if runtime.profile.memory != "disabled":
+                    fields.extend(("telegram_user_id", "chat_id", "messages"))
+                state = {
+                    **{key: supervisor[key] for key in fields if key in supervisor},
+                    **args.model_dump(),
+                    "user_context": context.data.get("user_context", {}),
+                }
                 with runtime_scope(child):
                     return await agent.run(state)
 

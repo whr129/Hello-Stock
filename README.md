@@ -6,7 +6,10 @@ VPS-local MCP service read those results. Research is informational.
 
 **[V2 architecture and decisions](reports/hello-stock-architecture.html)** ·
 [User guide](reports/hello-stock-architecture.html#alerts) ·
-[Evaluation](reports/hello-stock-architecture.html#evaluation) ·
+[Migration report](docs/v2-migration-report.md) ·
+[Evaluation results](reports/eval/v2-evaluation-20261224.md) ·
+[Benchmark](docs/v2-benchmark.md) ·
+[Tradeoffs](reports/eval/v2-tradeoffs-20261224.md) ·
 [Operations](docs/ci-cd.md) · [V1 archive](docs/v1-archive.md)
 
 ## V2 deployment
@@ -31,8 +34,8 @@ activated, dated roster. Use `python -m news_agent.v2.health` to check readiness
 | Collect ratings | [Apply 0009 and enable private feedback](docs/v2-feedback.md). Compare the pilot without changing live policy. |
 
 A fresh installation uses `alembic upgrade head` for both additive migrations.
-Do not import a synthetic roster into production. The repository contains no live
-coverage claims, released historical results or automatically approved topics.
+Do not import a synthetic roster into production. Historical benchmarks and dated
+health checks are separate from prospective pilot results.
 
 ## Local setup
 

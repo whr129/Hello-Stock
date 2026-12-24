@@ -232,11 +232,11 @@ def check_releases(ticker: str, entries: list, now: datetime) -> dict:
 
 
 class _ReleasePage(HTMLParser):
-    description = ""
-    in_release = False
-    in_paragraph = False
-    hidden_text = False
-    paragraph = ""
+    def __init__(self, title: str):
+        super().__init__()
+        self.title = " ".join(title.split())
+        self.description = self.paragraph = ""
+        self.in_release = self.in_paragraph = self.hidden_text = self.in_list = False
 
     def handle_starttag(self, tag, attrs):
         fields = dict(attrs)
@@ -246,8 +246,22 @@ class _ReleasePage(HTMLParser):
             self.in_release = "full-news-article" in (fields.get("class") or "").split()
         if tag in {"script", "style"}:
             self.hidden_text = True
-        if tag == "p" and self.in_release and not self.paragraph.strip():
-            self.paragraph = ""
+        if not self.in_release or self.hidden_text:
+            return
+        if tag == "p" and not self.paragraph.strip():
+            self.in_paragraph = True
+        # Some issuer releases open with a dateline followed by the actual results in a list.
+        if tag in {"ul", "ol"} and (
+            self.paragraph.endswith(":")
+            or self.paragraph.casefold() == "news summary"
+            or (
+                not self.paragraph
+                and {"bwlistdisc", "bwlistsquare"}.intersection((fields.get("class") or "").split())
+            )
+        ):
+            self.in_list = True
+        if tag == "li" and self.in_list and len(self.paragraph) < 8000:
+            self.paragraph = self.paragraph.rstrip() + " "
             self.in_paragraph = True
 
     def handle_data(self, data):
@@ -257,8 +271,13 @@ class _ReleasePage(HTMLParser):
     def handle_endtag(self, tag):
         if tag in {"script", "style"}:
             self.hidden_text = False
-        if tag in {"p", "article"}:
+        if tag in {"p", "li", "article"} and self.in_paragraph:
             self.in_paragraph = False
+            self.paragraph = " ".join(self.paragraph.split())
+            if self.paragraph == self.title:
+                self.paragraph = ""
+        if tag in {"ul", "ol", "article"}:
+            self.in_list = False
         if tag == "article":
             self.in_release = False
 
@@ -284,7 +303,7 @@ def check_page(client, ticker: str, entries: list, now: datetime) -> str:
             continue
         if not check_releases(ticker, [entry], now)["dated"]:
             continue
-        page = _ReleasePage()
+        page = _ReleasePage(entry["title"])
         page.feed(_fetch(client, link, 2_500_000).decode("utf-8", "replace"))
         page.close()
         if len(page.description) >= 30 and page.description != entry["title"].strip():

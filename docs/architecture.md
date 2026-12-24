@@ -1,5 +1,7 @@
 # Hello Stock architecture
 
+[Migration and operating status](v2-migration-report.md) · [Evaluation protocol](v2-benchmark.md)
+
 [Offline technical guide](../reports/hello-stock-architecture.html) · [Deployment](ci-cd.md) · [V1 archive](v1-archive.md)
 
 ## Ownership

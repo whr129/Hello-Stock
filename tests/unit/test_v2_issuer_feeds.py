@@ -10,7 +10,7 @@ from news_agent.v2.eligibility import approved_source, review_eligibility
 from news_agent.v2.health import feed_health
 from news_agent.v2.issuer_feeds import fetch_releases, release_entry
 from news_agent.v2.models import MarketObservation
-from news_agent.v2.pilot_sources import ISSUER_FEEDS, _fetch, issuer_release_url
+from news_agent.v2.pilot_sources import ISSUER_FEEDS, _fetch, _ReleasePage, issuer_release_url
 from news_agent.v2.projection import covered_issuers
 
 NOW = datetime(2026, 12, 24, 7, tzinfo=UTC)
@@ -99,6 +99,31 @@ def test_fetch_rejects_redirect_and_oversize_response():
     response.url = URL
     with pytest.raises(ValueError, match="size"):
         _fetch(SimpleNamespace(open=lambda *a, **k: response), URL, 4)
+
+
+def test_release_evidence_skips_repeated_title_and_keeps_the_opening_list():
+    page = _ReleasePage("Issuer reports results")
+    page.feed(
+        '<article class="full-news-article"><p><b>Issuer reports results</b></p>'
+        '<p>Issuer (NASDAQ: TEST):</p><ul><li>Revenue rose 7%.</li>'
+        '<li><b>Profit doubled.</b><script>ignored</script></li></ul>'
+        '<ul><li>Unrelated navigation</li></ul></article><footer>Outside</footer>'
+    )
+    page.close()
+    assert page.paragraph == "Issuer (NASDAQ: TEST): Revenue rose 7%. Profit doubled."
+    page = _ReleasePage("Quarterly results")
+    page.feed(
+        '<article class="full-news-article"><ul><li>Download PDF</li></ul>'
+        '<ul class="bwlistdisc"><li>Sales rose 5%.</li><li>Outlook raised.</li></ul>'
+        '<p>Issuer (NASDAQ: TEST):</p></article>'
+    )
+    assert page.paragraph == "Sales rose 5%. Outlook raised."
+    page = _ReleasePage("Quarterly results")
+    page.feed(
+        '<article class="full-news-article"><p>NEWS SUMMARY</p>'
+        '<ul class="bwlistsquare"><li>Quarterly revenue increased 9%.</li></ul></article>'
+    )
+    assert page.paragraph == "NEWS SUMMARY Quarterly revenue increased 9%."
 
 
 def test_collector_bounds_page_requests_and_ignores_footer_text(monkeypatch):
