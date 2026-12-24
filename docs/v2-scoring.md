@@ -16,7 +16,8 @@ It does not start model calls.
 
 Collection covers a broader set than paid research. SEC feeds have been removed from
 the default pack and disabled on the VPS. The three remaining feeds cover macro events.
-A reviewed issuer source is still required for company coverage. A missing company
+[Free company source checks](v2-data.md#company-source-checks) run outside
+the approved list. A reviewed issuer source is still required for company coverage. A missing company
 feed prevents a full industry ranking. Never infer company evidence from a macro event.
 
 Require an enabled global source, approved feed and release URL, usable title and
