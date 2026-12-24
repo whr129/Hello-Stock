@@ -87,7 +87,7 @@
       <div class="label">Proposed source policy &nbsp; / &nbsp; Before the first model call</div>
       <h2>Which stories deserve a paid review?</h2>
       <p class="lead">Collect broadly for search. Restrict automatic event scoring and paid alert assessment to five official feeds and the eligible events below. Apply the filter to both fast and bulk imports. Research and delivery keep separate settings and budgets.</p>
-      <aside class="callout"><p><strong>Why the current switch falls short.</strong> The <a href="../docs/market-research/default-sources.json">sample catalog</a> puts 96 of 100 feeds in the breaking category. Today <code>alert_enabled=false</code> stops <a href="../src/news_agent/alerts/collector.py">fast polling</a>. The <a href="../src/news_agent/alerts/service.py">reviewer</a> can still see regular imports. A five-message hourly cap leaves the number of paid assessments open.</p></aside>
+      <aside class="callout"><p><strong>Why the current switch falls short.</strong> The <a href="../docs/market-research/default-sources.json">sample catalog</a> puts 96 of 100 feeds in the breaking category. Today <code>alert_enabled=false</code> stops <a href="../src/news_agent/alerts/collector.py">fast polling</a>. The <a href="../src/news_agent/alerts/service.py">reviewer</a> can still see regular imports. The default hourly cap of five alert deliveries per destination leaves the number of paid assessments open.</p></aside>
       <table aria-label="Proposed sources for paid alert assessment">
         <thead><tr><th scope="col">Pilot sources</th><th scope="col">Review only</th><th scope="col">Skip before payment</th></tr></thead>
         <tbody>

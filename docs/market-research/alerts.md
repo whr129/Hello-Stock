@@ -78,9 +78,10 @@ times cannot establish urgent freshness.
 
 **Cost caveat.** Setting `alert_enabled=false` skips the [fast collector](../../src/news_agent/alerts/collector.py)
 for that feed. The [assessment service](../../src/news_agent/alerts/service.py) can still
-use articles from regular ingestion for enabled global sources. The hourly limit caps
-messages. It does not cap paid reviews. Use the monthly budget to limit assessment
-spend or disable market alerts to stop those tasks.
+use articles from regular ingestion for enabled global sources. The hourly limit counts
+[alert deliveries](../../src/news_agent/alerts/delivery.py) per destination. One delivery
+can span multiple Telegram messages. The monthly budget limits paid assessments.
+Disable market alerts to stop those tasks.
 
 Configure `MARKET_ALERT_QUIET_START` and `MARKET_ALERT_QUIET_END` together in `HH:MM`
 using `MARKET_ALERT_TIMEZONE`. With `MARKET_ALERT_CRITICAL_OVERRIDE=true`, qualifying
