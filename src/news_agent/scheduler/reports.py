@@ -43,8 +43,20 @@ class DailyResearchReportService:
         async with self.session_factory() as session:
             repository = RuntimeRunRepository(session)
             run = await repository.get_daily_research_report(report_date)
+            if (
+                self.settings.v2_reports_enabled
+                and self.settings.daily_research_report_chat_id <= 0
+            ):
+                logger.warning("v2 reports require an explicit private destination")
+                return
             if run is not None:
                 metadata = dict(run.run_metadata)
+                if (metadata.get("v2_context") or self.settings.v2_reports_enabled) and (
+                    metadata.get("target_chat_id") != self.settings.daily_research_report_chat_id
+                    or not self.settings.v2_reports_enabled
+                    or metadata.get("delivery_status") == "unknown"
+                ):
+                    return
                 if run.status == "completed":
                     return
                 if metadata.get("attempts", 0) >= self.settings.daily_research_report_max_attempts:
@@ -85,24 +97,46 @@ class DailyResearchReportService:
             await session.commit()
             try:
                 if not metadata.get("text"):
-                    metadata["text"] = await self._build_report(report_date, now)
+                    if getattr(self.settings, "v2_reports_enabled", False):
+                        rendered = await self._build_v2_report(metadata, now)
+                        metadata["text"] = rendered["text"]
+                        metadata["v2_chunks"] = rendered["chunks"]
+                        metadata["v2_context"] = rendered["context"]
+                    else:
+                        metadata["text"] = await self._build_report(report_date, now)
                     await repository.update_metadata(run_id, metadata)
                     await session.commit()
-                chunks = split_telegram_message(metadata["text"])
+                chunks = (
+                    [chunk["text"] for chunk in metadata["v2_chunks"]]
+                    if metadata.get("v2_chunks")
+                    else split_telegram_message(metadata["text"])
+                )
                 async with Bot(token=self.settings.telegram_bot_token) as bot:
                     for index in range(metadata["chunks_sent"], len(chunks)):
+                        if metadata.get("v2_context"):
+                            # A crash after Telegram accepts a send cannot be retried safely.
+                            metadata["delivery_status"] = "unknown"
+                            await repository.update_metadata(run_id, metadata)
+                            await session.commit()
                         receipt = await bot.send_message(
                             chat_id=metadata["target_chat_id"], text=chunks[index]
                         )
                         message_id = getattr(receipt, "message_id", None)
+                        if metadata.get("v2_context") and not isinstance(message_id, int):
+                            raise RuntimeError("Telegram did not confirm the message ID")
                         ids = list(metadata.get("message_ids", []))
                         ids.extend([None] * (index - len(ids)))
                         ids.append(message_id if isinstance(message_id, int) else None)
-                        metadata.update(chunks_sent=index + 1, message_ids=ids)
+                        metadata.update(
+                            chunks_sent=index + 1, message_ids=ids, delivery_status="sending"
+                        )
                         await repository.update_metadata(run_id, metadata)
                         await session.commit()
             except Exception as exc:
                 await session.rollback()
+                if metadata.get("delivery_status") == "unknown":
+                    logger.error("v2 report has an unconfirmed send, reconcile run %s", run_id)
+                    return
                 metadata.update(delivery_status="failed", delivery_error=str(exc))
                 await repository.update_metadata(run_id, metadata)
                 await repository.finish(run_id, status="failed", summary="Daily report failed")
@@ -123,12 +157,49 @@ class DailyResearchReportService:
 
         harness = StockNewsHarness(self.session_factory, self.settings)
         context = harness.context(
-            principal="daily-research-report", profile="scheduled",
+            principal="daily-research-report",
+            profile="scheduled",
             data={"report_date": report_date},
         ).model_copy(update={"as_of": now})
         result = await harness.run(
-            HarnessRequest(operation="research.report", profile="scheduled"), context,
+            HarnessRequest(operation="research.report", profile="scheduled"),
+            context,
         )
         if not result.ok:
             raise RuntimeError(f"Daily research report unavailable: {result.status}")
         return result.data["response"]
+
+    async def _build_v2_report(self, metadata: dict, now: datetime) -> dict:
+        from sqlalchemy import select
+
+        from news_agent.storage.models import RuntimeRun
+        from news_agent.v2.reads import read_query
+        from news_agent.v2.telegram import RENDERER_VERSION, render_changes
+
+        async with self.session_factory() as session:
+            envelope = await read_query(session, "get_market_changes", {"limit": 100}, now=now)
+            if not envelope.get("run_id"):
+                raise RuntimeError("No completed v2 research run is available")
+            previous = await session.scalar(
+                select(RuntimeRun)
+                .where(
+                    RuntimeRun.workflow == "daily_research_report",
+                    RuntimeRun.status == "completed",
+                    RuntimeRun.chat_id == metadata["target_chat_id"],
+                    RuntimeRun.run_metadata["timezone"].as_string() == metadata["timezone"],
+                    RuntimeRun.run_metadata["v2_context"]["renderer_version"].as_string()
+                    == RENDERER_VERSION,
+                )
+                .order_by(RuntimeRun.started_at.desc())
+                .limit(1)
+            )
+            baseline = None
+            if previous:
+                pinned = (previous.run_metadata or {}).get("v2_context", {}).get("run_id")
+                if pinned:
+                    baseline = await read_query(
+                        session, "get_market_changes", {"run_id": pinned, "limit": 100}, now=now
+                    )
+                    if not baseline.get("run_id"):
+                        baseline = None
+            return render_changes(envelope, baseline=baseline)

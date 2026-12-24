@@ -10,6 +10,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if update.effective_user is None or update.effective_chat is None or update.message is None:
         return
 
+    from news_agent.v2.telegram import handle_v2
+
+    if await handle_v2(update, context):
+        return
     graph = context.application.bot_data["chat_graph"]
     result = await graph.ainvoke(
         {
@@ -27,7 +31,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 def register_handlers(application: Application) -> None:
-    for command in COMMAND_INTENTS:
+    from news_agent.v2.telegram import COMMANDS
+
+    for command in (*COMMAND_INTENTS, *sorted(COMMANDS)):
         application.add_handler(CommandHandler(command.removeprefix("/"), handle_message))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     application.add_handler(MessageHandler(filters.COMMAND, handle_message))

@@ -131,7 +131,7 @@ check_drained() {
     SELECT 1 FROM market_alert_deliveries WHERE status IN ('sending','unknown')
     UNION ALL SELECT 1 FROM market_alert_decisions WHERE status='assessing'
     UNION ALL SELECT 1 FROM runtime_runs WHERE workflow='daily_research_report'
-      AND metadata->>'delivery_status'='sending'
+      AND metadata->>'delivery_status' IN ('sending','unknown')
     UNION ALL SELECT 1 FROM job_runs WHERE status='running')")
   [[ "$busy" == f ]] || fail "resolve unfinished jobs, payments or deliveries before continuing"
 }
