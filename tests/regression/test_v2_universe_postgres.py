@@ -1,6 +1,6 @@
 """Run against the same explicit disposable database as the existing migration suite."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -14,7 +14,8 @@ pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL r
 
 
 @pytest.mark.asyncio
-async def test_atomic_roster_import_and_idempotent_activation(sessions):  # noqa: F811
+@pytest.mark.parametrize("size", [500, 6])
+async def test_atomic_roster_import_and_idempotent_activation(sessions, size):  # noqa: F811
     payload = {
         "list_version": "placeholder",
         "effective_at": "2026-12-01T00:00:00Z",
@@ -31,13 +32,15 @@ async def test_atomic_roster_import_and_idempotent_activation(sessions):  # noqa
                 "exchange": "NASDAQ",
                 "security_type": "operating_company",
             }
-            for i in range(500)
+            for i in range(size)
         ],
     }
+    if size < 500:
+        payload["focus_size"] = size
     payload["list_version"] = "synthetic-" + uuid4().hex
     payload["effective_at"] = datetime.now(UTC).isoformat()
     roster = UniverseInput.model_validate(payload)
-    now = datetime.now(UTC) + timedelta(seconds=1)
+    now = datetime.now(UTC)
     async with sessions.begin() as session:
         before = await session.scalar(select(func.count()).select_from(UniverseMember))
         result = await import_universe(session, roster, activate=True, now=now)
@@ -45,7 +48,7 @@ async def test_atomic_roster_import_and_idempotent_activation(sessions):  # noqa
         result = await import_universe(session, roster, activate=True, now=now)
         assert not result["created"]
         assert (
-            await session.scalar(select(func.count()).select_from(UniverseMember)) == before + 500
+            await session.scalar(select(func.count()).select_from(UniverseMember)) == before + size
         )
         assert (
             await session.scalar(
@@ -54,7 +57,7 @@ async def test_atomic_roster_import_and_idempotent_activation(sessions):  # noqa
             == 1
         )
     async with sessions.begin() as session:
-        assert len(await members_as_of(session, now)) == 500
+        assert len(await members_as_of(session, now)) == size
         assert all(
             row.list_version == roster.list_version for row in await members_as_of(session, now)
         )

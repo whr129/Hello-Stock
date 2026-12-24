@@ -97,6 +97,12 @@ def coverage_text(envelope: dict) -> str:
 def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
     """Return exact, bounded chunks with the event IDs each chunk actually contains."""
     header = "Market research\n" + coverage_text(envelope)
+    coverage = envelope.get("coverage") or {}
+    if coverage.get("eligible") and coverage.get("issuer_feeds_matched") is not None:
+        header += (
+            f"\nResearch group · {coverage['issuer_feeds_matched']}/{coverage['eligible']} "
+            "companies with current issuer feeds"
+        )
     if envelope.get("status") in {"unavailable", "invalid_request"}:
         header += "\nA completed research view is unavailable. Coverage cannot be inferred."
         return {"text": header, "chunks": [{"text": header, "event_ids": []}], "context": {}}

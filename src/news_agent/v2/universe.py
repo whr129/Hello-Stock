@@ -60,7 +60,8 @@ class UniverseInput(BaseModel):
     effective_at: datetime
     source: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
     currency: str = Field(pattern="^USD$")
-    members: list[IssuerInput] = Field(min_length=500)
+    focus_size: int | None = Field(default=None, strict=True, ge=1, lt=500)
+    members: list[IssuerInput] = Field(min_length=1)
 
     @field_validator("effective_at")
     @classmethod
@@ -71,6 +72,10 @@ class UniverseInput(BaseModel):
 
     @model_validator(mode="after")
     def unique_identities(self):
+        if self.focus_size is None and len(self.members) < 500:
+            raise ValueError("A smaller roster requires an explicit focus_size")
+        if self.focus_size is not None and len(self.members) != self.focus_size:
+            raise ValueError("Focused membership must match focus_size exactly")
         identities, aliases = set(), set()
         for member in self.members:
             if member.issuer_id in identities:
@@ -87,7 +92,9 @@ class UniverseInput(BaseModel):
         return self
 
     def fingerprint(self) -> str:
-        payload = json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        # Preserve the original fingerprint for existing top-500 versions.
+        data = self.model_dump(mode="json", exclude_none=True)
+        payload = json.dumps(data, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -281,7 +288,7 @@ async def _run(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("file", help="JSON roster of at least 500 unique eligible issuers in USD")
+    parser.add_argument("file", help="Dated USD roster with focus_size or 500+ eligible issuers")
     parser.add_argument("--review", help="Evidence manifest for the exact activation input")
     parser.add_argument("--previous", help="Previous JSON roster for an offline preview")
     parser.add_argument("--apply", action="store_true", help="Store the validated roster")

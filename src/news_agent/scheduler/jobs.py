@@ -56,6 +56,7 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(_bulk_scheduler_loop(settings, factory, stop), name="bulk-research")
             if settings.change_capture_enabled:
+                from news_agent.v2.headlines import collect_headlines
                 from news_agent.v2.projection import publish_projection
                 from news_agent.v2.scoring import ResearchScoringService
 
@@ -70,6 +71,13 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
                 tasks.create_task(
                     _market_periodic("research_projection", research, 900, trace, stop),
                     name="research-projection",
+                )
+                tasks.create_task(
+                    _market_periodic(
+                        # Allow for jitter around the persistent 15-minute poll limit.
+                        "headline_discovery", lambda: collect_headlines(factory), 905, trace, stop
+                    ),
+                    name="headline-discovery",
                 )
                 if settings.issuer_feeds_enabled:
                     tasks.create_task(

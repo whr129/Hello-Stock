@@ -25,6 +25,9 @@ PUBLIC_METADATA = frozenset(
     {
         "issuer_id",
         "issuer_ticker",
+        "discovery_only",
+        "scope_id",
+        "feed_time",
         "accession_number",
         "publication_time_recovered",
         "filing_form",

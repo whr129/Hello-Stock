@@ -38,7 +38,8 @@ def view():
 
 
 def test_render_pins_context_and_exposes_gaps_and_missing_links():
-    result = render_changes(view())
+    result = render_changes(view() | {"coverage": {"eligible": 6, "issuer_feeds_matched": 5}})
+    assert "5/6 companies with current issuer feeds" in result["text"]
     assert result["context"]["run_id"] == 1
     assert result["context"]["event_ids"] == [7]
     assert "Baseline unavailable" in result["text"]

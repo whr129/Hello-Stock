@@ -11,6 +11,10 @@ VPS-local MCP service read those results. Research is informational.
 
 ## V2 deployment
 
+The pilot collects headline leads for **100 US companies**. Six companies with
+direct release feeds form the separate test group. The collection list includes
+all nine direct feed owners. [See the size comparison](reports/hello-stock-architecture.html#evaluation).
+
 Keep daily delivery and paid research disabled until the roster and pilot pass
 review. The alert pipeline is independent. A completed snapshot requires an
 activated, dated roster. Use `python -m news_agent.v2.health` to check readiness.
@@ -19,6 +23,7 @@ activated, dated roster. Use `python -m news_agent.v2.health` to check readiness
 | --- | --- |
 | Prepare the roster | [Apply 0008 and preview a reviewed USD universe](docs/v2-data.md). Validate membership and issuer aliases before activation. |
 | Collect changes | [Enable capture, then backfill in batches](docs/v2-capture.md). Discovery candidates stay private. |
+| Collect headlines | [Configure the 100-company list](docs/v2-data.md#headline-collection). Matching runs locally without model calls or alerts. |
 | Poll issuer news | [Preview or enable nine direct feeds](docs/v2-data.md#direct-issuer-collection). Each can cover only its own company. |
 | Assess and rank | [Configure the trusted feeds and a separate spending limit](docs/v2-scoring.md). Inspect coverage and [replay recorded data](docs/v2-replay.md). |
 | Share evidence | [Provision the VPS-local MCP reader](docs/v2-mcp.md). Set up Tailscale before testing Codex access. |
