@@ -1,115 +1,112 @@
-# Offline historical replay and alert-policy trials
+# Replay and evaluation
 
-These tools read a bounded JSON export and write local evaluation files. They do
-not open the database, fetch prices, invoke a model, send Telegram messages or
-change production policy. Use an authorized read-only export of existing records;
-never fabricate historical availability from today's article update time.
+[Architecture](architecture.md) · [Roster](v2-data.md) · [Scoring](v2-scoring.md) ·
+[Feedback](v2-feedback.md)
 
-```bash
-PYTHONPATH=src python -m news_agent.v2.replay research-export.json replay-result.json \
-  --audit blind-audit.json --audit-key private-audit-key.json --seed 42
-PYTHONPATH=src python -m news_agent.v2.shadow private-trial.json private-trial-result.json
+## Flow
+
+```mermaid
+flowchart LR
+    Runs[Completed dated snapshots] --> Access[Current public-evidence access check]
+    Access --> Export[Read-only export and coverage gaps]
+    Companion[Authorized prices, calendar and independent labels] --> Export
+    Export --> Replay[Chronological replay]
+    Replay --> Audit[Blinded evidence review]
+    Replay --> Metrics[Usefulness, misses, outcomes and observed cost]
+    Audit --> Decision[Human release decision]
+    Metrics --> Decision
 ```
 
-Keep private datasets, results, feedback and the unblinding key out of Git. Input
-files are limited to 10 MB, 50,000 records and 500 explicitly ordered cutoffs.
-Outputs overwrite only the paths explicitly supplied to the CLI.
+## Export recorded research
 
-## Research export
+[replay_export.py](../src/news_agent/v2/replay_export.py) opens a repeatable-read,
+read-only database transaction and selects at most 500 completed snapshots in the
+requested interval. It checks current public provenance through `_permitted` and
+withholds revoked snapshots. The roster must have been effective, imported and
+activated by each cutoff.
 
-The JSON object's collections use the fields below. Every timestamp must include
-a timezone. IDs must retain the same meaning across collections. Missing required
-fields fail rather than acquiring historical defaults.
+```bash
+python -m news_agent.v2.replay_export research-export.json \
+  --start "$START_UTC" --end "$END_UTC" --companion outcomes.json
+python -m news_agent.v2.replay research-export.json replay-result.json \
+  --audit blind-audit.json --audit-key private-audit-key.json
+```
 
-| Field | Record contract |
+The companion file is optional. It may supply only `sessions`, `prices`, `labels`,
+`attention`, and `benchmark_issuer_id`. It cannot replace events, rosters or
+assessments. Export files use mode `0600` and exclusive creation. Keep all datasets,
+feedback, results and the unblinding key outside Git.
+
+The exporter requires an explicit stored `review_eligible` boolean. It never
+reconstructs historical eligibility from today's source settings. Snapshot fields
+`assessment_known_at` and `assessment_cost_usd` preserve the assessment record.
+Missing metadata creates a gap, and unknown cost remains null. Event, observation,
+publication and assessment knowledge cannot occur after the snapshot cutoff.
+Conflicting copies of one revision retain the first snapshot and report the conflict.
+
+## Dataset contract
+
+All timestamps require timezones. Replay input is bounded to 10 MB, 50,000 records
+and 500 unique, increasing cutoffs.
+
+| Collection | Required data |
 | --- | --- |
-| `cutoffs` | Increasing unique ISO timestamp strings, including expected dates with missing data |
-| `rosters` | `known_at`, `effective_at`, `members` containing `issuer_id`, `ticker`, `industry`; export activated roster versions only |
-| `events` | `event_key`, positive `revision`, `known_at`, `published_at`, `observed_at`, `status`, `public`, `review_eligible`, `issuer_ids`, optional `historical_partial` and public `evidence` records |
-| `assessments` | Exact `event_key` and `revision`, `assessed_at`, `status`, nullable `materiality` (0–3) and nullable `cost_usd`; export every request, including failures and unknown bills |
-| `attention` | `issuer_id`, `known_at`, nonnegative recorded v1 `score` |
-| `sessions` | Official regular-session calendar in order: unique `session`, `open_at`, `close_at` |
-| `prices` | `issuer_id`, `session`, positive `open` and `close`, explicit `adjustment_basis` |
-| `benchmark_issuer_id` | The identifier for the selected benchmark in the same price export |
-| `labels` | One independent evaluation record per `event_key`: optional boolean `useful`, boolean `critical`, and `industry` |
+| `cutoffs` | Ordered decision timestamps |
+| `rosters` | `known_at`, `effective_at`, members with `issuer_id`, `ticker`, `industry` |
+| `events` | Stable key and revision, knowledge/publication/observation times, status, public access, recorded eligibility, issuer IDs and evidence |
+| `assessments` | Exact event key/revision, assessment time/status, nullable materiality and cost |
+| `attention` | Issuer, knowledge time and recorded legacy score |
+| `sessions` | Ordered regular-session dates, opening and closing times |
+| `prices` | Issuer, session, positive open/close and explicit adjustment basis |
+| `labels` | Event key, independent usefulness/critical flags and industry |
+| `benchmark_issuer_id` | Benchmark identity in the price export |
 
-The newest event revision that was published, observed and known by each cutoff
-is used. Private and partial historical records are excluded and reported. Future
-corrections appear only under `later_revisions`, never in the ranking inputs.
-Retracted events stop contributing to later rankings and remain visible as
-corrections. A recorded assessment must have existed by the cutoff for that exact
-revision; unavailable judgments stay unscored. Replaying does not pay to fill gaps.
+The export includes `export_gaps`. With no completed runs it emits a gap report;
+there is no replayable dataset yet. Missing observations, assessment metadata,
+prices, labels and attention are never filled with synthetic values.
 
-Compare v1 attention, distinct eligible-event count and maximum recorded
-materiality on identical cutoffs and dated roster membership. The replay uses
-only events explicitly marked `review_eligible: true` for ranking; this flag must
-come from the verified source/event gate, not from a ticker mention. Critical
-misses also consider labeled public events outside that restricted set and outside
-the roster. A day with missing rankings or incomplete assessments is reported
-separately and excluded from paired summaries. The first window is 24 hours;
-subsequent windows start at the previous explicit cutoff.
+## Interpretation and limits
 
-Results include useful items in the first ten, independent critical misses by
-industry, repeated event-reference fraction, observed request costs and unknown
-cost counts. Paired summaries report per-day usefulness differences and their
-standard error across days when at least two labeled days exist. A standard error
-is descriptive and does not establish a release gate or independence of news days.
-Observed research cost per useful item remains null when cost records are unknown.
+Replay compares recorded attention, distinct eligible-event count and maximum
+recorded materiality on common cutoffs and dated membership. Later corrections
+cannot enter an earlier ranking. Private records and partial backfill are excluded.
+Outcome prices and independent labels are joined after selection.
 
-The blind audit exports public evidence, company identity and rank under shuffled
-A/B/C labels. It omits strategy names, numeric ranking scores, outcomes and
-reviewer labels. Keep the separate key hidden until human review is complete.
+Useful items in the first ten, repeated events, critical misses, observed cost and
+paired daily usefulness differences support review. Blinded exports omit strategy
+names, numeric scores, outcomes and labels. Keep their key hidden until review ends.
 
-## Outcome windows
+Returns use the first regular-session open strictly after the cutoff and the close
+of session one or five, less the benchmark return over the same window. Missing
+sessions, prices or consistent adjustments create gaps. The calculation excludes
+movement before that opening price and does not establish causality or achievable
+investment returns. Validate split, survivorship and delisting treatment upstream.
 
-Supply an authorized, consistently adjusted price history and an exchange session
-calendar. Holidays and weekends are represented by absence from that calendar;
-missing price rows are not silently substituted. Measure from the first regular
-session open strictly after the cutoff to the close of session 1 and session 5.
-For each window:
+Completed snapshots alone omit failed requests and unpublished events. Their export
+cannot establish total provider spend or a complete critical-miss rate. It also
+cannot infer expected dates with no snapshot. Complete these audits from independently
+reviewed records and explicit expected cutoffs before a release decision. The replay
+engine does not automatically turn `export_gaps` into a release gate.
 
-`relative return = (issuer close / issuer open - 1) - (benchmark close / benchmark open - 1)`
+## Alert-policy trial
 
-Both signed return and absolute magnitude are retained. Missing future sessions,
-issuer/benchmark prices or inconsistent adjustment conventions produce explicit
-gaps. Outcomes and independent labels are joined after ranking and cannot change
-selection. These observations exclude the immediate gap before the next open;
-they establish neither causality nor a trade's achievable performance. The tool
-does not infer split adjustments, survivorship or delisting treatment; validate
-those properties in the source export before drawing conclusions.
+```bash
+python -m news_agent.v2.shadow private-trial.json private-trial-result.json
+```
 
-## Private shadow-policy trial
+The trial compares `policies.current` and `policies.proposed`, each with a materiality
+threshold, cooldown and strict-source flag. Dated event records include decision and
+assessment times, revision, eligibility, issuer IDs and optional independent labels.
+It simulates source gating, thresholds, cooldown and deduplication. Production
+quiet-hours, every delivery rule and correction policy require separate checks.
 
-The trial JSON requires `policies.current` and `policies.proposed`, each with
-`materiality_threshold` (0–3), `cooldown_minutes` (0–10080), and explicit boolean
-`strict_sources`. Its `events` contain `event_key`, `revision`, `known_at`,
-`decision_at`, `assessed_at`, `status`, `public`, `review_eligible`, `issuer_ids`,
-nullable `materiality`, and optional independent `critical`/`useful` labels.
-`decision_at` is the historical review cutoff; scores available later cannot be
-used. Private or partial history is excluded. The deterministic trial applies
-thresholds, the official-source gate, per-issuer cooldown and event deduplication,
-then records `would_alert` or the reason for suppression. It does not recreate
-every production delivery rule. Corrections need a separate notification policy.
+Optional confirmed-delivery and verified-feedback records support private cohort
+comparisons. Match delivery, user, chat and timestamps. No response remains unlabeled.
+Results always set `promotion_allowed=false`; no trial changes production settings.
 
-Optional `deliveries` and `pilot_deliveries` contain `delivery_id`, `user_id`,
-`chat_id`, `confirmed`, and `sent_at`. Corresponding `feedback` and
-`pilot_feedback` contain those three identity fields plus `verified`,
-`recorded_at`, and `label` (`useful`, `already_knew`, `irrelevant`). Export the
-verification flag only after the production callback authorization check. The
-trial accepts responses only for matching confirmed deliveries, rejects replies
-predating delivery, and retains the latest valid response per identity.
+## Validation
 
-Compare response coverage and usefulness among respondents for pilot and
-post-launch groups. Silence is not a negative label. The two samples may differ
-in audience and coverage, so their rates are descriptive. Results always set
-`promotion_allowed: false`; live policy changes and recursive optimization remain
-separate, future reviewed steps.
-
-## Verification
-
-`tests/unit/test_v2_replay.py` covers historical corrections, future-assessment
-exclusion, holiday-aware session windows, paired gaps, duplicate prices, blinded
-exports and authorized feedback with offline policy comparison. These synthetic
-checks establish calculation behavior, not ranking quality on real news. Run the
-reviewed chronological evaluation and independent miss audit on real authorized
-exports before cutover; no live model-quality claim follows from this suite.
+Offline tests cover current revocation, chronology, metadata gaps, price windows,
+blinded exports and authorized feedback. Real-data usefulness, judge calibration,
+critical misses and production delivery still require the planned pilot. No export,
+replay or policy trial issues model calls or sends Telegram messages.

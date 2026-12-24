@@ -1,103 +1,103 @@
-# Versioned research data
+# Research data and roster
 
-Migration `0008_versioned_research` adds v2 tables alongside the existing schema.
-It leaves current source ingestion, entities, article pruning, signal snapshots,
-alert budgets, delivery checkpoints and private memory intact. The migration performs
-no backfill, network request, paid assessment or send. Its downgrade removes v2 records.
-Use an application rollback against the expanded schema to preserve those records.
+[Architecture](architecture.md) · [Collection](v2-capture.md) · [Evaluation](v2-replay.md)
 
-The new tables are grouped by responsibility.
+## Coverage policy
 
-| Purpose | Tables |
+Use the largest 500 **US-domiciled Nasdaq operating companies**, measured by dated
+total issuer equity value in USD. Corporate domicile requires documented evidence.
+A US listing or a screener country field alone does not establish domicile.
+Exclude foreign issuers and depositary receipts with unverified domicile. Represent
+one issuer once, with a primary ticker and reviewed share-class aliases.
+
+The selection requires a sufficiently complete eligible exchange population.
+A valid 500-row file cannot establish that the largest companies were selected.
+Do not sum share-class values unless the valuation source defines that treatment.
+Review classifications and companies near the cutoff before activation.
+
+```mermaid
+flowchart LR
+    Sources[Listing, domicile, valuation and industry evidence] --> Candidate[Candidate roster]
+    Candidate --> Review[Human review and evidence manifest]
+    Review --> Check[Offline contract and consistency checks]
+    Check --> Import[Transactional import]
+    Import --> Active[One active dated version]
+    Active --> Capture[Issuer attribution and report coverage]
+```
+
+## Storage
+
+| Responsibility | Tables |
 | --- | --- |
 | Dated coverage | `universe_versions`, `universe_members` |
-| Retained evidence | `market_observations`, `source_cursors` |
-| Event identity and supporting facts | `event_revisions`, `event_evidence`, `event_issuers` |
-| Paid assessment bookkeeping | `event_assessments`, `research_budgets` |
-| Versioned topic relationships | `themes`, `theme_companies`, `theme_events`, `theme_snapshots` |
-| Completed results | `projection_runs`, `run_items` |
+| Retained evidence and collection progress | `market_observations`, `source_cursors` |
+| Event identity and attribution | `event_revisions`, `event_evidence`, `event_issuers` |
+| Research assessment and spending | `event_assessments`, `research_budgets` |
+| Versioned topics and company exposure | `themes`, `theme_companies`, `theme_events`, `theme_snapshots` |
+| Completed research | `projection_runs`, `run_items` |
 
-Observations retain the source identity, title, permitted excerpt, URL, original
-publication time and time first observed. Pruning a legacy article or source clears its
-optional foreign key. It preserves the retained v2 provenance. A direct issuer link
-must reference evidence attached to that event revision. A run item's assessment must
-belong to its event revision. Assessment claims are unique by revision, input digest,
-provider, model and prompt version. Research budgets are separate from alert budgets.
+Migration `0008_versioned_research` adds these tables. Migration `0009_alert_feedback`
+adds private feedback. Shared source, article, alert and memory tables remain in use.
+The application preserves revisions and completed snapshots. SQL constraints enforce
+identity and references; the privileged application role can still modify records.
+MCP uses a separate read-only role.
 
-Versioned rows are append-only through the v2 services. SQL uniqueness and foreign keys
-prevent duplicate claims and mismatched references. The privileged application database
-role can still update rows. Read-only MCP roles and publication checks belong to the
-subsequent service implementation.
+## Import contract
 
-## Import a roster
+The exact validators are in [universe.py](../src/news_agent/v2/universe.py).
 
-Provide an approved JSON file with these top-level fields.
+| Object | Required fields and rules |
+| --- | --- |
+| Roster | `list_version`, timezone-aware `effective_at`, `source`, `currency=USD`, at least 500 `members` |
+| Member | `issuer_id`, `ticker`, `name`, `industry`, positive `market_cap`, `valuation_date`, `exchange=NASDAQ`, `security_type=operating_company`; optional `aliases` |
+| Identity | Unique issuers and unambiguous primary/alias ticker ownership |
+| Selection | Descending total issuer market cap, issuer ID as tie-breaker, first 500 |
+| Dates | Valuation date no later than effective date; activation no earlier than availability |
 
-```json
-{
-  "list_version": "nasdaq-2026-12-01",
-  "effective_at": "2026-12-01T00:00:00Z",
-  "source": "Approved listing and valuation snapshot identifier",
-  "currency": "USD",
-  "members": [
-    {
-      "issuer_id": "stable-provider-issuer-id",
-      "ticker": "EXM",
-      "name": "Example Company",
-      "industry": "Semiconductors",
-      "market_cap": "1000000000.00",
-      "aliases": ["OLD"],
-      "valuation_date": "2026-11-30",
-      "exchange": "NASDAQ",
-      "security_type": "operating_company"
-    }
-  ]
-}
-```
+## Evidence review
 
-This shortened example is illustrative. The importer requires at least 500 unique
-eligible issuers. Prepare one issuer per company across share classes, with a primary
-ticker and other share classes in `aliases`. Provide reviewed Nasdaq operating companies
-with total company values converted to USD. The importer selects the largest 500
-and breaks ties by issuer ID. It cannot prove the upstream list contains the
-largest companies or verify its economic classifications.
+[roster_review.py](../src/news_agent/v2/roster_review.py) checks the candidate locally.
+The manifest binds to the exact input bytes with `candidate_sha256` and records
+`reviewer`, timezone-aware `reviewed_at`, `foreign_issuer_policy=us_domiciled_only`,
+`coverage_url`, `coverage_and_exclusions`, and one `evidence` record per input issuer.
 
-The importer rejects duplicate issuers, overlapping ticker ownership, invalid values,
-unknown fields, a missing timezone, and valuations after the effective date. Funds,
-units, warrants and other security types fail the operating-company check. Changing the
-same version's contents is rejected. Input order and decimal formatting do not alter the
-fingerprint. Imports never mark all 500 entities active for quote collection.
+Each evidence record contains `issuer_id`, `valuation_date`, `listing_date`,
+`valuation_basis=issuer_total_usd`, `domicile_country=US`, `operating_company=true`,
+and HTTPS `valuation_url`, `listing_url`, `domicile_url`, `classification_url`.
+Aliases also require `share_class_url`. Listing evidence must cover the effective
+date. The review covers every supplied issuer, including those below the cutoff.
 
-Run from the checkout with the project environment installed.
+The command checks consistency and recorded review completeness. It does not fetch
+or independently verify the referenced documents. Missing evidence, changed input,
+future review dates, provisional fields and conflicting identities block export.
+The activation command rechecks the manifest against the original input bytes.
+Retain the reviewed input and manifest privately. A reserialized export needs a new manifest.
 
 ```bash
-python -m news_agent.v2.universe roster.json
-python -m news_agent.v2.universe roster.json --previous prior-roster.json
-python -m news_agent.v2.universe roster.json --apply
-python -m news_agent.v2.universe roster.json --apply --activate --seed-themes
+python -m news_agent.v2.roster_review candidate.json
+python -m news_agent.v2.roster_review candidate.json --review review.json
+python -m news_agent.v2.universe candidate.json
+python -m news_agent.v2.universe candidate.json --review review.json --apply --activate --seed-themes
 ```
 
-The default command validates and previews offline. Without `--previous`, all members
-appear as additions. With `--apply`, the importer compares against the active database
-roster and writes within one transaction. A repeated identical version creates no rows.
-Activation uses an advisory transaction lock, rejects future or older membership, and
-selects one active version atomically. Once a version has been retired, create a new
-version to reintroduce its membership so activation history remains intact.
+Review output uses exclusive creation. The default universe command previews offline.
+`--previous prior-roster.json` compares local versions. `--apply` writes atomically;
+`--activate` selects one version under a transaction lock. Identical reimports add
+nothing. Changed content under an existing version, future activation, older
+replacement and reactivation of a retired version are rejected.
 
-`members_as_of(session, cutoff)` returns the last version activated by the cutoff, with
-both effective and import timestamps no later than that time. It includes prior
-activated versions after they leave active service and excludes staged versions. This
-prevents today's roster from silently entering historical research.
+Historical attribution uses the version effective, imported and activated by the
+cutoff. A roster change does not enable quote collection for all members.
+`--seed-themes` creates candidate definitions only, without exposure links or model calls.
 
-`--seed-themes` adds existing configured topics as version-1 candidates with aliases.
-It creates no company exposure links and does not publish or pay to embed a topic.
-Repeated seeding preserves prior definitions. Theme approval, naming and matching belong
-to the observation and scoring services.
+## Decisions and limits
 
-## Verification
+| Decision | Benefit | Cost or limit |
+| --- | --- | --- |
+| Stable issuer identity | Avoids duplicate companies across share classes | Requires reviewed aliases and valuation treatment |
+| Dated membership | Supports reproducible historical attribution | Missing old membership remains unavailable |
+| Human evidence review | Makes domicile and valuation assumptions explicit | Completeness checks cannot prove source accuracy |
+| Additive schema | Preserves shared data and delivery checkpoints | Legacy shared tables remain until their callers are retired |
 
-The unit cases cover canonical imports, ticker collisions, partial lists and invalid
-values. The opt-in PostgreSQL case verifies atomic activation, repeat imports,
-as-of lookup and rejection of conflicting version contents. It uses only the existing
-`NEWS_AGENT_TEST_DATABASE_URL` disposable database convention. Existing migration
-round-trip tests exercise the new migration when PostgreSQL is available.
+Unit and PostgreSQL tests cover validation, review gates, activation, repeated imports
+and as-of membership. Tests do not certify the economic accuracy of a live roster.

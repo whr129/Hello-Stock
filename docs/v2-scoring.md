@@ -1,103 +1,59 @@
-# V2 research scoring and frozen reports
+# Research scoring and publication
 
-The scheduler owns `ResearchScoringService.process_once()` and
-`publish_projection()`. Readers consume completed `ProjectionRun.payload` and
-`RunItem.payload`; they never start model requests. V1 remains available during
-this opt-in pilot. [The reviewed scoring design](../reports/hello-stock-scoring.html)
-explains the intended ranking and [the migration plan](../reports/hello-stock-migration.html)
-contains the release gates.
+[Architecture](../reports/hello-stock-architecture.html#ranking) · [Replay](v2-replay.md)
 
-## Before enabling
+## Eligibility
 
-Apply the additive v2 migration and activate a validated custom top-500 roster.
-Configure official sources explicitly with `research_enabled: true` and a
-`research_review_kind` from the table. A breaking-news category alone does not
-qualify. Enable `RESEARCH_DECISIONS_ENABLED` only with a positive
-`RESEARCH_MONTHLY_BUDGET_USD`; the per-request reservation floor is
-`RESEARCH_REQUEST_RESERVE_USD` (default $0.05). The existing OpenAI credential is
-used only by the scheduler's provider client.
+Run `python -m news_agent.v2.sources` for a preview. Add `--apply` to opt the three
+official feeds into research and private discovery. This command preserves alert policy.
+It does not start model calls.
 
-| Kind | Exact official feed | Eligible event |
-| --- | --- | --- |
-| `sec_8k` | `https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K` | Direct roster issuer, verified accession and filing item 1.01, 1.03 or 2.02 |
-| `sec_suspensions` | `https://www.sec.gov/enforcement-litigation/trading-suspensions/rss` | Direct roster issuer with verified suspension release ID |
-| `fed_policy` | `https://www.federalreserve.gov/feeds/press_monetary.xml` | Monetary-policy statement |
-| `bls_cpi` | `https://www.bls.gov/feed/cpi.rss` | Official CPI release |
-| `bls_jobs` | `https://www.bls.gov/feed/empsit.rss` | Official employment release |
+| Feed | Eligible publication |
+| --- | --- |
+| Federal Reserve monetary policy | Official policy statement |
+| BLS CPI | CPI release |
+| BLS Employment Situation | Employment release |
 
-Eligibility rejects private sources, mismatched origins, missing facts, unknown
-or future publication/observation timestamps, and backfilled partial history.
-Missing SEC filing items remain unscored. Eligibility uses direct issuer evidence
-on the qualifying observation; theme exposure cannot qualify a filing. Mixed
-source events send at most three qualifying evidence excerpts, each capped at
-2,000 characters. Other evidence remains available for retrieval.
+Collection covers a broader set than paid research. SEC feeds have been removed from
+the default pack and disabled on the VPS. The three remaining feeds cover macro events.
+A reviewed issuer source is still required for company coverage. A missing company
+feed prevents a full industry ranking. Never infer company evidence from a macro event.
 
-`article_review_eligibility()` exposes the same local gate for legacy Article
-alert intake. The caller supplies verified direct issuer IDs and the current
-universe. `MARKET_ALERT_STRICT_SOURCES` controls that integration separately;
-research scoring does not turn on urgent delivery.
+Require an enabled global source, approved feed and release URL, usable title and
+excerpt, and publication and observation times at or before the cutoff. Recovered
+timestamps and historical imports cannot qualify. In mixed events, direct ownership
+is checked against each individual observation.
 
-## Cost, cache and failure behavior
+## Budget and scoring
 
-Each immutable event revision, exact input digest, provider, model and prompt
-version identifies one assessment. A transaction locks the event and research
-monthly budget, reserves a conservative request amount, and commits before the
-network call. Actual usage settles into `ResearchBudget` under purpose
-`research`, independently of alert-delivery spending.
+The scheduler checks up to 20 outstanding revisions every 15 minutes. Keep
+`RESEARCH_DECISIONS_ENABLED=false` and `RESEARCH_MONTHLY_BUDGET_USD=0` until
+the inputs pass review. Research and alert budgets are independent. The alert
+policy has its own `MARKET_ALERT_STRICT_SOURCES` switch.
 
-Completed assessments are reused. Failed, unresolved or interrupted requests are
-never retried automatically. Unknown provider outcomes retain their reservation,
-including across month boundaries, and are never assigned a made-up zero cost.
-The operator-only `reconcile_assessment()` requires verified settled cost, request
-ID and a note, records accounting, and leaves the event unscored. It does not
-issue a new request. Provider charges above an estimate are recorded in full and
-prevent further requests once the remaining budget is insufficient.
+Each request carries at most three qualifying excerpts of 2,000 characters each.
+Reserve the greater of the estimated cost and `RESEARCH_REQUEST_RESERVE_USD`
+before network access. Cache by event revision, input digest, provider, model and
+prompt version. Leave uncertain reservations in place pending verified cost,
+request ID and operator reconciliation. Do not automatically retry ambiguous calls.
 
-A batch visits at most 20 unprocessed event revisions by default (maximum 100).
-Local exclusions are persisted so unsupported news cannot starve subsequent
-batches. Changing source policy does not automatically replay excluded revisions;
-explicit assessment can reconsider eligibility without bypassing the paid cache.
-Unresolved claims require inspection; no lease expiry silently releases money.
+| Level | Rule |
+| --- | --- |
+| Event | Expected materiality = P(1) + 2P(2) + 3P(3). Missing scores stay null. |
+| Issuer | Maximum active direct score, then independent sources and recency |
+| Industry | Checked issuers at or above 2 divided by all checked issuers. Require complete coverage and at least five issuers. |
 
-## Materiality and publication
+## Publication
 
-Validated probabilities for levels 0–3 produce `sum(level * probability)`.
-This is research materiality, not a forecast return or a trading recommendation.
-Provider delivery decisions are ignored. A company's priority is its highest
-active directly attributed event score since the prior completed report, with
-independent-source count and recency breaking ties. The first report uses a
-24-hour window and flags the missing previous baseline.
+A repeatable-read transaction freezes the evidence, eligibility, assessment time,
+cost estimate and roster version. A scheduled snapshot uses a rolling 24-hour
+window. An explicit previous run sets the window start to that cutoff instead.
+Daily message comparison uses the last confirmed compatible delivery. Report stale
+sources after two hours. A revoked observation withholds the affected snapshot.
 
-Industry breadth counts distinct checked issuers scoring at least 2 divided by
-all checked issuers, including quiet companies. Comparisons require complete
-coverage and at least five checked issuers. All five required feeds must have
-succeeded within two hours of the cutoff; missing feeds, unfinished eligible
-assessments and macro assessments create coverage gaps. Up to three companies
-are shown per industry. Corrections and retractions remain explicit events.
+The [bounded synthetic evaluation](../src/news_agent/evaluation/materiality.py)
+uses the production request shape. Run `python -m news_agent.evaluation.materiality`
+offline. `--live` contacts OpenAI with at most 24 synthetic cases and a $0.10
+reservation ceiling. Alert labels are only a proxy for ranking quality.
 
-Publication uses a repeatable-read transaction and a unique cutoff/version/prior
-run key. Retrying or racing publication returns the existing completed run.
-Later evidence, corrections and assessments cannot mutate that report. Payloads
-preserve evidence IDs, exact URLs, source origins and timestamps; link status is
-`unverified` unless a separate check establishes availability. Readers must also
-enforce current source access when serving a historical snapshot after revocation.
-
-Approved themes have current/prior seven-day distinct event counts. Growth stays
-null with an explicit historical-coverage gap until trustworthy historical feed
-coverage exists. Inferred company exposures are separately labeled and cited;
-they never raise a company's event score. No vector writes or model requests
-occur during publication.
-
-## Validation and pilot limits
-
-`tests/unit/test_v2_scoring.py` covers five-feed gates, materiality validation,
-reservations, disabled behavior and industry aggregation. The disposable-database
-suite in `tests/regression/test_v2_scoring_postgres.py` exercises concurrent budget
-claims, unknown-cost reconciliation, cache reuse and immutable concurrent
-publication. It requires the same explicitly named localhost test database as
-the existing alert-storage suite.
-
-Offline checks do not establish model calibration, endpoint availability, source
-coverage or deployment readiness. Compare blinded rankings and critical misses
-on common replay dates before changing Telegram's report. Historical source
-coverage and verified links remain explicit gaps in this pilot.
+[Live test results and budget recommendation](../reports/eval/v2-decisions-20261224.md)

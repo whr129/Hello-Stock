@@ -81,54 +81,28 @@ security remain additional hardening before broader access.
 
 ## Runtime and access
 
-Supply only `V2_MCP_DATABASE_URL` (asyncpg URL for the dedicated role),
-`V2_MCP_TOKEN` (bot credential), and `V2_MCP_CODEX_TOKEN` (independently revocable
-Codex credential). At least one ASCII bearer token of at least 32 characters is
-required. Generate independent random values and distribute them out of band.
-The process does not load the application `.env` or settings.
-
-```bash
-PYTHONPATH=src python -m news_agent.v2.mcp_server
-PYTHONPATH=src python -m news_agent.v2.reads get_market_changes --args '{}'
-PYTHONPATH=src python -m news_agent.v2.reads get_event_evidence --args '{"run_id":12,"event_id":7,"revision":1}'
-```
+Set `V2_MCP_DATABASE_URL` to the dedicated asyncpg reader URL and
+`V2_MCP_TOKEN` to the private bot credential. Use at least 32 ASCII characters.
+Leave the optional `V2_MCP_CODEX_TOKEN` unset until remote access is approved.
+The process does not load application settings.
 
 The standalone listener uses `127.0.0.1:8000/mcp`. For Docker, prepare the
-ignored file `.env.mcp` with mode 0600 and only the three service variables
+ignored file `.env.mcp` with mode 0600 and only the service variables
 above. Use host `postgres` in the reader URL. Put a copy of the bot credential
 in the application `.env` as `V2_MCP_TOKEN`. Keep the Codex credential out of
 the bot. The optional Compose profile allows the bot to connect to
 `http://research-mcp:8000/mcp` and publishes only on VPS loopback.
 
-After promoting the matching application digest and provisioning the reader,
-start this independent service under the production account. Set
-`NEWS_AGENT_IMAGE` to that approved immutable digest. On a subsequent promotion
-or app rollback, repeat the command with its matching digest or stop the
-read service before changing the schema. The application promotion workflow
-does not manage this optional profile.
+Provision the reader and start the service once using the approved application
+digest. The deployment controller includes a running MCP service in subsequent
+promotions and restores the saved service set on rollback.
 
 ```bash
 docker compose --profile research up -d --no-deps --no-build --pull never research-mcp
-docker compose --profile research exec -T research-mcp python -m news_agent.v2.reads get_market_changes
 ```
 
-Use a dedicated forwarding-only SSH account restricted to the loopback destination,
-with no shell, agent or X11 forwarding. Pin and verify the VPS host key. On the
-Mac, the following opens a loopback-only local forward.
-
-```bash
-ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8000:127.0.0.1:8000 hello-stock-tunnel
-```
-
-Configure the Codex client with the following MCP entry and make the dedicated
-token available to that process through its environment. Closing the tunnel
-leaves Telegram and the scheduler running. Tailscale and Nginx remain optional.
-
-```toml
-[mcp_servers.hello_stock]
-url = "http://127.0.0.1:8000/mcp"
-bearer_token_env_var = "V2_MCP_CODEX_TOKEN"
-```
+Keep MCP on the VPS. Configure Tailscale and review network access before
+registering a Codex client or testing remote reads.
 
 The server uses SDK DNS-rebinding protection, rejects unapproved Host/Origin
 headers and authenticates initialization, discovery and tool calls. It accepts
@@ -145,4 +119,4 @@ read-only tool discovery, authentication/origin checks, run pinning, redaction,
 revocation, historical ordering, deduplication, scan limits and scoring-version
 gaps. An opt-in disposable PostgreSQL test exercises completed-run filtering and
 revocation. No live database, network isolation,
-SSH tunnel, Codex connection or deployment has been exercised by these tests.
+Tailscale, Codex connection or deployment has been exercised by these tests.
