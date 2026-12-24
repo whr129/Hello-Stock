@@ -4,6 +4,10 @@
 [Run locally](../README.md#local-setup) · [Harness configuration](harness.md) ·
 [Alert operations](market-research/alerts.md)
 
+This page describes v1. The [v2 design and flow diagrams](../reports/hello-stock-option-b-plan.html)
+describe the proposed upgrade. The [migration checklist](../reports/hello-stock-migration.html)
+is for planning and rehearsal. Current deployment instructions remain in [CI/CD](ci-cd.md).
+
 Hello Stock runs a Telegram bot and a scheduler. They share PostgreSQL and the same
 Python domain code. LangGraph coordinates chat and refresh in separate graphs.
 Each process owns its own SQLAlchemy connection pool. A manual
@@ -206,6 +210,12 @@ Edit the matching flow in the HTML file directly. Its diagrams, styles, and cont
 are inline. Use relative paths to source files so links follow the checked-out branch.
 Open the file locally, try each flow and its links, then check the narrow layout and
 print preview. Keep deployment-specific results in dated evaluation reports.
+
+Maintain the [v2 chapter directory](../reports/hello-stock-option-b-plan.html#directory)
+and edit each topic in its linked HTML file. The chapters share
+[one stylesheet](../reports/hello-stock-design.css) and need no build step.
+Keep schema definitions in chapter 02, release criteria in 07, deferred work in 08
+and the deployment sequence in 09. Preserve links to moved sections for existing bookmarks.
 
 The [harness proposal](stock-news-harness-proposal.md) and
 [migration plan](market-intelligence-migration-plan.md) preserve the original design

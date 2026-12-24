@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>02 · Data collection and validation | Hello Stock v2</title>
+  <meta name="description" content="Verify sources, resolve issuers and inspect the schema.">
+  <link rel="stylesheet" href="hello-stock-design.css">
+</head>
+
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap row">
+      <a class="brand" href="hello-stock-option-b-plan.html">
+        <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+          <rect width="36" height="36" rx="10" fill="#0c3028"/>
+          <path d="M7 24l7-9 6 5 9-11m-7 0h7v7" stroke="#a6edb9" fill="none" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+        </svg>
+        Hello Stock
+      </a>
+      <nav aria-label="On this page">
+        <a href="#pipeline">Collection</a>
+        <a href="#validation">Checks</a>
+        <a href="#schema">Schema</a>
+        <a href="#data">Invariants</a>
+      </nav>
+      <a class="index-link" href="hello-stock-option-b-plan.html#directory">All chapters ↗</a>
+    </div>
+  </header>
+  <main class="wrap" id="main">
+    <div class="hero">
+      <div class="meta"><span class="stamp">Proposed design</span><span class="label">Hello Stock v2 &nbsp; / &nbsp; 02 of 09</span></div>
+      <h1>Data collection and validation</h1>
+      <p>Store what the system knew at the time. A corrected story must leave the original report explainable, and a failed feed must be visible to the reader.</p>
+    </div>
+    <section id="pipeline">
+      <div class="label">Source intake · Proposed pipeline</div>
+      <h2>Keep a record of what arrived and when</h2>
+      <p class="lead">Use the current scheduler, PostgreSQL and pgvector. Preserve one record per source revision before enrichment. This is the foundation for better alerts, credible trends and historical tests.</p>
+      <ol class="path" aria-label="Proposed processing order">
+        <li><b>01 · Collect</b><span>Official releases, articles and prices on separate schedules.</span></li>
+        <li><b>02 · Validate</b><span>Parse timestamps, identify issuers and flag missing data.</span></li>
+        <li><b>03 · Preserve</b><span>Save each revision and its origin. Group copies into events.</span></li>
+        <li><b>04 · Assess</b><span>Filter locally, reuse matching scores and cap spending.</span></li>
+        <li><b>05 · Publish</b><span>Freeze evidence, coverage and ranks. Serve both clients.</span></li>
+      </ol>
+      <article class="block">
+        <div><span class="label">First fix</span><h3>Recover publication times</h3></div>
+        <div><p>The <a href="../src/news_agent/ingestion/feeds.py">feed reader</a> tries an email-style date parser. The Atom values <code>2025-09-23T20:30:00Z</code> and <code>2025-09-23T16:30:00-04:00</code> both became null locally. An RFC-style control worked.</p>
+        <p>Use <a href="https://feedparser.readthedocs.io/en/latest/date-parsing/">feedparser’s parsed dates</a> with explicit UTC conversion. Preserve the original string, publication time, update time and first observation separately. Validate time zones and precision. Hold missing, invalid or future times out of urgent review. Never substitute fetch time for publication.</p></div>
+      </article>
+      <article class="block">
+        <div><span class="label">Source coverage</span><h3>Reconcile official disclosures</h3></div>
+        <div><p>Of 100 <a href="../docs/market-research/default-sources.json">sample sources</a>, 61 point to the SEC and 50 are issuer filing feeds. Keep the <a href="hello-stock-scoring.html#paid-review">five-feed paid pilot</a>. For collection, use the broad filing feed for discovery, match accession and CIK to dated issuers, then use <a href="https://www.sec.gov/search-filings/edgar-application-programming-interfaces">SEC submission histories and nightly files</a> to find gaps. Preserve amendments. Avoid polling 500 issuer endpoints every minute.</p>
+        <p>Use the <a href="https://www.bls.gov/help/hlpiCAL.htm">BLS calendar</a> for expected releases. Flag late arrivals, confirm against the original release and retain revisions. Use <a href="https://fred.stlouisfed.org/docs/api/fred/alfred.html">ALFRED vintages</a> to cross-check historical values where available.</p></div>
+      </article>
+      <article class="block">
+        <div><span class="label">Collection cost</span><h3>Share limits across both collectors</h3></div>
+        <div><p>The <a href="../src/news_agent/graph/nodes.py">bulk collector</a> loops over sources. Before adding concurrency, share per-host pacing with <a href="../src/news_agent/alerts/collector.py">fast polling</a>. Respect provider limits and backoff instructions. Stay below the <a href="https://www.sec.gov/about/developer-resources">SEC’s aggregate request limit</a>. Use <a href="https://feedparser.readthedocs.io/en/stable/http-etag.html">ETag and Last-Modified</a> where available. Treat 304 as a successful unchanged check.</p>
+        <p>Commit a source cursor only with the saved observations. Retry with a small overlap and deduplicate by provider ID and revision. Mark failed, unchanged, empty and not-due separately. Alert the operator on rising parse errors, rate limits, missing scheduled releases or worsening time to first sight.</p></div>
+      </article>
+      <article class="block">
+        <div><span class="label">Evidence integrity</span><h3>Keep previous versions usable</h3></div>
+        <div><p>The <a href="../src/news_agent/storage/repositories.py">current upsert</a> revises an article in place. Append permitted facts, excerpts, links, content fingerprints, parser version and observation time in the same transaction. Link corrections without editing earlier records. Use <a href="https://docs.cloud.google.com/dataflow/docs/concepts/streaming-pipelines">late-arrival handling</a> and <a href="https://docs.databricks.com/aws/en/ldp/expectations">quality checks</a> inside this database.</p>
+        <p>Group syndication by reporting origin, then map tickers and distinguish direct mentions from inferred themes. Reuse unchanged embeddings. Check approved sources and event types before any paid review, including retries. Keep skipped cases available for an audit sample.</p></div>
+      </article>
+    </section>
+    <section id="validation">
+      <div class="label">Data quality</div>
+      <h2>What gets through?</h2>
+      <p class="lead">Keep the broad research collection separate from the five approved sources for automatic event assessment. A successful download alone cannot make an article eligible.</p>
+      <table>
+        <thead><tr><th scope="col">Check</th><th scope="col">Accept</th><th scope="col">Otherwise</th></tr></thead>
+        <tbody>
+          <tr><td>Roster</td><td data-title="Accept">Monthly, activate exactly 500 unique eligible issuer IDs, one primary industry each, ranked by company value in a common currency. Check listing changes daily and validate aliases by date.</td><td data-title="Otherwise">Keep the prior version with a stale flag. Quarantine ambiguous tickers. Preserve the wider directory for lookup. <a href="hello-stock-nasdaq-hierarchy.html#sources">Sample limitations</a>.</td></tr>
+          <tr><td>Source and date</td><td data-title="Accept">Require the expected origin, a permitted public URL and a credible publication time for urgent use. Record retrieval status even when a feed is unchanged.</td><td data-title="Otherwise">Quarantine a mismatched origin. Record absent timestamps explicitly. Retry transient failures with bounded backoff. Keep a missing link out of cited claims.</td></tr>
+          <tr><td>Revision and event</td><td data-title="Accept">Match a stable provider ID or canonical identity, then compare the latest normalized content. Group an accession or release and its copies into one event. Count distinct reporting origins.</td><td data-title="Otherwise">Identical retry → no new row. A correction or withdrawal → append and supersede. A new corroborating source → attach evidence without inventing a second event.</td></tr>
+          <tr><td>Prices and coverage</td><td data-title="Accept">Store exchange time, symbol, currency, vendor and observation time. Collect quotes within a separate capacity limit.</td><td data-title="Otherwise">Flag stale prices and missed feeds. Exclude missing outcomes from return statistics and report exclusions. Never infer a quiet market from failed collection.</td></tr>
+          <tr><td>Publication</td><td data-title="Accept">Pin permitted sources and validated links. Require independent support or the documented high-trust, direct, high-impact exception. Check <a href="../docs/market-research/evidence-grounding.md">evidence quality</a> again before ranking.</td><td data-title="Otherwise">Leave weak evidence available only where labeled. Do not spend on a skipped story through a retry or through the daily report.</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section id="schema">
+      <div class="label">Proposed logical schema · PostgreSQL</div>
+      <h2>From one observation to a frozen report</h2>
+      <p class="lead">These are design names and keys for additive migrations. Keep <a href="../src/news_agent/storage/models.py">v1 tables</a> and <a href="../src/news_agent/alerts/storage.py">alert records</a> intact. IDs are stable across retries. All timestamps below are UTC with time zone.</p>
+
+      <figure class="map">
+        <div class="row"><span class="label">A correction creates a new version</span><small>Fictional example · Keys, not production rows</small></div>
+        <div class="network">
+          <div class="node"><span class="label">Observation</span><strong>O17 · First seen</strong><small>EXM says July. A second outlet copies the release.</small></div><span class="arrow">→</span>
+          <div class="node"><span class="label">Event revision</span><strong>E4 / r1</strong><small>Two observations, one origin, one dated issuer link.</small></div><span class="arrow">→</span>
+          <div class="node"><span class="label">Assessment</span><strong>A9 · 2.40 / 3</strong><small>Bound to r1, its evidence and a scoring configuration.</small></div><span class="arrow">→</span>
+          <div class="node new"><span class="label">Run</span><strong>R8 · Complete</strong><small>Retains r1 and A9 after r2 changes July to August.</small></div>
+        </div>
+        <figcaption>Run R9 can show the correction with a pending score. A reader opening R8 still sees the July evidence and a separate notice of the newer revision.</figcaption>
+      </figure>
+      <h3 class="sub">Keys and relationships</h3>
+      <table>
+        <thead><tr><th scope="col">Relation</th><th scope="col">Key and stored fields</th><th scope="col">Relationship or constraint</th></tr></thead>
+        <tbody>
+          <tr><td><code>universe_members</code></td><td data-title="Key and stored fields">PK <code>(list_version, issuer_id)</code>. Rank, ticker, industry, aliases with effective dates, capitalisation, currency, source and dates.</td><td data-title="Relationship or constraint">Unique rank within a version. Resolve <code>market_entities</code> by dated alias. An issuer may change symbol.</td></tr>
+          <tr><td><code>market_observations</code></td><td data-title="Key and stored fields">PK <code>observation_id</code>. Source ID, provider key, article ID, source revision, fingerprint, origin, permitted URL and excerpt, published, updated and observed times.</td><td data-title="Relationship or constraint">Unique <code>(source_id, provider_key, revision)</code>. Serialize changes per identity. Preserve provenance if the mutable <code>articles</code> record expires.</td></tr>
+          <tr><td><code>event_revisions</code></td><td data-title="Key and stored fields">PK <code>(event_id, revision)</code>. Event type, known time, status, prior revision and change reason.</td><td data-title="Relationship or constraint">A stable event spans revisions. <code>event_evidence</code> joins each revision to observations, with a passage reference and support or conflict.</td></tr>
+          <tr><td><code>event_issuers</code></td><td data-title="Key and stored fields">PK <code>(event_id, revision, issuer_id)</code>. Direct relationship and supporting evidence ID.</td><td data-title="Relationship or constraint">Require support from this revision. Keep inferred supplier exposure in the theme relations. Macro events may have no issuer.</td></tr>
+          <tr><td><code>event_assessments</code></td><td data-title="Key and stored fields">PK <code>assessment_id</code>. FK to event revision, evidence and input digest, provider, model, prompt version, probabilities, nullable score, time, state, request ID, reservation and settled cost.</td><td data-title="Relationship or constraint">Unique claim per revision, input digest and scoring configuration. One successful result can serve many runs. Keep billing fields private.</td></tr>
+          <tr><td><code>themes</code> and links</td><td data-title="Key and stored fields">Version by <code>(theme_id, version)</code>. Link aliases, event revisions and dated company relationships to that version. Store model ID and dimension with each vector.</td><td data-title="Relationship or constraint">A theme can span many issuers and events. Use one <code>theme_snapshots</code> row per run, theme version and window.</td></tr>
+          <tr><td><code>projection_runs</code></td><td data-title="Key and stored fields">PK <code>run_id</code>. Cutoff, list version, prior report, coverage, score version, completion time and status.</td><td data-title="Relationship or constraint">Freeze membership and <code>run_items</code> keyed by run and event revision. Pin observation IDs and the nullable assessment ID. Publish atomically.</td></tr>
+          <tr><td>Private and evaluation records</td><td data-title="Key and stored fields">Key a bot reply by <code>(chat_id, message_id)</code> and verify owner. Key a later outcome by event revision, issuer, benchmark, start and horizon.</td><td data-title="Relationship or constraint">Link each chunk to its run or alert revision. Keep destinations, personal memory and future labels outside shared MCP views.</td></tr>
+        </tbody>
+      </table>
+      <p class="sources">PK = primary key · FK = foreign key. Link tables above describe logical relationships. Reuse existing storage when it enforces the same constraints. No migration has been applied.</p>
+    </section>
+    <section id="data">
+      <div class="label">Version and retention rules</div>
+      <h2>Define what counts as a change</h2>
+      <p class="lead">Store the time a change became known separately from the time an article says it was published. Keep past membership when a company exits. Resolve issuer aliases and evidence versions as of the requested time.</p>
+      <table aria-label="Proposed data contract">
+        <thead><tr><th scope="col">Data</th><th scope="col">What to store or reuse</th><th scope="col">Invariant</th></tr></thead>
+        <tbody>
+          <tr><td>Capture and publication</td><td data-title="What to store or reuse">Save each source cursor with its observations. Record parser version, source errors and checked issuers on the run. Retain the prior run ID and gaps.</td><td data-title="Invariant">A failed batch never advances its cursor. Expose only complete runs. Exclude observations and assessments recorded after the cutoff. Show a superseded score only in history.</td></tr>
+          <tr id="theme-data"><td>Theme definitions</td><td data-title="What to store or reuse"><code>themes</code> stores stable ID, parent, name, definition, status, vector, model and dates. <code>theme_aliases</code> stores contextual phrases and merged names.</td><td data-title="Invariant">Version each change. Load approved definitions in extraction and query planning. The current <a href="../src/news_agent/storage/repositories.py">theme memory reader</a> alone cannot register new themes.</td></tr>
+          <tr><td>Relationships</td><td data-title="What to store or reuse"><code>theme_companies</code> links issuers to roles, citations and validity dates. <code>theme_events</code> links event revisions to themes and supporting passages.</td><td data-title="Invariant">Store direct mentions separately from inferred exposure. Keep a theme-only event even when no supported issuer exists. Retractions invalidate affected links.</td></tr>
+          <tr><td>Theme history</td><td data-title="What to store or reuse"><code>theme_snapshots</code> records counts of distinct events and independent sources, growth, coverage, lifecycle status and definition version per completed run.</td><td data-title="Invariant">Pin the definition and relationship versions used by each report. Replaying a cutoff must never introduce future themes, links or labels.</td></tr>
+          <tr><td>Signal history</td><td data-title="What to store or reuse">Reuse <code>market_signal_snapshots</code>. Read a single ticker or theme, window and score version ordered by time and ID. Keep component values and the evidence references seen at that cutoff.</td><td data-title="Invariant">The existing helper picks one preferred row per ticker and theme. A separate time-series query must return repeated observations. If weights differ, flag incomparable scores.</td></tr>
+          <tr><td>Change decision</td><td data-title="What to store or reuse">Compare new independent evidence, prior evidence, correction status and comparable score components. Classify new, strengthened, weakened, corrected, withdrawn or unchanged.</td><td data-title="Invariant">Syndicated copies do not count as independent confirmation. A large attention score alone never establishes truth. Keep link and evidence checks separate.</td></tr>
+          <tr><td>Private Telegram replies</td><td data-title="What to store or reuse">Map chat and message IDs to the report run or alert revision, chunk, ordered claims and evidence IDs. Carry the reference onto follow-up replies. Reuse delivery records and report metadata.</td><td data-title="Invariant">Verify the user and chat. No private IDs in MCP. Never replace expired evidence with the latest story.</td></tr>
+          <tr><td>Evaluation outcomes</td><td data-title="What to store or reuse">Separate later facts, labels, benchmark prices and horizon dates from the frozen run, event revision, policy and input evidence. Log missing outcomes.</td><td data-title="Invariant">Only evaluation can join future labels. Never expose them to historical ranking, retrieval or the judge of an earlier answer.</td></tr>
+          <tr><td>Retention</td><td data-title="What to store or reuse">Initial history is limited to retained facts. Defaults for articles, prices and signals are 30 days. Review storage growth and source permissions before extending the window.</td><td data-title="Invariant">The article row can be revised in place. Prior text may be unrecoverable. Keep permitted metadata and provenance independently of row pruning and mark partial periods explicitly.</td></tr>
+        </tbody>
+      </table>
+      <p class="sources"><a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/storage/repositories.py#L123-L146">Snapshot selection · 123–146</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/research/analysis.py#L19-L71">Evidence gates · 19–71</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/research/scheduler.py#L137-L140">Pruning · 137–140</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/settings.py#L199-L200">Article and price defaults · 199–200</a> &nbsp;·&nbsp; <a href="https://github.com/whr129/Hello-Stock/blob/cdade085acdc77ea1b5a7d9050ac6f893ae8d33a/src/news_agent/settings.py#L274">Signal default · 274</a></p>
+      <aside class="callout">
+        <p><strong>Example user experience · synthetic data</strong></p>
+        <p>“EXM corrected its shipment date from July to August. Two outlets repeated the same statement, so we still have one independent source. The July assessment of 2.40 is superseded. The correction is awaiting assessment.”</p>
+        <p>Show the old and new observation times and source links. An unsupported claim stays out of the ranked list. If the original record is missing, display “baseline unavailable” and omit the delta.</p>
+      </aside>
+    </section>
+
+  </main>
+  <footer>
+    <div class="wrap row">
+      <a href="hello-stock-option-b-plan.html">← 01 · Architecture and flow</a>
+      <a href="#main">Back to top ↑</a>
+      <a href="hello-stock-search.html">03 · Vector database and hybrid search →</a>
+    </div>
+  </footer>
+</body>
+</html>
