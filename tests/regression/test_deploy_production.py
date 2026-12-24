@@ -99,6 +99,7 @@ def test_drains_before_verified_backup_and_can_resume_old_image(deployment):
     path = deployment
     result = run(path)
     assert result.returncode == 0, result.stderr
+    assert "readonly variable" not in result.stderr
     calls = path / "commands"
     log = calls.read_text()
     assert log.index("stop --timeout") < log.index("pg_dump") < log.index("pg_restore")

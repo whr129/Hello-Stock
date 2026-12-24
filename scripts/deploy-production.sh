@@ -149,7 +149,7 @@ if [[ "$action" == rollback && -f "$candidate/services" ]]; then
 fi
 if [[ "${services[*]}" == *research-mcp* ]]; then
   [[ -f .env.mcp && ! -L .env.mcp ]] || fail "private MCP configuration is missing"
-  docker compose --project-directory "$DEPLOY_DIR" -f "$candidate/docker-compose.yml" --profile app --profile research config --services | grep -qx research-mcp || fail "candidate does not support active MCP"
+  docker compose --project-directory "$DEPLOY_DIR" -f "$candidate/docker-compose.yml" --profile app --profile research config --services | grep -x research-mcp >/dev/null || fail "candidate does not support active MCP"
 fi
 
 check_drained() {
@@ -228,7 +228,7 @@ check_database
 
 if [[ "$action" == promote ]]; then
   mkdir -p recovery
-  archive=$(DEPLOY_DIR="$DEPLOY_DIR" BACKUP_DIR="$DEPLOY_DIR/recovery" bash "$candidate/scripts/backup-database.sh")
+  archive=$(env DEPLOY_DIR="$DEPLOY_DIR" BACKUP_DIR="$DEPLOY_DIR/recovery" bash "$candidate/scripts/backup-database.sh")
   sha256sum "$archive" > "$archive.sha256"
   "$DEPLOY_DIR/verify-offsite-backup" "$archive" "$archive.sha256" "$schema"
   sha256sum -c "$archive.sha256" >/dev/null
