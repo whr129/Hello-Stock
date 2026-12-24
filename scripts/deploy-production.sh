@@ -54,13 +54,29 @@ assert_expected_image() {
     fail "$service is using $configured_image instead of $NEWS_AGENT_IMAGE"
 }
 
+umask 077
+action=${1:-}
+candidate=$(cd "$(dirname "$0")/.." && pwd)
+[[ "$action" == promote || "$action" == rollback ]] || fail "choose promote or rollback"
+[[ -d "$DEPLOY_DIR" ]] || fail "deployment directory does not exist: $DEPLOY_DIR"
+cd "$DEPLOY_DIR"
+exec 9>.release.lock
+flock -n 9 || fail "another release holds the host lock"
+
+if [[ "$action" == rollback ]]; then
+  [[ "${2:-}" =~ ^release\.[a-zA-Z0-9]+$ ]] || fail "specify a saved release ID"
+  candidate="$DEPLOY_DIR/releases/$2"
+  [[ -f "$candidate/manifest" ]] || fail "release is incomplete"
+  (cd "$candidate" && sha256sum -c manifest >/dev/null) || fail "release integrity failed"
+  sha256sum -c "$candidate/config.sha256" >/dev/null || fail "restore the matching private configuration"
+  NEWS_AGENT_IMAGE=$(cat "$candidate/image")
+  EXPECTED_VOLUME=$(cat "$candidate/volume")
+fi
 [[ -n "${NEWS_AGENT_IMAGE:-}" ]] || fail "NEWS_AGENT_IMAGE is required"
 [[ "$NEWS_AGENT_IMAGE" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]] || \
   fail "NEWS_AGENT_IMAGE must be an immutable ghcr.io image digest"
 command -v docker >/dev/null || fail "docker is not installed"
 docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is not installed"
-[[ -d "$DEPLOY_DIR" ]] || fail "deployment directory does not exist: $DEPLOY_DIR"
-cd "$DEPLOY_DIR"
 [[ -f docker-compose.yml ]] || fail "$DEPLOY_DIR/docker-compose.yml is missing"
 [[ -f "$ENV_FILE" ]] || fail "$ENV_FILE is missing"
 [[ ! -L "$ENV_FILE" ]] || fail "$ENV_FILE must not be a symbolic link"
@@ -91,48 +107,130 @@ free_disk_kib="$(df -Pk "$DEPLOY_DIR" | awk 'NR == 2 {print $4}')"
 export NEWS_AGENT_IMAGE
 docker compose --profile app config --quiet || fail "Docker Compose or .env validation failed"
 
-log "Pulling $NEWS_AGENT_IMAGE"
-docker compose --profile app pull postgres migrate bot scheduler
+docker info --format '{{json .SecurityOptions}}' | grep -q 'name=rootless' || fail "rootless Docker required"
+[[ -n "${EXPECTED_SCHEMA:-}" && -n "${EXPECTED_VOLUME:-}" ]] || fail "verify database revision and volume first"
+docker compose --project-directory "$DEPLOY_DIR" -f "$candidate/docker-compose.yml" --profile app config --quiet
 
-log "Starting PostgreSQL and waiting for its health check"
-docker compose up -d --no-build postgres
-postgres_id="$(container_id postgres)"
-[[ -n "$postgres_id" ]] || fail "PostgreSQL container was not created"
-for _ in $(seq 1 30); do
-  postgres_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$postgres_id")"
-  [[ "$postgres_health" == "healthy" ]] && break
-  sleep 2
-done
-[[ "${postgres_health:-}" == "healthy" ]] || fail "PostgreSQL did not become healthy"
+sql() {
+  docker compose exec -T postgres sh -ec \
+    'psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh "$1"
+}
 
-log "Backing up PostgreSQL"
-bash scripts/backup-database.sh
+check_database() {
+  local id volume
+  id=$(container_id postgres)
+  [[ -n "$id" && "$id" == "$postgres_id" ]] || fail "PostgreSQL container identity changed"
+  [[ $(docker inspect --format '{{.State.Health.Status}}' "$id") == healthy ]] || fail "PostgreSQL unhealthy"
+  volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$id")
+  [[ "$volume" == "$EXPECTED_VOLUME" ]] || fail "wrong PostgreSQL volume"
+}
 
-log "Stopping application containers before migration"
-for service in bot scheduler; do
-  [[ -z "$(container_id "$service")" ]] || docker compose --profile app stop --timeout 30 "$service"
-done
+check_drained() {
+  local busy
+  busy=$(sql "SELECT EXISTS (
+    SELECT 1 FROM market_alert_deliveries WHERE status IN ('sending','unknown')
+    UNION ALL SELECT 1 FROM market_alert_decisions WHERE status='assessing'
+    UNION ALL SELECT 1 FROM runtime_runs WHERE workflow='daily_research_report'
+      AND metadata->>'delivery_status'='sending'
+    UNION ALL SELECT 1 FROM job_runs WHERE status='running')")
+  [[ "$busy" == f ]] || fail "resolve unfinished jobs, payments or deliveries before continuing"
+}
 
-if (( MIN_AVAILABLE_MEMORY_KIB > 0 )); then
-  mem_available_kib="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
-  [[ "$mem_available_kib" -ge "$MIN_AVAILABLE_MEMORY_KIB" ]] || \
-    fail "available memory remained below $((MIN_AVAILABLE_MEMORY_KIB / 1024)) MiB after stopping the application"
+postgres_id=$(container_id postgres)
+check_database
+schema=$(sql 'SELECT version_num FROM alembic_version')
+[[ "$schema" == "$EXPECTED_SCHEMA" ]] || fail "unexpected Alembic revision"
+if [[ "$action" == promote ]]; then
+  [[ "${RELEASE_SHA:-}" =~ ^[a-f0-9]{40}$ ]] || fail "expected a release commit"
+  [[ -x "$DEPLOY_DIR/verify-offsite-backup" ]] || fail "configure the verified off-host copy hook first"
+  docker pull "$NEWS_AGENT_IMAGE"
+  revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$NEWS_AGENT_IMAGE")
+  [[ "$revision" == "$RELEASE_SHA" ]] || fail "image and deployment files differ"
+  bot_id=$(container_id bot)
+  scheduler_id=$(container_id scheduler)
+  if [[ -n "$bot_id" || -n "$scheduler_id" ]]; then
+    [[ -n "$bot_id" && -n "$scheduler_id" ]] || fail "incomplete live application pair"
+    previous=$(docker inspect --format '{{.Config.Image}}' "$bot_id")
+    [[ "$previous" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ &&
+       "$previous" == "$(docker inspect --format '{{.Config.Image}}' "$scheduler_id")" ]] ||
+      fail "previous applications must use one immutable digest"
+    mkdir -p releases
+    saved=$(mktemp -d "$DEPLOY_DIR/releases/release.XXXXXXXX")
+    mkdir "$saved/scripts"
+    cp docker-compose.yml "$saved/"
+    cp scripts/{deploy-production,backup-database}.sh "$saved/scripts/"
+    printf '%s\n' "$previous" > "$saved/image"
+    printf '%s\n' "$EXPECTED_VOLUME" > "$saved/volume"
+    printf '%s\n' "$schema" > "$saved/schema"
+    docker inspect --format '{{.Image}}' "$postgres_id" > "$saved/database-image"
+    sha256sum .env > "$saved/config.sha256"
+    (cd "$saved" && sha256sum docker-compose.yml scripts/*.sh image volume schema database-image config.sha256 > manifest)
+    log "Rollback bundle: ${saved##*/}"
+  fi
+else
+  # The operator has verified compatibility with EXPECTED_SCHEMA. Never run old Alembic.
+  docker image inspect "$NEWS_AGENT_IMAGE" >/dev/null || docker pull "$NEWS_AGENT_IMAGE"
 fi
 
-log "Running database migration once"
-docker compose --profile app run --rm --no-deps migrate
+check_drained
+log "Draining bot and scheduler"
+docker compose --profile app stop --timeout "${DEPLOY_DRAIN_SECONDS:-180}" bot scheduler
+for service in bot scheduler; do
+  running=$(container_id "$service")
+  [[ -z "$running" ]] || fail "$service still running"
+  stopped=$(docker compose --profile app ps -aq "$service")
+  if [[ -n "$stopped" ]]; then
+    code=$(docker inspect --format '{{.State.ExitCode}}' "$stopped")
+    [[ "$code" != 137 ]] || fail "$service was killed during drain"
+  fi
+done
+check_drained
+check_database
+[[ "$(sql 'SELECT version_num FROM alembic_version')" == "$schema" ]] || fail "revision changed during drain"
 
-log "Starting bot and scheduler"
-docker compose --profile app up -d --no-build --no-deps --force-recreate bot scheduler
+if [[ "$action" == promote ]]; then
+  mkdir -p recovery
+  archive=$(DEPLOY_DIR="$DEPLOY_DIR" BACKUP_DIR="$DEPLOY_DIR/recovery" bash "$candidate/scripts/backup-database.sh")
+  sha256sum "$archive" > "$archive.sha256"
+  "$DEPLOY_DIR/verify-offsite-backup" "$archive" "$archive.sha256" "$schema"
+  sha256sum -c "$archive.sha256" >/dev/null
+  log "Final backup verified at $archive"
+fi
+
+if [[ "$candidate" != "$PWD" ]]; then
+  install -m 600 "$candidate/docker-compose.yml" .
+  install -m 700 "$candidate"/scripts/{backup-database,deploy-production}.sh scripts/
+fi
+check_database
+if [[ "$action" == promote ]]; then
+  log "Migrating once"
+  docker compose --profile app run --rm --no-deps migrate
+  heads=$(docker compose --profile app run --rm --no-deps migrate alembic heads)
+  [[ "$heads" == "$(sql 'SELECT version_num FROM alembic_version') (head)" ]] || fail "unexpected schema after migration"
+fi
+
+baseline=$(sql 'SELECT COALESCE(MAX(id),0) FROM job_runs')
+[[ "$baseline" =~ ^[0-9]+$ ]] || fail "invalid scheduler baseline"
+stop_failed_start() {
+  docker compose --profile app stop --timeout "${DEPLOY_DRAIN_SECONDS:-180}" bot scheduler
+}
+trap stop_failed_start EXIT
+docker compose --profile app up -d --no-build --no-deps --pull never --force-recreate bot scheduler
 sleep "$STARTUP_WAIT_SECONDS"
-
-assert_running postgres
-assert_running bot
-assert_running scheduler
-postgres_health="$(docker inspect --format '{{.State.Health.Status}}' "$(container_id postgres)")"
-[[ "$postgres_health" == "healthy" ]] || fail "PostgreSQL is not healthy after rollout"
-assert_expected_image bot
-assert_expected_image scheduler
-
-log "Deployment succeeded: $NEWS_AGENT_IMAGE"
+deadline=$((SECONDS + ${DEPLOY_PROGRESS_TIMEOUT_SECONDS:-480}))
+while true; do
+  check_database
+  for service in bot scheduler; do
+    assert_running "$service"
+    assert_expected_image "$service"
+  done
+  progress=$(sql "SELECT EXISTS (SELECT 1 FROM job_runs WHERE id > $baseline
+    AND job_type IN ('breaking_resources','daily_resources','market_prices')
+    AND status IN ('completed','completed_with_errors') AND completed_at IS NOT NULL)")
+  [[ "$progress" == t ]] && break
+  (( SECONDS < deadline )) || fail "no fresh scheduler progress"
+  sleep 5
+done
+trap - EXIT
+log "$action succeeded: $NEWS_AGENT_IMAGE"
 docker compose --profile app ps

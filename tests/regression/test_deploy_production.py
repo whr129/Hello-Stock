@@ -1,172 +1,142 @@
-from __future__ import annotations
-
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-DEPLOY_SCRIPT = REPOSITORY_ROOT / "scripts" / "deploy-production.sh"
-BACKUP_SCRIPT = REPOSITORY_ROOT / "scripts" / "backup-database.sh"
-IMAGE = "ghcr.io/example/news-agent@sha256:" + ("a" * 64)
+ROOT = Path(__file__).resolve().parents[2]
+IMAGE = "ghcr.io/example/news-agent@sha256:" + "a" * 64
+PREVIOUS = "ghcr.io/example/news-agent@sha256:" + "b" * 64
+
+DOCKER = r"""#!/usr/bin/env bash
+set -eu
+printf '%s\n' "$*" >> "$HOME/commands"
+mode=${MODE:-}
+case "$*" in
+  'info '*) echo '["name=rootless"]';;
+  'image inspect --format '*) echo "$RELEASE_SHA";;
+  *' ps -q '*)
+    service=${*: -1}
+    if [[ $service == postgres || -f $HOME/active ]]; then echo "$service-id"; fi;;
+  *' ps -aq '*) echo stopped;;
+  *'.Config.Image'*)
+    if [[ -f "$HOME/started" ]]; then echo "$NEWS_AGENT_IMAGE"; else echo "$PREVIOUS"; fi;;
+  *'.State.Health'*) echo healthy;;
+  *'.State.ExitCode'*) echo 0;;
+  *'.State.Status'*)
+    if [[ $mode == startup && $* == *scheduler-id ]]; then echo exited; else echo running; fi;;
+  *'.Mounts'*) echo prod-data;;
+  *' stop --timeout '*) rm -f "$HOME/active";;
+  *'pg_dump '*) echo testdump;;
+  *'pg_restore '*)
+    grep -q testdump || exit 4
+    if [[ $mode == backup ]]; then exit 23; fi;;
+  *'SELECT version_num'*) echo 0007;;
+  *'SELECT COALESCE(MAX(id)'*) echo 12;;
+  *'id > 12'*)
+    if [[ $mode == stalled ]]; then echo f; else echo t; fi;;
+  *'market_alert_deliveries'*)
+    if [[ $mode == busy ]]; then echo t; else echo f; fi;;
+  *'migrate alembic heads') echo '0007 (head)';;
+  *'run --rm --no-deps migrate')
+    if [[ $mode == migration ]]; then exit 42; fi;;
+  *' up -d '*)
+    touch "$HOME/active" "$HOME/started"
+    echo "$NEWS_AGENT_IMAGE" > "$HOME/image";;
+esac
+"""
 
 
 @pytest.fixture
-def deployment(tmp_path: Path) -> tuple[Path, dict[str, str]]:
-    deploy_dir = tmp_path / "news-agent"
-    scripts_dir = deploy_dir / "scripts"
-    scripts_dir.mkdir(parents=True)
-    (deploy_dir / "docker-compose.yml").write_text("services: {}\n")
-    (scripts_dir / "backup-database.sh").write_text(BACKUP_SCRIPT.read_text())
-    env_file = deploy_dir / ".env"
-    env_file.write_text(
-        "TELEGRAM_BOT_TOKEN=test-token\n"
-        "OPENAI_API_KEY=test-key\n"
-        "POSTGRES_PASSWORD=test-password\n"
-    )
-    env_file.chmod(0o600)
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake_docker = bin_dir / "docker"
-    fake_docker.write_text(
-        """#!/usr/bin/env bash
-set -eu
-printf '%s\\n' "$*" >> "$FAKE_DOCKER_LOG"
-
-if [[ "$*" == "compose version" ]]; then
-  exit 0
-fi
-if [[ "$*" == *" run --rm --no-deps migrate"* ]] &&
-  [[ "${FAKE_DOCKER_MODE:-}" == "migration-failure" ]]; then
-  exit 42
-fi
-if [[ "$*" == *" up "* ]] && [[ "$*" == *" bot scheduler"* ]]; then
-  touch "$FAKE_DOCKER_STATE/started"
-  exit 0
-fi
-if [[ "$*" == *" ps -q "* ]]; then
-  service="${*: -1}"
-  if [[ "$service" == "postgres" ]]; then
-    printf 'postgres-id\\n'
-  elif [[ "${FAKE_EXISTING_APPS:-0}" == "1" ]] || [[ -f "$FAKE_DOCKER_STATE/started" ]]; then
-    printf '%s-id\\n' "$service"
-  fi
-  exit 0
-fi
-if [[ "$1" == "inspect" ]]; then
-  id="${*: -1}"
-  if [[ "$*" == *".Config.Image"* ]]; then
-    printf '%s\\n' "$NEWS_AGENT_IMAGE"
-  elif [[ "$*" == *".State.Health"* ]]; then
-    printf 'healthy\\n'
-  elif [[ "${FAKE_DOCKER_MODE:-}" == "startup-failure" ]] && [[ "$id" == "scheduler-id" ]]; then
-    printf 'exited\\n'
-  else
-    printf 'running\\n'
-  fi
-  exit 0
-fi
-if [[ "$*" == *" exec -T postgres "* ]]; then
-  printf 'non-empty-backup'
-  exit 0
-fi
-exit 0
-"""
-    )
-    fake_docker.chmod(0o755)
-
-    state_dir = tmp_path / "state"
-    state_dir.mkdir()
-    environment = os.environ.copy()
-    environment.update(
-        {
-            "PATH": f"{bin_dir}:{environment['PATH']}",
-            "HOME": str(tmp_path),
-            "DEPLOY_DIR": str(deploy_dir),
-            "NEWS_AGENT_IMAGE": IMAGE,
-            "DEPLOY_MIN_TOTAL_MEMORY_KIB": "0",
-            "DEPLOY_MIN_AVAILABLE_MEMORY_KIB": "0",
-            "DEPLOY_MIN_FREE_DISK_KIB": "0",
-            "DEPLOY_STARTUP_WAIT_SECONDS": "0",
-            "FAKE_DOCKER_LOG": str(tmp_path / "docker.log"),
-            "FAKE_DOCKER_STATE": str(state_dir),
-        }
-    )
-    return deploy_dir, environment
+def deployment(tmp_path: Path, monkeypatch):
+    root = tmp_path / "news-agent"
+    root.mkdir()
+    for directory in (root, tmp_path / "candidate"):
+        (directory / "scripts").mkdir(parents=True)
+        (directory / "docker-compose.yml").write_text(directory.name)
+        for script in ("backup-database.sh", "deploy-production.sh"):
+            shutil.copy(ROOT / "scripts" / script, directory / "scripts")
+    env = root / ".env"
+    env.write_text("TELEGRAM_BOT_TOKEN=x\nOPENAI_API_KEY=x\nPOSTGRES_PASSWORD=x\n")
+    env.chmod(0o600)
+    for path, script in [
+        (tmp_path / "docker", DOCKER),
+        (tmp_path / "flock", '#!/bin/sh\n[ "$MODE" != lock ]\n'),
+        (root / "verify-offsite-backup", '#!/bin/sh\n[ "$MODE" != mirror ] && test -s "$1"\n'),
+    ]:
+        path.write_text(script)
+        path.chmod(0o700)
+    for key, value in {
+        "HOME": str(tmp_path), "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "NEWS_AGENT_IMAGE": IMAGE, "PREVIOUS": PREVIOUS,
+        "EXPECTED_VOLUME": "prod-data", "EXPECTED_SCHEMA": "0007", "RELEASE_SHA": "a" * 40,
+        "DEPLOY_MIN_TOTAL_MEMORY_KIB": "0", "DEPLOY_MIN_AVAILABLE_MEMORY_KIB": "0",
+        "DEPLOY_MIN_FREE_DISK_KIB": "0", "DEPLOY_STARTUP_WAIT_SECONDS": "0",
+        "DEPLOY_PROGRESS_TIMEOUT_SECONDS": "0",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("DEPLOY_DIR", raising=False)
+    (tmp_path / "active").touch()
+    return tmp_path
 
 
-def run_deployment(environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def run(path, *args, mode=""):
     return subprocess.run(
-        ["bash", str(DEPLOY_SCRIPT)],
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
+        ["bash", str(path / "candidate/scripts/deploy-production.sh"), *(args or ["promote"])],
+        env={**os.environ, "MODE": mode}, cwd=path, capture_output=True, text=True,
     )
 
 
-@pytest.mark.parametrize("existing_apps", ["0", "1"])
-def test_first_and_normal_deployment_succeed(
-    deployment: tuple[Path, dict[str, str]], existing_apps: str
-) -> None:
-    deploy_dir, environment = deployment
-    environment["FAKE_EXISTING_APPS"] = existing_apps
-
-    result = run_deployment(environment)
-
+def test_drains_before_verified_backup_and_can_resume_old_image(deployment):
+    path = deployment
+    result = run(path)
     assert result.returncode == 0, result.stderr
-    backups = list((deploy_dir / "backups").glob("news_agent_*.dump"))
-    assert len(backups) == 1
-    assert backups[0].read_bytes() == b"non-empty-backup"
-    docker_log = Path(environment["FAKE_DOCKER_LOG"]).read_text()
-    assert "run --rm --no-deps migrate" in docker_log
-    assert "up -d --no-build --no-deps --force-recreate bot scheduler" in docker_log
-    assert ("stop --timeout 30 bot" in docker_log) is (existing_apps == "1")
+    calls = path / "commands"
+    log = calls.read_text()
+    assert log.index("stop --timeout") < log.index("pg_dump") < log.index("pg_restore")
+    assert log.index("pg_restore") < log.index("run --rm --no-deps migrate") < log.index(" up -d ")
+    assert "pull postgres" not in log and "up -d --no-build postgres" not in log
+    assert (path / "image").read_text().strip() == IMAGE
+    root = path / "news-agent"
+    bundle, = (root / "releases").glob("release.*")
+    assert not (bundle / ".env").exists()
+    calls.write_text("")
+    result = run(path, "rollback", bundle.name)
+    assert result.returncode == 0, result.stderr
+    assert " migrate" not in calls.read_text() and "pg_dump" not in calls.read_text()
+    assert (root / "docker-compose.yml").read_text() == "news-agent"
+    assert (path / "image").read_text().strip() == PREVIOUS
 
 
-def test_missing_environment_file_fails(deployment: tuple[Path, dict[str, str]]) -> None:
-    deploy_dir, environment = deployment
-    (deploy_dir / ".env").unlink()
-
-    result = run_deployment(environment)
-
-    assert result.returncode != 0
-    assert ".env is missing" in result.stderr
-
-
-def test_insufficient_disk_fails(deployment: tuple[Path, dict[str, str]]) -> None:
-    _, environment = deployment
-    environment["DEPLOY_MIN_FREE_DISK_KIB"] = "999999999999"
-
-    result = run_deployment(environment)
-
-    assert result.returncode != 0
-    assert "at least" in result.stderr
-    assert "GiB is required" in result.stderr
+@pytest.mark.parametrize("mode", ["lock", "busy", "volume", "schema", "disk", "env"])
+def test_preflight_failure_leaves_writers_alone(deployment, monkeypatch, mode):
+    if mode == "env":
+        (deployment / "news-agent/.env").unlink()
+    if mode == "disk":
+        monkeypatch.setenv("DEPLOY_MIN_FREE_DISK_KIB", "999999999999")
+    if mode in {"schema", "volume"}:
+        monkeypatch.setenv("EXPECTED_" + mode.upper(), "wrong")
+    assert run(deployment, mode=mode).returncode
+    assert (deployment / "active").exists()
 
 
-def test_failed_migration_keeps_app_stopped(deployment: tuple[Path, dict[str, str]]) -> None:
-    _, environment = deployment
-    environment["FAKE_EXISTING_APPS"] = "1"
-    environment["FAKE_DOCKER_MODE"] = "migration-failure"
+@pytest.mark.parametrize("mode", ["backup", "mirror", "migration", "startup", "stalled"])
+def test_failed_cutover_stops_at_the_failed_stage(deployment, mode):
+    result = run(deployment, mode=mode)
+    assert result.returncode
+    log = (deployment / "commands").read_text()
+    assert not (deployment / "active").exists()
+    assert ("run --rm --no-deps migrate" in log) == (mode not in {"backup", "mirror"})
+    assert (" up -d " in log) == (mode in {"startup", "stalled"})
+    if mode == "backup":
+        assert not list((deployment / "news-agent/recovery").iterdir())
+    if mode == "migration":
+        assert result.returncode == 42
 
-    result = run_deployment(environment)
 
-    assert result.returncode == 42
-    docker_log = Path(environment["FAKE_DOCKER_LOG"]).read_text()
-    assert "stop --timeout 30 bot" in docker_log
-    assert "force-recreate bot scheduler" not in docker_log
-
-
-def test_failed_container_startup_fails_rollout(
-    deployment: tuple[Path, dict[str, str]],
-) -> None:
-    _, environment = deployment
-    environment["FAKE_DOCKER_MODE"] = "startup-failure"
-
-    result = run_deployment(environment)
-
-    assert result.returncode != 0
-    assert "scheduler is exited" in result.stderr
+def test_bootstrap_requires_prepared_database_without_a_previous_pair(deployment):
+    (deployment / "active").unlink()
+    result = run(deployment)
+    assert result.returncode == 0, result.stderr
+    assert not (deployment / "news-agent/releases").exists()

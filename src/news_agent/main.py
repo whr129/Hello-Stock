@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import signal
+import sys
 
 from telegram.ext import Application
 
@@ -30,8 +32,12 @@ async def run_bot() -> None:
     await application.initialize()
     await application.start()
     await application.updater.start_polling()
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    if sys.platform != "win32":
+        loop.add_signal_handler(signal.SIGTERM, stop.set)
     try:
-        await asyncio.Event().wait()
+        await stop.wait()
     finally:
         await application.updater.stop()
         await application.stop()

@@ -35,11 +35,11 @@
       <p>Keep the existing VPS, Compose project and PostgreSQL volume. Expand the schema before changing readers. Compare results privately and switch only one sender on a new report date.</p>
     </div>
     <section id="deploy">
-      <div class="label">Production migration</div>
+      <div class="label">Production migration · v1 baseline and planned changes</div>
       <h2>Upgrade in place, one release at a time</h2>
       <p class="lead">Use the existing rootless Docker Compose stack. Rehearse on an isolated copy first. Plan a short maintenance window for the schema change, then backfill in small batches after service resumes. Measure downtime in rehearsal before committing to a window.</p>
       <div class="callout warn">
-        <p><strong>First change to make</strong> &nbsp; Put production promotion under explicit control before merging a schema change. The current workflow deploys successful builds on <code>main</code>, including a manual run on that ref. A <code>v*</code> tag publishes an image without starting the production job.</p>
+        <p><strong>First change to make</strong> &nbsp; Put production promotion under explicit control before merging a schema change. The v1 workflow deployed successful builds on <code>main</code>. PR 1 separates publishing and manual promotion. See the <a href="../docs/ci-cd.md">current operating procedure</a>. A <code>v*</code> tag publishes an image without starting the production job.</p>
         <p><strong>First change to avoid</strong> &nbsp; Never run a second copy of the production bot or scheduler for a side-by-side test. Use recorded inputs, a fake sender and a separate database.</p>
       </div>
       <p class="note">Reviewed <code>cdade08</code>, merged in <a href="https://github.com/whr129/Hello-Stock/pull/23">PR #23</a>. The <a href="https://github.com/whr129/Hello-Stock/actions/runs/51176421881">merge workflow</a> recorded a successful deployment. Local Alembic head is <code>0007_market_alerts</code>. Verify the current VPS image, schema and service settings on release day.</p>
