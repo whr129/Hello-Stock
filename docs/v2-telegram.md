@@ -2,7 +2,10 @@
 
 `V2_TELEGRAM_ENABLED` and `V2_REPORTS_ENABLED` default off. Interactive v2 reads
 require the configured private daily-report or alert chat and a matching Telegram
-user ID. Existing commands and unrelated conversation retain their original routes.
+user ID. With both switches enabled, `/research`, `/candidates` and
+`/researchstatus` read completed changes. `/signals MU` and `/research MU`
+read the same stored timeline as `/timeline MU`. Administrative commands and
+general conversation keep their own routes.
 
 - `/changes` renders industry → company → attributed event from a completed run.
 - `/timeline MU NVDA` accepts up to three tickers and pins one run for the response.

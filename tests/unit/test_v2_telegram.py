@@ -132,3 +132,18 @@ async def test_followup_reads_only_the_confirmed_chunk_and_revision(monkeypatch)
         "get_event_evidence",
         {"run_id": 81, "event_id": 7, "revision": 2},
     )
+
+
+async def test_cutover_reuses_public_reads_for_old_research_commands(monkeypatch):
+    update, context = update_context()
+    context.application.bot_data["settings"].v2_reports_enabled = True
+    query = AsyncMock(return_value={"status": "unavailable", "items": []})
+    monkeypatch.setattr("news_agent.v2.telegram.query_view", query)
+    for text in ("/research", "/candidates", "/researchstatus", "/signals MU", "/research MU"):
+        update.message.text = text
+        assert await handle_v2(update, context)
+        expected = "get_company_timeline" if text.endswith(" MU") else "get_market_changes"
+        assert query.await_args.args[2] == expected
+    update.message.text = "/sourcehealth"
+    assert not await handle_v2(update, context)
+    assert "Coverage cannot be inferred" in render_changes({"status": "unavailable"})["text"]

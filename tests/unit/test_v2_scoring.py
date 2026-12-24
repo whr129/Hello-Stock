@@ -209,3 +209,23 @@ async def test_queued_alert_is_checked_again_after_source_revocation(monkeypatch
     assert await service._approved_queue(session, [record], NOW)
     source.enabled = False
     assert not await service._approved_queue(session, [record], NOW)
+
+
+def test_unassessed_direct_events_remain_visible_without_breadth_or_materiality():
+    members = [{"issuer_id": str(i), "industry": "chips"} for i in range(6)]
+    event = {
+        "event_id": 7,
+        "issuer_ids": ["0"],
+        "materiality": None,
+        "status": "active",
+        "independent_sources": 1,
+        "known_timestamp": 1,
+    }
+    companies, industries = aggregate_companies(members, [event], checked_ids=set("012345"))
+    assert companies[0]["event_ids"] == [7]
+    assert companies[0]["materiality"] is None
+    assert not companies[0]["checked"]
+    assert industries[0]["companies"] == [companies[0]]
+    assert industries[0]["breadth"] is None
+    assert industries[0]["highest_materiality"] is None
+    assert industries[0]["affected"] == 0

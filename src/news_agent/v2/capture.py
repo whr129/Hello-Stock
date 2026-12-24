@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import func, select
 
 from news_agent.ingestion.dedupe import content_hash
-from news_agent.storage.models import Article, Source
+from news_agent.storage.models import Article, ArticleEmbedding, Source
 from news_agent.v2.models import (
     EventEvidence,
     EventIssuer,
@@ -133,6 +133,19 @@ async def capture_item(
     )
     if prior is not None and prior.fingerprint == digest:
         return prior
+    if prior is not None and prior.metadata_json.get("historical_partial"):
+        imported_digest = content_hash(
+            title,
+            text,
+            str(published_at),
+            json.dumps(
+                {**safe_metadata, "historical_partial": True, "partial_history": True},
+                sort_keys=True,
+                default=str,
+            ),
+        )
+        if prior.fingerprint == imported_digest:
+            return prior
     observation = MarketObservation(
         source_id=source.id,
         source_identity=identity,
@@ -156,7 +169,7 @@ async def capture_item(
     )
     session.add(observation)
     await session.flush()
-    if not eligible:
+    if not eligible or historical:
         return observation
     previous_event = None
     if prior is not None:
@@ -284,7 +297,7 @@ async def capture_article(session, article: Article, source: Source, **kwargs):
     )
 
 
-async def backfill_batch(session, *, limit: int = 250) -> dict:
+async def backfill_batch(session, *, limit: int = 250, embedding_model: str | None = None) -> dict:
     if not 1 <= limit <= 1000:
         raise ValueError("batch size must be between 1 and 1000")
     await _lock(session, "backfill:articles")
@@ -310,18 +323,54 @@ async def backfill_batch(session, *, limit: int = 250) -> dict:
             .limit(limit)
         )
     )
-    saved = skipped = 0
+    vectors = {}
+    if embedding_model and articles:
+        from news_agent.v2.discovery import valid_embedding
+
+        revisions = {article.id: article.revision for article in articles}
+        embeddings = await session.scalars(
+            select(ArticleEmbedding)
+            .where(
+                ArticleEmbedding.article_id.in_(revisions),
+                ArticleEmbedding.embedding_model == embedding_model,
+            )
+            .distinct(ArticleEmbedding.article_id)
+            .order_by(ArticleEmbedding.article_id, ArticleEmbedding.id.desc())
+        )
+        for row in embeddings:
+            if (
+                row.article_id not in vectors
+                and (row.chunk_metadata or {}).get("article_revision") == revisions[row.article_id]
+                and valid_embedding(row.embedding)
+            ):
+                vectors[row.article_id] = row.embedding
+    saved = skipped = reused_vectors = 0
     for article in articles:
         source = await session.get(Source, article.source_id) if article.source_id else None
-        if source and await capture_article(session, article, source, historical=True):
+        observation = (
+            await capture_article(session, article, source, historical=True) if source else None
+        )
+        if observation:
             saved += 1
+            if (
+                observation.embedding is None
+                and article.id in vectors
+                and observation.article_revision == article.revision
+            ):
+                observation.embedding = vectors[article.id]
+                observation.embedding_model = embedding_model
+                observation.metadata_json = {
+                    **observation.metadata_json,
+                    "embedding_at": datetime.now(UTC).isoformat(),
+                }
+                reused_vectors += 1
         else:
             skipped += 1
         progress["last_id"] = article.id
     progress["complete"] = len(articles) < limit or progress["last_id"] >= progress["high_water"]
     cursor.cursor, cursor.updated_at = progress, datetime.now(UTC)
     await session.flush()
-    return {**progress, "saved": saved, "skipped": skipped}
+    return {**progress, "saved": saved, "skipped": skipped, "reused_vectors": reused_vectors}
 
 
 async def _main(batch_size: int):
@@ -334,7 +383,9 @@ async def _main(batch_size: int):
     factory = create_session_factory(settings)
     try:
         async with factory() as session:
-            result = await backfill_batch(session, limit=batch_size)
+            result = await backfill_batch(
+                session, limit=batch_size, embedding_model=settings.embedding_model
+            )
             await session.commit()
         print(result)
     finally:

@@ -38,6 +38,9 @@ true. Progress and observations commit together. Existing captured items are reu
 missing sources/private rows are skipped. Only recoverable current article revisions are
 backfilled; lost revisions are never reconstructed. Historical observation time is the
 backfill time, so historical queries cannot see knowledge recovered later.
+Imports create evidence only. A matching article revision and model can reuse a
+valid stored vector. Unchanged repolls do not create events. Live corrections
+can produce new events. Scoring and publication exclude historical imports.
 
 ## Discovery and search
 

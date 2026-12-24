@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -17,7 +18,10 @@ from news_agent.settings import Settings
 
 
 @pytest.mark.asyncio
-async def test_normalize_dedupe_saves_only_market_impact_articles(monkeypatch) -> None:
+@pytest.mark.parametrize("scheduled_capture", [False, True])
+async def test_normalize_dedupe_saves_only_market_impact_articles(
+    monkeypatch, scheduled_capture,
+) -> None:
     upserted_titles: list[str] = []
 
     class FakeArticleRepository:
@@ -72,6 +76,22 @@ async def test_normalize_dedupe_saves_only_market_impact_articles(monkeypatch) -
         }
     )
 
+    capture = AsyncMock()
+    uncertain = AsyncMock()
+    if scheduled_capture:
+        node.settings = Settings(
+            _env_file=None, openai_api_key="", v2_reports_enabled=True,
+            change_capture_enabled=True,
+        )
+        classifier = node.market_impact_classifier
+        classifier.classify_deterministic = Mock(
+            side_effect=lambda **kwargs: _FakeDecision(classifier.decisions[kwargs["title"]]),
+        )
+        classifier.classify = AsyncMock(side_effect=AssertionError("paid classifier called"))
+        monkeypatch.setattr("news_agent.v2.capture.capture_article", capture)
+        monkeypatch.setattr("news_agent.v2.capture.capture_uncertain", uncertain)
+        monkeypatch.setattr(_FakeSession, "get", AsyncMock(return_value=object()), raising=False)
+
     result = await node.normalize_dedupe(
         {
             "due_tickers": ["AAPL"],
@@ -100,9 +120,15 @@ async def test_normalize_dedupe_saves_only_market_impact_articles(monkeypatch) -
                 },
             ],
             "market_snapshots": [],
-            "metadata": {},
+            "metadata": {"scheduled": scheduled_capture},
         }
     )
+
+    if scheduled_capture:
+        classifier.classify.assert_not_awaited()
+        assert classifier.classify_deterministic.call_count == 2
+        capture.assert_awaited_once()
+        uncertain.assert_awaited_once()
 
     assert upserted_titles == ["Earnings beat sends shares higher"]
     assert result["metadata"]["saved_article_count"] == 1

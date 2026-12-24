@@ -1,7 +1,7 @@
 from langgraph.graph import END, StateGraph
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from news_agent.graph.nodes import SchedulerNodes
+from news_agent.graph.nodes import SchedulerNodes, scheduled_capture_only
 from news_agent.graph.state import SchedulerState
 from news_agent.settings import Settings
 
@@ -32,7 +32,13 @@ def build_scheduler_graph(session_factory: async_sessionmaker, settings: Setting
     graph.set_entry_point("load_due_sources")
     graph.add_edge("load_due_sources", "fetch_parallel")
     graph.add_edge("fetch_parallel", "normalize_dedupe")
-    graph.add_edge("normalize_dedupe", "embed_store")
+    graph.add_conditional_edges(
+        "normalize_dedupe",
+        lambda state: (
+            "retry_or_recover" if scheduled_capture_only(settings, state) else "embed_store"
+        ),
+        ["retry_or_recover", "embed_store"],
+    )
     graph.add_edge("embed_store", "precompute_summaries")
     graph.add_edge("precompute_summaries", "extract_mentions")
     graph.add_edge("extract_mentions", "sector_enrichment")

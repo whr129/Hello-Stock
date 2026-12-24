@@ -60,3 +60,95 @@ async def test_corrections_idempotency_and_as_of_retrieval(sessions):  # noqa: F
         )
         assert events[0].revision == 2
         assert (await session.get(MarketObservation, first.id)).fingerprint != second.fingerprint
+
+
+@pytest.mark.asyncio
+async def test_backfill_preserves_missing_dates_and_reuses_only_current_compatible_vectors(
+    sessions,  # noqa: F811
+):  # noqa: F811
+    from sqlalchemy import func
+
+    from news_agent.storage.models import Article, ArticleEmbedding
+    from news_agent.v2.capture import backfill_batch, capture_article
+    from news_agent.v2.models import SourceCursor
+
+    now = datetime.now(UTC)
+    key = uuid4().hex
+    async with sessions.begin() as session:
+        source = Source(
+            name=key,
+            url=f"https://example.com/{key}/feed",
+            external_account="",
+            fetch_mode="poll",
+            provider="rss",
+            enabled=True,
+        )
+        session.add(source)
+        await session.flush()
+        first_id = (await session.scalar(select(func.max(Article.id)))) or 0
+        articles = []
+        for i in range(3):
+            article = Article(
+                source_id=source.id,
+                url=f"https://example.com/{key}/{i}",
+                title=f"Synthetic historical {key} {i}",
+                extracted_text="evidence",
+                content_hash=f"{key}{i}",
+                category="markets",
+                revision=2,
+                published_at=None if i == 0 else now,
+            )
+            session.add(article)
+            articles.append(article)
+        await session.flush()
+        cursor = await session.get(SourceCursor, "backfill:articles")
+        if cursor is None:
+            cursor = SourceCursor(source_identity="backfill:articles")
+            session.add(cursor)
+        cursor.cursor = {"last_id": first_id, "high_water": articles[-1].id}
+        for i, article in enumerate(articles):
+            session.add(
+                ArticleEmbedding(
+                    article_id=article.id,
+                    embedding=[1.0] * 1536,
+                    embedding_model="same" if i < 2 else "different",
+                    chunk_metadata={"article_revision": 2 if i != 1 else 1},
+                )
+            )
+        await session.flush()
+        before = await session.scalar(select(func.count()).select_from(EventRevision))
+        result = await backfill_batch(session, embedding_model="same", limit=3)
+        assert result["saved"] == 3 and result["reused_vectors"] == 1
+        assert await session.scalar(select(func.count()).select_from(EventRevision)) == before
+        observations = list(
+            await session.scalars(
+                select(MarketObservation)
+                .where(MarketObservation.source_id == source.id)
+                .order_by(MarketObservation.id)
+            )
+        )
+        assert observations[0].published_at is None
+        assert not observations[0].eligible
+        assert observations[0].embedding_model == "same"
+        assert all(row.embedding is None for row in observations[1:])
+        assert all(row.metadata_json["historical_partial"] for row in observations)
+        assert (await backfill_batch(session, embedding_model="same", limit=3))["saved"] == 0
+        unchanged = await capture_article(session, articles[1], source)
+        assert unchanged.id == observations[1].id
+        assert await session.scalar(select(func.count()).select_from(EventRevision)) == before
+        corrected = await capture_item(
+            session,
+            source,
+            url=articles[1].url,
+            title="A live correction " + key,
+            text="new facts",
+            published_at=now,
+            metadata={},
+            observed_at=now + timedelta(seconds=1),
+        )
+        event = await session.scalar(
+            select(EventRevision)
+            .join(EventEvidence)
+            .where(EventEvidence.observation_id == corrected.id)
+        )
+        assert event and not event.payload["historical_partial"]

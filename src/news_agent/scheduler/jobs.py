@@ -21,11 +21,15 @@ logger = logging.getLogger(__name__)
 
 
 async def run_scheduler_once(
-    session_factory: async_sessionmaker, settings: Settings, job_type: str = "manual"
+    session_factory: async_sessionmaker, settings: Settings, job_type: str = "manual",
+    *, scheduled: bool = False,
 ) -> dict:
     graph = build_scheduler_graph(session_factory, settings)
     logger.info("scheduler run starting", extra={"job_type": job_type})
-    result = await graph.ainvoke({"job_type": job_type, "errors": [], "metadata": {}})
+    result = await graph.ainvoke({
+        "job_type": job_type, "errors": [],
+        "metadata": {"scheduled": True} if scheduled else {},
+    })
     logger.info(
         "scheduler run completed",
         extra={

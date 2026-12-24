@@ -7,6 +7,7 @@ time-sensitive alerts. Its reports are informational and do not recommend trades
 
 **[Architecture walkthrough](reports/hello-stock-architecture.html)** ·
 [V2 design](reports/hello-stock-option-b-plan.html) ·
+[V1 archive and migration](docs/v1-archive.md) ·
 [System design](docs/architecture.md) · [Telegram commands](#telegram-commands) ·
 [Deployment](docs/ci-cd.md)
 
