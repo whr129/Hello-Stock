@@ -60,6 +60,22 @@ services:
     mem_limit: ${MIGRATE_MEMORY_LIMIT:-512m}
     pids_limit: ${MIGRATE_PIDS_LIMIT:-128}
 
+  research-mcp:
+    <<: *service-defaults
+    image: ${NEWS_AGENT_IMAGE:-news-agent:local}
+    command: ["python", "-m", "news_agent.v2.mcp_server"]
+    env_file:
+      - path: .env.mcp
+        required: false
+    environment:
+      V2_MCP_CONTAINER: "1"
+    ports: ["127.0.0.1:8000:8000"]
+    networks: [default, database]
+    profiles: ["research"]
+    restart: unless-stopped
+    mem_limit: 384m
+    pids_limit: 96
+
   bot:
     <<: *service-defaults
     build:
@@ -70,6 +86,7 @@ services:
       - path: .env
         required: false
     environment:
+      V2_MCP_URL: http://research-mcp:8000/mcp
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-news_agent}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-news_agent}
     depends_on:
       migrate:

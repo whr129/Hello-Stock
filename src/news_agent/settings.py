@@ -57,6 +57,10 @@ class Settings(BaseSettings):
         default=SecretStr(""), alias="OPENROUTER_API_KEY", repr=False
     )
     harness_config_file: str = Field(default="", alias="HARNESS_CONFIG_FILE")
+    v2_mcp_token: SecretStr = Field(default=SecretStr(""), alias="V2_MCP_TOKEN")
+    v2_mcp_url: Literal["http://127.0.0.1:8000/mcp", "http://research-mcp:8000/mcp"] = Field(
+        default="http://127.0.0.1:8000/mcp", alias="V2_MCP_URL"
+    )
     change_capture_enabled: bool = Field(default=False, alias="CHANGE_CAPTURE_ENABLED")
     theme_discovery_mode: Literal["off", "observe", "publish"] = Field(
         default="off", alias="THEME_DISCOVERY_MODE"

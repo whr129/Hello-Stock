@@ -91,10 +91,14 @@ class DailyResearchReportService:
                 chunks = split_telegram_message(metadata["text"])
                 async with Bot(token=self.settings.telegram_bot_token) as bot:
                     for index in range(metadata["chunks_sent"], len(chunks)):
-                        await bot.send_message(
+                        receipt = await bot.send_message(
                             chat_id=metadata["target_chat_id"], text=chunks[index]
                         )
-                        metadata["chunks_sent"] = index + 1
+                        message_id = getattr(receipt, "message_id", None)
+                        ids = list(metadata.get("message_ids", []))
+                        ids.extend([None] * (index - len(ids)))
+                        ids.append(message_id if isinstance(message_id, int) else None)
+                        metadata.update(chunks_sent=index + 1, message_ids=ids)
                         await repository.update_metadata(run_id, metadata)
                         await session.commit()
             except Exception as exc:

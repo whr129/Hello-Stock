@@ -26,6 +26,8 @@ async def run_bot() -> None:
 
     application = Application.builder().token(settings.telegram_bot_token).build()
     application.bot_data["chat_graph"] = chat_graph
+    application.bot_data["settings"] = settings
+    application.bot_data["session_factory"] = session_factory
     register_handlers(application)
 
     logger.info("starting news agent bot")
