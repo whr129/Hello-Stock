@@ -104,7 +104,12 @@ class MarketAlertDispatcher:
                             await session.commit()
                         request_started = False
                     else:
-                        delivered += int(await self._finish(item, "delivered"))
+                        confirmed = await self._finish(item, "delivered")
+                        delivered += int(confirmed)
+                        if confirmed and getattr(self.settings, "v2_feedback_enabled", False):
+                            from news_agent.v2.feedback import attach_feedback
+
+                            await attach_feedback(bot, self.session_factory, item.id)
             except RetryAfter as error:
                 delay = error.retry_after
                 seconds = delay.total_seconds() if isinstance(delay, timedelta) else delay

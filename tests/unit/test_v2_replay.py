@@ -167,8 +167,13 @@ def test_shadow_rules_and_verified_feedback_stay_private_and_do_not_promote():
             },
         },
         "events": [
-            base | {"event_key": "first"},
-            base | {"event_key": "second", "decision_at": "2026-01-01T20:15:00Z"},
+            base | {"event_key": "first", "thin_industry": True, "useful": False},
+            base
+            | {
+                "event_key": "second",
+                "outside_universe": True,
+                "decision_at": "2026-01-01T20:15:00Z",
+            },
         ],
         "deliveries": [delivery],
         "feedback": [feedback, feedback | {"chat_id": 30}],
@@ -180,6 +185,8 @@ def test_shadow_rules_and_verified_feedback_stay_private_and_do_not_promote():
     assert result["policies"]["current"]["would_alert_count"] == 0
     assert result["policies"]["proposed"]["would_alert_count"] == 1
     assert result["policies"]["proposed"]["decisions"][1]["reason"] == "issuer_cooldown"
+    assert result["policies"]["proposed"]["critical_outside_misses"] == ["second"]
+    assert result["policies"]["proposed"]["thin_industry_irrelevant"] == ["first"]
     assert result["post_launch"]["responded"] == 1
     assert result["post_launch"]["rejected_feedback"] == 1
     assert result["pilot"]["useful_fraction_of_responses"] is None

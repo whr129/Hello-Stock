@@ -57,6 +57,7 @@ class Settings(BaseSettings):
         default=SecretStr(""), alias="OPENROUTER_API_KEY", repr=False
     )
     harness_config_file: str = Field(default="", alias="HARNESS_CONFIG_FILE")
+    v2_feedback_enabled: bool = Field(default=False, alias="V2_FEEDBACK_ENABLED")
     v2_telegram_enabled: bool = Field(default=False, alias="V2_TELEGRAM_ENABLED")
     v2_reports_enabled: bool = Field(default=False, alias="V2_REPORTS_ENABLED")
     v2_mcp_token: SecretStr = Field(default=SecretStr(""), alias="V2_MCP_TOKEN")

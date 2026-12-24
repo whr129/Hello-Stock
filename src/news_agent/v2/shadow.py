@@ -102,15 +102,28 @@ def compare_policies(data: dict[str, Any]) -> dict[str, Any]:
             )
         labeled = {e["event_key"]: e for e in events if type(e.get("critical")) is bool}
         critical = {key for key, e in labeled.items() if e["critical"]}
-        useful = [
-            e["useful"]
-            for key, e in labeled.items()
-            if key in selected and type(e.get("useful")) is bool
-        ]
+        selected_labels = {
+            e["event_key"]: e
+            for e in events
+            if e["event_key"] in selected and type(e.get("useful")) is bool
+        }
+        useful = [e["useful"] for e in selected_labels.values()]
+        outside = {key for key in critical if labeled[key].get("outside_universe") is True}
+        thin = {
+            key: event
+            for key, event in selected_labels.items()
+            if event.get("thin_industry") is True
+        }
         outcomes[name] = {
             "would_alert_count": len(selected),
             "decisions": decisions,
             "critical_misses": sorted(critical - selected) if labeled else None,
+            "critical_outside_misses": sorted(outside - selected) if outside else None,
+            "thin_industry_irrelevant": sorted(
+                key for key, event in thin.items() if not event["useful"]
+            )
+            if thin
+            else None,
             "labeled_useful_fraction": sum(useful) / len(useful) if useful else None,
         }
     return {

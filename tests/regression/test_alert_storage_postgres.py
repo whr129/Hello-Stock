@@ -83,7 +83,7 @@ async def sessions():
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "TRUNCATE market_sentiment_snapshots, market_alert_deliveries, "
+                "TRUNCATE alert_feedback, market_sentiment_snapshots, market_alert_deliveries, "
                 "market_alert_decisions, market_alert_events, market_alert_budgets RESTART IDENTITY"
             )
         )
