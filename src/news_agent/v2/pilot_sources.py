@@ -1,4 +1,4 @@
-"""Probe free primary sources without recording events, contacting models or sending alerts."""
+"""Probe free public sources without recording events, contacting models or sending alerts."""
 
 import argparse
 import json
@@ -6,6 +6,7 @@ import re
 from calendar import timegm
 from datetime import UTC, datetime
 from html import unescape
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -15,13 +16,26 @@ from zoneinfo import ZoneInfo
 import feedparser
 
 HALTS = "https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts"
+GAL = "https://data.gdeltproject.org/gdeltv3/gal/feed.rss"
+# These IR sites publish the same RSS format with a separate page per release.
+PRESS_ROOMS = {
+    "AMD": ("ir.amd.com", "0000002488"),
+    "INTC": ("www.intc.com", "0000050863"),
+    "INTU": ("investors.intuit.com", "0000896878"),
+    "KLAC": ("ir.kla.com", "0000319201"),
+    "MCHP": ("ir.microchip.com", "0000827054"),
+    "MRVL": ("investor.marvell.com", "0001835632"),
+    "TER": ("investors.teradyne.com", "0000097210"),
+}
 # Feed, permitted article path, stable issuer identifier. A source proves only its own issuer.
 RELEASES = {
-    "AMD": (
-        "https://ir.amd.com/news-events/press-releases/rss",
+    ticker: (
+        f"https://{host}/news-events/press-releases/rss",
         "/news-events/press-releases/detail/",
-        "sec-cik-0000002488",
-    ),
+        f"sec-cik-{cik}",
+    )
+    for ticker, (host, cik) in PRESS_ROOMS.items()
+} | {
     "NVDA": (
         "https://nvidianews.nvidia.com/cats/press_release.xml",
         "/news/",
@@ -30,6 +44,47 @@ RELEASES = {
     "TSLA": ("https://ir.tesla.com/rss.xml", "/", "sec-cik-0001318605"),
     "AAPL": ("https://www.apple.com/newsroom/rss-feed.rss", "/newsroom/", "sec-cik-0000320193"),
 }
+
+
+def check_headlines(entries: list, members: list[dict]) -> dict:
+    """Count possible mentions only. GAL times can be discovery times, not publication."""
+    if len({row["issuer_id"] for row in members}) != len(members):
+        raise ValueError("Duplicate candidate issuer")
+    symbols = {}
+    names: dict[str, set[str]] = {}
+    for row in members:
+        ticker = row["ticker"]
+        for symbol in [ticker, *row.get("aliases", [])]:
+            if symbol in symbols:
+                raise ValueError("Ambiguous candidate symbol")
+            symbols[symbol] = ticker
+        for name in [row.get("name", ""), *row.get("news_names", [])]:
+            if name.strip():
+                names.setdefault(name.casefold().strip(), set()).add(ticker)
+    terms = [re.escape(k) for k, owners in names.items() if len(owners) == 1]
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(terms) + r")(?!\w)") if terms else None
+    marked = re.compile(r"(?<!\w)(?:\$|NASDAQ:\s*)([A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)*)(?!\w)")
+    hits: dict[str, set[str]] = {}
+    for entry in entries:
+        title = entry.get("title", "")[:512]
+        try:
+            link = urlsplit(entry.get("link", ""))
+        except ValueError:
+            continue
+        if link.scheme != "https" or not link.hostname or "@" in link.netloc:
+            continue
+        found = {symbols[key] for key in marked.findall(title) if key in symbols}
+        if pattern:
+            for match in pattern.finditer(title.casefold()):
+                found.update(names[match.group()])
+        for ticker in found:
+            hits.setdefault(ticker, set()).add(link._replace(fragment="").geturl())
+    return {
+        "discovery_only": True,
+        "issuers_checked": len(members),
+        "issuers_mentioned": len(hits),
+        "links_per_ticker": {t: len(urls) for t, urls in sorted(hits.items())},
+    }
 
 
 def check_halts(entries: list, now: datetime, symbols: set[str]) -> dict:
@@ -99,32 +154,94 @@ def check_releases(ticker: str, entries: list, now: datetime) -> dict:
     }
 
 
+class _ReleasePage(HTMLParser):
+    description = ""
+    in_release = False
+    in_paragraph = False
+    hidden_text = False
+    paragraph = ""
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if tag == "meta" and fields.get("property") == "og:description":
+            self.description = (fields.get("content") or "").strip()
+        if tag == "article":
+            self.in_release = "full-news-article" in (fields.get("class") or "").split()
+        if tag in {"script", "style"}:
+            self.hidden_text = True
+        if tag == "p" and self.in_release and not self.paragraph.strip():
+            self.paragraph = ""
+            self.in_paragraph = True
+
+    def handle_data(self, data):
+        if self.in_paragraph and not self.hidden_text:
+            self.paragraph += data[: 256 - len(self.paragraph)]
+
+    def handle_endtag(self, tag):
+        if tag in {"script", "style"}:
+            self.hidden_text = False
+        if tag in {"p", "article"}:
+            self.in_paragraph = False
+        if tag == "article":
+            self.in_release = False
+
+
+def _fetch(client, url: str, limit: int) -> bytes:
+    request = Request(url, headers={"User-Agent": "news-agent/0.1 (market-research RSS reader)"})
+    with client.open(request, timeout=12) as response:
+        if response.url != url:
+            raise ValueError("Unexpected redirect")
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Response exceeds size limit")
+    return data
+
+
+def check_page(client, ticker: str, entries: list, now: datetime) -> str:
+    """Check one original description. Never follow an arbitrary URL supplied by a feed."""
+    host, _ = PRESS_ROOMS[ticker]
+    prefix = f"https://{host}{RELEASES[ticker][1]}"
+    for entry in entries:
+        link = entry.get("link", "")
+        if not re.fullmatch(re.escape(prefix) + r"[0-9]+/[a-zA-Z0-9-]+/?", link):
+            continue
+        if not check_releases(ticker, [entry], now)["dated"]:
+            continue
+        page = _ReleasePage()
+        page.feed(_fetch(client, link, 2_500_000).decode("utf-8", "replace"))
+        page.close()
+        if len(page.description) >= 30 and page.description != entry["title"].strip():
+            return "description_found"
+        if len(page.paragraph.strip()) >= 30 and page.paragraph.strip() != entry["title"].strip():
+            return "article_paragraph_found"
+        return "no_description"
+    return "no_eligible_link"
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
 
 
-def probe(members: list[dict]) -> dict:
+def probe(members: list[dict], *, headlines: bool = False, pages: bool = False) -> dict:
     client = build_opener(_NoRedirect)
     symbols = {s for m in members for s in [m["ticker"], *m.get("aliases", [])]}
     identities = {(m["ticker"], m["issuer_id"]) for m in members}
     results = {}
-    for key, url in {"halts": HALTS, **{t: r[0] for t, r in RELEASES.items()}}.items():
-        request = Request(
-            url, headers={"User-Agent": "news-agent/0.1 (market-research RSS reader)"}
-        )
+    feeds = {"halts": HALTS, **{t: r[0] for t, r in RELEASES.items()}}
+    if headlines:
+        feeds["gdelt"] = GAL
+    for key, url in feeds.items():
         try:
-            with client.open(request, timeout=12) as response:
-                if response.url != url:
-                    raise ValueError("Unexpected redirect")
-                data = response.read(4_000_001)
-            if len(data) > 4_000_000:
-                raise ValueError("Feed exceeds size limit")
-            feed = feedparser.parse(data)
+            limit = 12_000_000 if key == "gdelt" else 4_000_000
+            feed = feedparser.parse(_fetch(client, url, limit))
             if not feed.version or feed.bozo or (key != "halts" and not feed.entries):
                 raise ValueError("Invalid feed")
             now = datetime.now(UTC)
-            if key == "halts":
+            if key == "gdelt":
+                result = check_headlines(feed.entries, members)
+                result["feed_updated"] = feed.feed.get("updated")
+            elif key == "halts":
                 if feed.feed.get("ndaq_numitems") != str(len(feed.entries)):
                     raise ValueError("Missing or truncated halt feed")
                 result = check_halts(feed.entries, now, symbols)
@@ -134,6 +251,11 @@ def probe(members: list[dict]) -> dict:
                 result = check_releases(key, feed.entries, now)
                 if members:
                     result["candidate_match"] = (key, RELEASES[key][2]) in identities
+                if pages and key in PRESS_ROOMS and not result["with_evidence"]:
+                    try:
+                        result["page_check"] = check_page(client, key, feed.entries, now)
+                    except (OSError, ValueError) as exc:
+                        result["page_check"] = type(exc).__name__
             results[key] = {"rows": len(feed.entries), **result}
         except HTTPError as exc:
             results[key] = {"http_error": exc.code}
@@ -145,7 +267,11 @@ def probe(members: list[dict]) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, help="Optional private candidate JSON")
+    parser.add_argument("--headlines", action="store_true", help="Check GDELT discovery coverage")
+    parser.add_argument("--pages", action="store_true", help="Sample one press page per empty feed")
     args = parser.parse_args()
+    if args.headlines and not args.candidate:
+        parser.error("--headlines requires --candidate")
     rows = []
     if args.candidate:
         try:
@@ -161,6 +287,9 @@ def main() -> None:
                     isinstance(row, dict)
                     and isinstance(row.get("ticker"), str)
                     and isinstance(row.get("issuer_id"), str)
+                    and isinstance(row.get("name", ""), str)
+                    and isinstance(row.get("news_names", []), list)
+                    and all(isinstance(n, str) for n in row.get("news_names", []))
                     and isinstance(row.get("aliases", []), list)
                     and all(isinstance(s, str) for s in row.get("aliases", []))
                     for row in rows
@@ -169,7 +298,7 @@ def main() -> None:
                 parser.error("Expected issuer IDs, tickers and optional alias lists")
         except (OSError, KeyError, TypeError, ValueError):
             parser.error("Unreadable candidate file")
-    print(json.dumps(probe(rows), indent=2))
+    print(json.dumps(probe(rows, headlines=args.headlines, pages=args.pages), indent=2))
 
 
 if __name__ == "__main__":
