@@ -15,10 +15,11 @@ It does not start model calls.
 | BLS Employment Situation | Employment release |
 
 Collection covers a broader set than paid research. SEC feeds have been removed from
-the default pack and disabled on the VPS. The three remaining feeds cover macro events.
-[Free company source checks](v2-data.md#company-source-checks) run outside
-the approved list. A reviewed issuer source is still required for company coverage. A missing company
-feed prevents a full industry ranking. Never infer company evidence from a macro event.
+the default pack and disabled on the VPS. The three feeds above cover macro events.
+[Direct issuer collection](v2-data.md#direct-issuer-collection) has a separate
+opt-in. Requests for issuer releases require an exact ownership match, evidence
+no older than 72 hours and a title that passes the promotional and calendar filters.
+Broad news discovery and macro releases cannot establish company coverage.
 
 Require an enabled global source, approved feed and release URL, usable title and
 excerpt, and publication and observation times at or before the cutoff. Recovered
@@ -51,6 +52,11 @@ cost estimate and roster version. A scheduled snapshot uses a rolling 24-hour
 window. An explicit previous run sets the window start to that cutoff instead.
 Daily message comparison uses the last confirmed compatible delivery. Report stale
 sources after two hours. A revoked observation withholds the affected snapshot.
+
+Snapshot version `materiality-v2` counts only issuer feeds with a clean poll
+after activation and within the last two hours. A feed covers its own issuer.
+The snapshot records the matched count and flags partial coverage. An unassessed
+active event leaves the issuer unchecked. Earlier snapshots keep their version.
 
 The [bounded synthetic evaluation](../src/news_agent/evaluation/materiality.py)
 uses the production request shape. Run `python -m news_agent.evaluation.materiality`

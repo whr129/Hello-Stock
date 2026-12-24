@@ -1,0 +1,159 @@
+from datetime import UTC, datetime, timedelta
+from io import BytesIO
+from types import SimpleNamespace
+
+import pytest
+
+from news_agent.graph.nodes import _source_is_due
+from news_agent.storage.models import Source
+from news_agent.v2.eligibility import approved_source, review_eligibility
+from news_agent.v2.health import feed_health
+from news_agent.v2.issuer_feeds import fetch_releases, release_entry
+from news_agent.v2.models import MarketObservation
+from news_agent.v2.pilot_sources import ISSUER_FEEDS, _fetch, issuer_release_url
+from news_agent.v2.projection import covered_issuers
+
+NOW = datetime(2026, 12, 24, 7, tzinfo=UTC)
+URL = "https://ir.amd.com/news-events/press-releases/detail/111/quarter-results"
+ISSUER = ISSUER_FEEDS["AMD"][2]
+
+
+def source():
+    return Source(
+        id=7,
+        url=ISSUER_FEEDS["AMD"][0],
+        external_account=ISSUER_FEEDS["AMD"][0],
+        provider="issuer_rss",
+        owner_user_id=None,
+        enabled=True,
+        config={
+            "research_enabled": True,
+            "research_review_kind": "issuer_release",
+            "issuer_ticker": "AMD",
+            "issuer_id": ISSUER,
+            "pipeline_tier": "v2_issuer",
+            "alert_enabled": False,
+        },
+    )
+
+
+def entry():
+    return {
+        "title": "AMD reports quarterly results",
+        "link": URL,
+        "published": NOW.isoformat(),
+        "published_parsed": NOW.utctimetuple(),
+        "summary": "<p>Company revenue increased by 10% in the latest quarter.</p>",
+    }
+
+
+def test_one_clean_poll_covers_only_its_owner_after_activation():
+    feed = source()
+    feed.last_success_at = NOW
+    owner = SimpleNamespace(issuer_id=ISSUER, ticker="AMD", aliases=[])
+    other = SimpleNamespace(issuer_id="different", ticker="OTHER", aliases=[])
+    assert not _source_is_due(feed, None)
+    assert feed_health([feed], NOW)["issuer_release"] == {"approved": 1, "fresh": 1, "errors": 0}
+    assert covered_issuers([feed], [owner, other], NOW, NOW) == {ISSUER}
+    owner.ticker = "OTHER"
+    assert not covered_issuers([feed], [owner], NOW, NOW)
+    owner.aliases = ["AMD"]
+    assert not covered_issuers([feed], [owner], NOW + timedelta(hours=3), NOW)
+    assert not covered_issuers([feed], [owner], NOW, NOW + timedelta(seconds=1))
+    feed.last_error = "Partial original-page failures"
+    assert not covered_issuers([feed], [owner], NOW, NOW)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"link": URL + "?forward=https://foreign.example"},
+        {"link": URL.replace("ir.amd.com", "ir.amd.com.foreign.example")},
+        {"link": URL.replace("/111/", "/../")},
+        {"published": "2026-12-24"},
+        {"published": "2026-12-24 00:00:00"},
+        {"published_parsed": None, "updated_parsed": NOW.utctimetuple()},
+        {"published_parsed": (NOW + timedelta(days=1)).utctimetuple()},
+    ],
+)
+def test_release_rejects_unknown_dates_and_untrusted_links(change):
+    assert release_entry("AMD", entry() | change, NOW) is None
+
+
+def test_fixed_feed_set_and_bounded_text():
+    assert len(ISSUER_FEEDS) == 9 and "AAPL" not in ISSUER_FEEDS
+    assert issuer_release_url("TSLA", "https://ir.tesla.com/press-release/results-quarter")
+    assert not issuer_release_url("TSLA", "https://ir.tesla.com/events")
+    result = release_entry(
+        "AMD", entry() | {"summary": "<script>untrusted</script>" + "x" * 9000}, NOW
+    )
+    assert len(result["text"]) == 8000 and "untrusted" not in result["text"]
+
+
+def test_fetch_rejects_redirect_and_oversize_response():
+    response = BytesIO(b"12345")
+    response.url = URL + "/redirected"
+    with pytest.raises(ValueError, match="redirect"):
+        _fetch(SimpleNamespace(open=lambda *a, **k: response), URL, 4)
+    response = BytesIO(b"12345")
+    response.url = URL
+    with pytest.raises(ValueError, match="size"):
+        _fetch(SimpleNamespace(open=lambda *a, **k: response), URL, 4)
+
+
+def test_collector_bounds_page_requests_and_ignores_footer_text(monkeypatch):
+    from news_agent.v2 import issuer_feeds
+
+    rows = [entry() | {"summary": "", "link": URL + str(i)} for i in range(5)]
+    monkeypatch.setattr(
+        issuer_feeds.feedparser,
+        "parse",
+        lambda _: SimpleNamespace(
+            bozo=False,
+            version="rss20",
+            entries=rows,
+        ),
+    )
+    requests = []
+
+    def fetch(client, url, limit):
+        requests.append(url)
+        return b"<footer>Unrelated text must never become issuer evidence.</footer>"
+
+    monkeypatch.setattr(issuer_feeds, "_fetch", fetch)
+    result = fetch_releases("AMD", limit=2, now=NOW)
+    assert result["items"] == [] and result["sampled_pages"] == 2
+    assert len(requests) == 3  # One RSS request plus two bounded original-page samples.
+
+
+def test_issuer_review_requires_exact_direct_owner_and_active_membership():
+    observation = MarketObservation(
+        source_id=7,
+        public=True,
+        url=URL,
+        title=entry()["title"],
+        excerpt="Company revenue increased by 10% in the latest quarter.",
+        published_at=NOW,
+        observed_at=NOW,
+        metadata_json={"issuer_id": ISSUER, "issuer_ticker": "AMD"},
+    )
+    kwargs = dict(member_issuer_ids={ISSUER}, direct_issuer_ids={ISSUER}, now=NOW)
+    assert review_eligibility(source(), observation, **kwargs).eligible
+    for change in (
+        {"member_issuer_ids": set()},
+        {"direct_issuer_ids": {ISSUER, "other"}},
+        {"direct_issuer_ids": {"other"}},
+    ):
+        assert not review_eligibility(source(), observation, **(kwargs | change)).eligible
+    observation.published_at = NOW - timedelta(days=4)
+    assert review_eligibility(source(), observation, **kwargs).reason == "stale_issuer_release"
+    observation.published_at = NOW
+    observation.title = "AMD to report quarterly results via webcast"
+    result = review_eligibility(source(), observation, **kwargs)
+    assert result.reason == "promotional_or_calendar_release"
+    forged = source()
+    forged.config = forged.config | {"issuer_id": "another"}
+    assert approved_source(forged) is None
+    forged = source()
+    forged.owner_user_id = 42
+    assert approved_source(forged) is None

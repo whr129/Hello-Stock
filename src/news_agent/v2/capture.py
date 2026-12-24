@@ -23,6 +23,8 @@ from news_agent.v2.models import (
 
 PUBLIC_METADATA = frozenset(
     {
+        "issuer_id",
+        "issuer_ticker",
         "accession_number",
         "publication_time_recovered",
         "filing_form",
@@ -263,6 +265,17 @@ async def capture_item(
         if "capture_members" not in session.info:
             session.info["capture_members"] = await members_as_of(session, now)
         members = session.info["capture_members"]
+    from news_agent.v2.pilot_sources import ISSUER_FEEDS, issuer_source_ticker
+
+    issuer_ticker = issuer_source_ticker(source)
+    publication_identities = set()
+    if issuer_ticker and published_at is not None:
+        # Activation cannot retroactively attach a pre-roster release or its corrections.
+        publication_identities = {
+            (member.issuer_id, ticker)
+            for member in await members_as_of(session, published_at)
+            for ticker in [member.ticker, *member.aliases]
+        }
     for member in members:
         matched = len(member.name) > 2 and re.search(
             r"(?<!\w)" + re.escape(member.name) + r"(?!\w)", title + " " + text, re.IGNORECASE
@@ -272,6 +285,15 @@ async def capture_item(
             or ticker in symbols
             for ticker in [member.ticker, *member.aliases]
         )
+        if source.provider == "issuer_rss":
+            matched = bool(
+                issuer_ticker
+                and member.issuer_id == ISSUER_FEEDS[issuer_ticker][2]
+                and (member.issuer_id, issuer_ticker) in publication_identities
+                and issuer_ticker in [member.ticker, *member.aliases]
+                and safe_metadata.get("issuer_id") == member.issuer_id
+                and safe_metadata.get("issuer_ticker") == issuer_ticker
+            )
         if matched and member.issuer_id not in linked:
             session.add(
                 EventIssuer(

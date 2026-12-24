@@ -5,6 +5,8 @@ scheduler collects market evidence and freezes dated results. Telegram and a
 VPS-local MCP service read those results. Research is informational.
 
 **[V2 architecture and decisions](reports/hello-stock-architecture.html)** ·
+[User guide](reports/hello-stock-architecture.html#alerts) ·
+[Evaluation](reports/hello-stock-architecture.html#evaluation) ·
 [Operations](docs/ci-cd.md) · [V1 archive](docs/v1-archive.md)
 
 ## V2 deployment
@@ -17,6 +19,7 @@ activated, dated roster. Use `python -m news_agent.v2.health` to check readiness
 | --- | --- |
 | Prepare the roster | [Apply 0008 and preview a reviewed USD universe](docs/v2-data.md). Validate membership and issuer aliases before activation. |
 | Collect changes | [Enable capture, then backfill in batches](docs/v2-capture.md). Discovery candidates stay private. |
+| Poll issuer news | [Preview or enable nine direct feeds](docs/v2-data.md#direct-issuer-collection). Each can cover only its own company. |
 | Assess and rank | [Configure the trusted feeds and a separate spending limit](docs/v2-scoring.md). Inspect coverage and [replay recorded data](docs/v2-replay.md). |
 | Share evidence | [Provision the VPS-local MCP reader](docs/v2-mcp.md). Set up Tailscale before testing Codex access. |
 | Deliver reports | [Configure a private destination and verify message replies](docs/v2-telegram.md). Test ambiguous sends before cutover. |

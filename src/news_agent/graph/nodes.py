@@ -998,6 +998,8 @@ def _parse_symbol_csv(value: str) -> list[str]:
 
 
 def _source_is_due(source: Source, settings: Settings, now: datetime | None = None) -> bool:
+    if getattr(source, "provider", None) == "issuer_rss":
+        return False  # Only the issuer collector validates ownership and original release URLs.
     if source.last_fetched_at is None:
         return True
     now = now or datetime.now(UTC)

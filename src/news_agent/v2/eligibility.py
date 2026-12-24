@@ -9,6 +9,12 @@ from urllib.parse import parse_qs, urlsplit
 
 from news_agent.storage.models import Source
 from news_agent.v2.models import MarketObservation
+from news_agent.v2.pilot_sources import (
+    ISSUER_FEEDS,
+    ISSUER_FRESHNESS,
+    issuer_release_url,
+    issuer_source_ticker,
+)
 
 FEEDS = {
     "sec_suspensions": ("www.sec.gov", "/enforcement-litigation/trading-suspensions/rss"),
@@ -29,6 +35,8 @@ class Eligibility:
 
 
 def approved_source(source: Source) -> str | None:
+    if issuer_source_ticker(source):
+        return "issuer_release"
     config = source.config or {}
     kind = config.get("research_review_kind")
     if (
@@ -74,7 +82,9 @@ def review_eligibility(
     if not observation.public or observation.source_id != source.id:
         return Eligibility(False, "source_identity_mismatch", kind)
     url = urlsplit(observation.url or "")
-    if url.scheme != "https" or url.netloc.lower() != FEEDS[kind][0]:
+    ticker = issuer_source_ticker(source) if kind == "issuer_release" else None
+    host = urlsplit(ISSUER_FEEDS[ticker][0]).netloc if ticker else FEEDS[kind][0]
+    if url.scheme != "https" or url.netloc.lower() != host:
         return Eligibility(False, "article_origin_mismatch", kind)
     times = [observation.published_at, observation.observed_at, now]
     if any(t is None or t.tzinfo is None or t.utcoffset() is None for t in times):
@@ -92,7 +102,28 @@ def review_eligibility(
         return Eligibility(False, "missing_facts", kind)
     if kind.startswith("sec_") and not (direct_issuer_ids & member_issuer_ids):
         return Eligibility(False, "outside_universe", kind)
-    if kind == "sec_8k":
+    if kind == "issuer_release":
+        issuer_id = ISSUER_FEEDS[ticker][2]
+        if now - observation.published_at > ISSUER_FRESHNESS:
+            return Eligibility(False, "stale_issuer_release", kind)
+        if (
+            issuer_id not in member_issuer_ids
+            or direct_issuer_ids != {issuer_id}
+            or metadata.get("issuer_id") != issuer_id
+            or metadata.get("issuer_ticker") != ticker
+        ):
+            return Eligibility(False, "outside_universe", kind)
+        if not issuer_release_url(ticker, observation.url):
+            return Eligibility(False, "not_issuer_release", kind)
+        if len(observation.excerpt.strip()) < 30:
+            return Eligibility(False, "missing_facts", kind)
+        if re.search(
+            r"webcast|conference|fireside|to (?:announce|report|present)|"
+            r"award|named (?:a |to )|sponsor|celebrat|sweepstakes",
+            observation.title, re.I,
+        ):
+            return Eligibility(False, "promotional_or_calendar_release", kind)
+    elif kind == "sec_8k":
         items = metadata.get("filing_items", [])
         accession = str(metadata.get("accession_number", ""))
         supported = {"1.01", "1.03", "2.02"}

@@ -6,18 +6,21 @@
 
 ```mermaid
 flowchart TD
-    Feeds[Public sources] --> Scheduler[Scheduler]
+    Feeds[Public sources] --> Scheduler[Scheduled collection]
+    Issuers[Direct issuer feeds] --> Verify[Check original release, time and owner]
     Scheduler --> DB[(PostgreSQL and pgvector)]
-    Scheduler --> Gate{Approved event and budget?}
+    Verify --> DB
+    DB --> Gate{Approved event and budget?}
     Gate -->|Yes| Score[OpenAI Decisions]
     Score --> DB
     Gate -->|No| Unscored[Keep unassessed]
     Unscored --> DB
-    DB --> Views[Completed snapshots]
+    Roster[Verified dated roster] --> Views[Completed snapshots]
+    DB --> Views
     Views --> MCP[Read-only MCP]
     MCP --> Bot[Telegram bot]
     Views --> Daily[Daily report]
-    DB --> Alerts[Alert policy and outbox]
+    Fast[Fast news collector] --> Alerts[Alert policy and outbox]
     Daily --> Chat[Private Telegram chat]
     Alerts --> Chat
     Chat --> Bot
