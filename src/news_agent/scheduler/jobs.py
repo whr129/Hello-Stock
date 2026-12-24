@@ -4,7 +4,7 @@ import signal
 import sys
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
-from datetime import datetime
+from datetime import UTC, datetime
 from time import monotonic
 from typing import Any
 
@@ -51,6 +51,22 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
         trace = RuntimeTraceService(factory, alert_settings)
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(_bulk_scheduler_loop(settings, factory, stop), name="bulk-research")
+            if settings.change_capture_enabled:
+                from news_agent.v2.projection import publish_projection
+                from news_agent.v2.scoring import ResearchScoringService
+
+                scoring = ResearchScoringService(factory, settings)
+                stack.push_async_callback(scoring.aclose)
+
+                async def research():
+                    result = await scoring.process_once()
+                    run_id = await publish_projection(factory, cutoff=datetime.now(UTC))
+                    return {**result, "run_id": run_id}
+
+                tasks.create_task(
+                    _market_periodic("research_projection", research, 900, trace, stop),
+                    name="research-projection",
+                )
             if settings.change_capture_enabled and settings.theme_discovery_mode != "off":
                 from news_agent.v2.discovery import discover_themes
 

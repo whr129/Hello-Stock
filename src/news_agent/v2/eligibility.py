@@ -1,0 +1,151 @@
+"""Local source and event gates applied before paid research assessment."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from urllib.parse import parse_qs, urlsplit
+
+from news_agent.storage.models import Source
+from news_agent.v2.models import MarketObservation
+
+FEEDS = {
+    "sec_suspensions": ("www.sec.gov", "/enforcement-litigation/trading-suspensions/rss"),
+    "fed_policy": ("www.federalreserve.gov", "/feeds/press_monetary.xml"),
+    "bls_cpi": ("www.bls.gov", "/feed/cpi.rss"),
+    "bls_jobs": ("www.bls.gov", "/feed/empsit.rss"),
+    "sec_8k": ("www.sec.gov", "/cgi-bin/browse-edgar"),
+}
+
+
+@dataclass(frozen=True)
+class Eligibility:
+    eligible: bool
+    reason: str
+    policy_key: str | None = None
+
+
+def approved_source(source: Source) -> str | None:
+    config = source.config or {}
+    kind = config.get("research_review_kind")
+    if (
+        source.owner_user_id is not None
+        or not source.enabled
+        or config.get("research_enabled") is not True
+        or not isinstance(kind, str)
+        or kind not in FEEDS
+    ):
+        return None
+    feed = config.get("feed_url") or source.external_account or source.url
+    if feed != source.url or source.provider not in {None, "rss"}:
+        return None
+    url = urlsplit(source.url)
+    if (
+        url.scheme != "https"
+        or url.username
+        or url.password
+        or url.netloc.lower() != FEEDS[kind][0]
+        or url.path != FEEDS[kind][1]
+    ):
+        return None
+    if kind == "sec_8k":
+        query = parse_qs(url.query, keep_blank_values=True)
+        if query.get("action") != ["getcurrent"] or query.get("type") != ["8-K"]:
+            return None
+    elif url.query:
+        return None
+    return kind
+
+
+def review_eligibility(
+    source: Source,
+    observation: MarketObservation,
+    *,
+    member_issuer_ids: set[str],
+    direct_issuer_ids: set[str],
+    now: datetime,
+) -> Eligibility:
+    kind = approved_source(source)
+    if kind is None:
+        return Eligibility(False, "source_not_approved")
+    if not observation.public or observation.source_id != source.id:
+        return Eligibility(False, "source_identity_mismatch", kind)
+    url = urlsplit(observation.url or "")
+    if url.scheme != "https" or url.netloc.lower() != FEEDS[kind][0]:
+        return Eligibility(False, "article_origin_mismatch", kind)
+    times = [observation.published_at, observation.observed_at, now]
+    if any(t is None or t.tzinfo is None or t.utcoffset() is None for t in times):
+        return Eligibility(False, "unknown_timestamp", kind)
+    if observation.published_at > now or observation.observed_at > now:
+        return Eligibility(False, "future_evidence", kind)
+    metadata = observation.metadata_json or {}
+    if (
+        metadata.get("partial_history")
+        or metadata.get("backfill")
+        or metadata.get("historical_partial")
+    ):
+        return Eligibility(False, "historical_backfill", kind)
+    if not observation.excerpt or not observation.title:
+        return Eligibility(False, "missing_facts", kind)
+    if kind.startswith("sec_") and not (direct_issuer_ids & member_issuer_ids):
+        return Eligibility(False, "outside_universe", kind)
+    if kind == "sec_8k":
+        items = metadata.get("filing_items", [])
+        accession = str(metadata.get("accession_number", ""))
+        supported = {"1.01", "1.03", "2.02"}
+        if (
+            metadata.get("filing_form") not in {"8-K", "8-K/A"}
+            or not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession)
+            or not isinstance(items, list)
+            or not supported.intersection(map(str, items))
+            or not url.path.startswith("/Archives/edgar/data/")
+        ):
+            return Eligibility(False, "filing_item_not_eligible", kind)
+    elif kind == "sec_suspensions":
+        if not (
+            url.path.startswith("/files/litigation/suspensions/")
+            or url.path.startswith("/litigation/suspensions/")
+            or url.path.startswith("/enforcement-litigation/trading-suspensions/")
+        ) or not metadata.get("release_id"):
+            return Eligibility(False, "unverified_suspension", kind)
+    elif kind == "fed_policy":
+        if not re.fullmatch(r"/newsevents/pressreleases/monetary\d{8}[a-z]\.htm", url.path):
+            return Eligibility(False, "not_policy_release", kind)
+        if not re.search(
+            r"(?:FOMC|Federal Reserve) (?:issues|releases).*statement", observation.title, re.I
+        ):
+            return Eligibility(False, "not_policy_decision", kind)
+    else:
+        name = "cpi" if kind == "bls_cpi" else "empsit"
+        if not re.fullmatch(rf"/news\.release/(?:archives/)?{name}(?:_\d{{8}})?\.htm", url.path):
+            return Eligibility(False, "not_statistical_release", kind)
+    return Eligibility(True, "eligible", kind)
+
+
+def article_review_eligibility(
+    source: Source,
+    article: object,
+    *,
+    member_issuer_ids: set[str],
+    direct_issuer_ids: set[str],
+    now: datetime,
+) -> Eligibility:
+    """Apply the same gate to legacy alert input without storing or calling a model."""
+    observation = MarketObservation(
+        source_id=getattr(article, "source_id", None),
+        public=source.owner_user_id is None,
+        url=getattr(article, "url", None),
+        title=getattr(article, "title", ""),
+        excerpt=getattr(article, "extracted_text", None),
+        published_at=getattr(article, "published_at", None),
+        observed_at=getattr(article, "created_at", None),
+        metadata_json=getattr(article, "provider_metadata", None) or {},
+    )
+    return review_eligibility(
+        source,
+        observation,
+        member_issuer_ids=member_issuer_ids,
+        direct_issuer_ids=direct_issuer_ids,
+        now=now,
+    )
