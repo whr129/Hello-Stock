@@ -1,0 +1,165 @@
+"""Export permitted completed snapshots for bounded, offline historical evaluation."""
+
+import argparse
+import asyncio
+import json
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+
+from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from news_agent.storage.database import create_session_factory
+from news_agent.v2.models import ProjectionRun, UniverseVersion
+from news_agent.v2.reads import _evidence, _permitted
+from news_agent.v2.replay import MAX_FILE_BYTES, _validate, load_dataset, timestamp
+
+
+def merge_companion(data: dict, companion: dict) -> None:
+    allowed = {"sessions", "prices", "labels", "attention", "benchmark_issuer_id"}
+    if set(companion) - allowed:
+        raise ValueError("Companion may supply only outcomes, independent labels and attention")
+    data.update(companion)
+
+
+def add_events(data: dict, run, events: dict, assessments: dict) -> None:
+    for item in run.payload.get("events", []):
+        identity = (item["event_key"], item["revision"])
+        gap = {"run_id": run.id, "event_key": identity[0], "revision": identity[1]}
+        if type(item.get("review_eligible")) is not bool:
+            data["export_gaps"].append(gap | {"reason": "missing_recorded_eligibility"})
+            continue
+        evidence = item.get("evidence", [])
+        try:
+            published = max(timestamp(e["published_at"]) for e in evidence)
+            observed = max(timestamp(e["observed_at"]) for e in evidence)
+            known = timestamp(item["known_at"])
+            if max(published, observed, known) > run.cutoff:
+                raise ValueError("Evidence after cutoff")
+        except (AttributeError, KeyError, TypeError, ValueError):
+            data["export_gaps"].append(gap | {"reason": "missing_or_future_evidence_time"})
+            continue
+        event = {
+            "event_key": identity[0], "revision": identity[1],
+            "known_at": known.isoformat(), "published_at": published.isoformat(),
+            "observed_at": observed.isoformat(), "status": item["status"],
+            "public": True, "review_eligible": item["review_eligible"],
+            "issuer_ids": item["issuer_ids"], "evidence": [_evidence(e) for e in evidence],
+        }
+        if identity in events and events[identity] != event:
+            data["export_gaps"].append(gap | {"reason": "revision_snapshot_changed"})
+        else:
+            events.setdefault(identity, event)
+        if item.get("materiality") is None:
+            continue
+        try:
+            assessed = timestamp(item["assessment_known_at"])
+            if assessed > run.cutoff or assessed < known:
+                raise ValueError("Assessment outside event window")
+        except (AttributeError, KeyError, TypeError, ValueError):
+            data["export_gaps"].append(gap | {"reason": "missing_assessment_metadata"})
+            continue
+        assessment_key = (*identity, assessed.isoformat())
+        assessment = {
+            "event_key": identity[0], "revision": identity[1],
+            "assessed_at": assessed.isoformat(), "materiality": item["materiality"],
+            "status": item.get("assessment_status", "unavailable"),
+            "cost_usd": item.get("assessment_cost_usd"),
+        }
+        if assessment_key in assessments and assessments[assessment_key] != assessment:
+            data["export_gaps"].append(gap | {"reason": "assessment_snapshot_changed"})
+        assessments.setdefault(assessment_key, assessment)
+
+
+async def export_replay(factory, *, start: datetime, end: datetime, companion=None) -> dict:
+    if any(t.tzinfo is None or t.utcoffset() is None for t in (start, end)):
+        raise ValueError("Export timestamps require timezones")
+    if start > end or end > datetime.now(UTC):
+        raise ValueError("Export requires a past ordered interval")
+    data = {k: [] for k in (
+        "cutoffs", "rosters", "events", "assessments", "attention", "sessions", "prices", "labels"
+    )}
+    data["export_gaps"] = []
+    events, assessments, rosters = {}, {}, {}
+    async with factory.begin() as session:
+        await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        runs = list(await session.scalars(
+            select(ProjectionRun).where(
+                ProjectionRun.status == "completed", ProjectionRun.completed_at.is_not(None),
+                ProjectionRun.completed_at <= datetime.now(UTC),
+                ProjectionRun.cutoff >= start, ProjectionRun.cutoff <= end,
+            ).order_by(ProjectionRun.cutoff, ProjectionRun.id).limit(501)
+        ))
+        if len(runs) > 500:
+            raise ValueError("Narrow the interval to at most 500 snapshots")
+        for run in runs:
+            cutoff = run.cutoff.isoformat()
+            if cutoff not in data["cutoffs"]:
+                data["cutoffs"].append(cutoff)
+            if not await _permitted(session, run.payload):
+                data["export_gaps"].append({"reason": "snapshot_access_revoked", "cutoff": cutoff})
+                continue
+            version = await session.get(UniverseVersion, run.list_version)
+            if (
+                version is None or version.activated_at is None
+                or max(version.effective_at, version.imported_at, version.activated_at) > run.cutoff
+            ):
+                data["export_gaps"].append(
+                    {"reason": "roster_unavailable_at_cutoff", "cutoff": cutoff}
+                )
+                continue
+            rosters.setdefault(run.list_version, {
+                "known_at": max(version.imported_at, version.activated_at).isoformat(),
+                "effective_at": version.effective_at.isoformat(),
+                "members": [{k: company[k] for k in ("issuer_id", "ticker", "industry")}
+                            for company in run.payload.get("companies", [])],
+            })
+            add_events(data, run, events, assessments)
+    data.update(events=list(events.values()), assessments=list(assessments.values()),
+                rosters=list(rosters.values()))
+    if companion:
+        merge_companion(data, companion)
+    for field in ("attention", "sessions", "prices", "labels"):
+        if not data[field]:
+            data["export_gaps"].append({"reason": "missing_" + field})
+    data["export_gaps"].append({"reason": "completed_snapshots_only_costs_and_misses_incomplete"})
+    if data["cutoffs"]:
+        _validate(data)
+    else:
+        data["export_gaps"].append({"reason": "no_completed_runs"})
+    return data
+
+
+async def _run(args) -> None:
+    factory = create_session_factory()
+    try:
+        data = await export_replay(
+            factory, start=timestamp(args.start), end=timestamp(args.end),
+            companion=load_dataset(args.companion) if args.companion else None,
+        )
+        encoded = json.dumps(data, indent=2)
+        if len(encoded.encode()) > MAX_FILE_BYTES:
+            raise ValueError("Export exceeds 10 MB; narrow the interval")
+        descriptor = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w") as target:
+            target.write(encoded + "\n")
+        print(json.dumps({"snapshots": len(data["cutoffs"]), "gaps": data["export_gaps"]}))
+    finally:
+        await factory.kw["bind"].dispose()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--start", required=True)
+    parser.add_argument("--end", required=True)
+    parser.add_argument("--companion", type=Path)
+    try:
+        asyncio.run(_run(parser.parse_args()))
+    except (ValueError, OSError, SQLAlchemyError):
+        parser.exit(2, "Invalid export range, companion data, or output path\n")
+
+
+if __name__ == "__main__":
+    main()

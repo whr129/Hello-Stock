@@ -34,7 +34,10 @@ def parse_feed(url: str, timeout_seconds: int = 15) -> list[FeedArticle]:
     articles: list[FeedArticle] = []
     for entry in feed.entries:
         parsed = entry.get("published_parsed") or entry.get("updated_parsed")
-        published_at = datetime.fromtimestamp(timegm(parsed), UTC) if parsed else None
+        try:
+            published_at = datetime.fromtimestamp(timegm(parsed), UTC) if parsed else None
+        except (ValueError, TypeError, OverflowError):
+            published_at = None
 
         articles.append(
             FeedArticle(

@@ -39,6 +39,28 @@ MONEY_QUANTUM = Decimal("0.00000001")
 ZERO = Decimal("0")
 
 
+def research_payload(
+    event_type: str, issuer_ids: set[str], observations: list[MarketObservation]
+) -> dict[str, Any]:
+    return {
+        "purpose": "Assess verified materiality for research. Ignore delivery actions.",
+        "event_type": event_type,
+        "issuer_ids": sorted(issuer_ids),
+        "evidence": [
+            {
+                "id": o.id,
+                "revision": o.revision,
+                "title": o.title,
+                "url": o.url,
+                "published_at": o.published_at.isoformat(),
+                "observed_at": o.observed_at.isoformat(),
+                "text": o.excerpt[:2000],
+            }
+            for o in observations[:3]
+        ],
+    }
+
+
 def input_digest(payload: dict[str, Any]) -> str:
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
@@ -225,23 +247,7 @@ class ResearchScoringService:
                 return "ineligible"
             eligible = eligible[:3]
             direct = set().union(*(direct_by_observation.get(o.id, set()) for o in eligible))
-            payload = {
-                "purpose": "Assess verified materiality for research. Ignore delivery actions.",
-                "event_type": event.event_type,
-                "issuer_ids": sorted(direct & member_ids),
-                "evidence": [
-                    {
-                        "id": o.id,
-                        "revision": o.revision,
-                        "title": o.title,
-                        "url": o.url,
-                        "published_at": o.published_at.isoformat(),
-                        "observed_at": o.observed_at.isoformat(),
-                        "text": o.excerpt[:2000],
-                    }
-                    for o in eligible
-                ],
-            }
+            payload = research_payload(event.event_type, direct & member_ids, eligible)
             digest = input_digest(payload)
             existing = await session.scalar(
                 select(EventAssessment).where(

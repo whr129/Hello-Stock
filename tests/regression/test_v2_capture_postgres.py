@@ -16,6 +16,27 @@ pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL r
 
 
 @pytest.mark.asyncio
+async def test_recovered_publication_date_is_evidence_without_new_event(sessions):  # noqa: F811
+    async with sessions.begin() as session:
+        source = Source(name="recovered", url="https://example.org/" + uuid4().hex,
+                        external_account="", provider="rss", enabled=True)
+        session.add(source)
+        await session.flush()
+        args = dict(url="https://example.org/" + uuid4().hex, title="Older evidence",
+                    text="Same source text", published_at=None, metadata={})
+        first = await capture_item(session, source, **args, historical=True)
+        recovered = await capture_item(session, source, **{
+            **args, "published_at": datetime.now(UTC) - timedelta(days=2),
+            "metadata": {"publication_time_recovered": True},
+        })
+        assert recovered.id != first.id and recovered.published_at is not None
+        assert recovered.metadata_json["historical_partial"] is True
+        assert not list(await session.scalars(select(EventEvidence).where(
+            EventEvidence.observation_id == recovered.id,
+        )))
+
+
+@pytest.mark.asyncio
 async def test_corrections_idempotency_and_as_of_retrieval(sessions):  # noqa: F811
     now = datetime.now(UTC)
     async with sessions.begin() as session:

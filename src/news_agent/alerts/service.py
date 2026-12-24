@@ -224,7 +224,10 @@ class MarketAlertService:
             }
 
     def _evidence(self, article: Article, source: Source) -> ArticleEvidence | None:
-        if article.published_at is None or source.owner_user_id is not None or not source.enabled:
+        if (
+            article.published_at is None or source.owner_user_id is not None or not source.enabled
+            or (article.provider_metadata or {}).get("publication_time_recovered") is True
+        ):
             return None
         mentions = self.extractor.extract(
             text=f"{article.title}\n{article.extracted_text or ''}",
@@ -277,6 +280,7 @@ class MarketAlertService:
                 Article.published_at >= since,
                 Article.published_at <= now,
                 Article.created_at <= now,
+                Article.provider_metadata["publication_time_recovered"].as_boolean().is_not(True),
             )
         )
         if fresh:

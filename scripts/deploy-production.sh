@@ -33,7 +33,7 @@ require_env_value() {
 }
 
 container_id() {
-  docker compose --profile app ps -q "$1"
+  docker compose --profile app --profile research ps -q "$1"
 }
 
 assert_running() {
@@ -68,8 +68,17 @@ if [[ "$action" == rollback ]]; then
   candidate="$DEPLOY_DIR/releases/$2"
   [[ -f "$candidate/manifest" ]] || fail "release is incomplete"
   (cd "$candidate" && sha256sum -c manifest >/dev/null) || fail "release integrity failed"
-  sha256sum -c "$candidate/config.sha256" >/dev/null || fail "restore the matching private configuration"
+  if [[ -f "$candidate/config-values.sha256" ]]; then
+    config_hash=$(sed '/^[[:space:]]*NEWS_AGENT_IMAGE[[:space:]]*=/d' "$ENV_FILE" | sha256sum | cut -d' ' -f1)
+    [[ "$config_hash" == "$(cat "$candidate/config-values.sha256")" ]] || fail "restore the matching private configuration"
+    if [[ -f "$candidate/mcp-config.sha256" ]]; then
+      sha256sum -c "$candidate/mcp-config.sha256" >/dev/null || fail "restore the matching MCP configuration"
+    fi
+  else
+    sha256sum -c "$candidate/config.sha256" >/dev/null || fail "restore the matching private configuration"
+  fi
   NEWS_AGENT_IMAGE=$(cat "$candidate/image")
+  export NEWS_AGENT_IMAGE
   EXPECTED_VOLUME=$(cat "$candidate/volume")
 fi
 [[ -n "${NEWS_AGENT_IMAGE:-}" ]] || fail "NEWS_AGENT_IMAGE is required"
@@ -105,7 +114,7 @@ free_disk_kib="$(df -Pk "$DEPLOY_DIR" | awk 'NR == 2 {print $4}')"
   fail "only $((free_disk_kib / 1024 / 1024)) GiB is free; at least $((MIN_DISK_KIB / 1024 / 1024)) GiB is required"
 
 export NEWS_AGENT_IMAGE
-docker compose --profile app config --quiet || fail "Docker Compose or .env validation failed"
+docker compose --profile app --profile research config --quiet || fail "Docker Compose or .env validation failed"
 
 docker info --format '{{json .SecurityOptions}}' | grep -q 'name=rootless' || fail "rootless Docker required"
 [[ -n "${EXPECTED_SCHEMA:-}" && -n "${EXPECTED_VOLUME:-}" ]] || fail "verify database revision and volume first"
@@ -124,6 +133,24 @@ check_database() {
   volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$id")
   [[ "$volume" == "$EXPECTED_VOLUME" ]] || fail "wrong PostgreSQL volume"
 }
+
+services=(bot scheduler)
+mcp_id=$(container_id research-mcp 2>/dev/null || true)
+if [[ -n "$mcp_id" ]]; then services+=(research-mcp); fi
+if [[ "$action" == rollback && -f "$candidate/services" ]]; then
+  saved_services=$(cat "$candidate/services")
+  [[ "$saved_services" == "bot scheduler" || "$saved_services" == "bot scheduler research-mcp" ]] || fail "invalid saved services"
+  if [[ "$saved_services" != "${services[*]}" ]]; then
+    # A failed startup stops all services. Restore the saved set on a cold rollback.
+    [[ -z "$mcp_id" && -z "$(container_id bot)" && -z "$(container_id scheduler)" ]] ||
+      fail "reconcile active MCP service before rollback"
+    services+=(research-mcp)
+  fi
+fi
+if [[ "${services[*]}" == *research-mcp* ]]; then
+  [[ -f .env.mcp && ! -L .env.mcp ]] || fail "private MCP configuration is missing"
+  docker compose --project-directory "$DEPLOY_DIR" -f "$candidate/docker-compose.yml" --profile app --profile research config --services | grep -qx research-mcp || fail "candidate does not support active MCP"
+fi
 
 check_drained() {
   local busy
@@ -154,6 +181,9 @@ if [[ "$action" == promote ]]; then
     [[ "$previous" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ &&
        "$previous" == "$(docker inspect --format '{{.Config.Image}}' "$scheduler_id")" ]] ||
       fail "previous applications must use one immutable digest"
+    if [[ -n "$mcp_id" ]]; then
+      [[ "$(docker inspect --format '{{.Config.Image}}' "$mcp_id")" == "$previous" ]] || fail "MCP must use the current application digest"
+    fi
     mkdir -p releases
     saved=$(mktemp -d "$DEPLOY_DIR/releases/release.XXXXXXXX")
     mkdir "$saved/scripts"
@@ -164,7 +194,15 @@ if [[ "$action" == promote ]]; then
     printf '%s\n' "$schema" > "$saved/schema"
     docker inspect --format '{{.Image}}' "$postgres_id" > "$saved/database-image"
     sha256sum .env > "$saved/config.sha256"
-    (cd "$saved" && sha256sum docker-compose.yml scripts/*.sh image volume schema database-image config.sha256 > manifest)
+    sed '/^[[:space:]]*NEWS_AGENT_IMAGE[[:space:]]*=/d' .env | sha256sum | cut -d' ' -f1 > "$saved/config-values.sha256"
+    printf '%s\n' "${services[*]}" > "$saved/services"
+    if [[ -n "$mcp_id" ]]; then sha256sum .env.mcp > "$saved/mcp-config.sha256"; fi
+    (
+      cd "$saved"
+      files=(docker-compose.yml scripts/*.sh image volume schema database-image config*.sha256 services)
+      if [[ -f mcp-config.sha256 ]]; then files+=(mcp-config.sha256); fi
+      sha256sum "${files[@]}" > manifest
+    )
     log "Rollback bundle: ${saved##*/}"
   fi
 else
@@ -173,12 +211,12 @@ else
 fi
 
 check_drained
-log "Draining bot and scheduler"
-docker compose --profile app stop --timeout "${DEPLOY_DRAIN_SECONDS:-180}" bot scheduler
-for service in bot scheduler; do
+log "Draining ${services[*]}"
+docker compose --profile app --profile research stop --timeout "${DEPLOY_DRAIN_SECONDS:-180}" "${services[@]}"
+for service in "${services[@]}"; do
   running=$(container_id "$service")
   [[ -z "$running" ]] || fail "$service still running"
-  stopped=$(docker compose --profile app ps -aq "$service")
+  stopped=$(docker compose --profile app --profile research ps -aq "$service")
   if [[ -n "$stopped" ]]; then
     code=$(docker inspect --format '{{.State.ExitCode}}' "$stopped")
     [[ "$code" != 137 ]] || fail "$service was killed during drain"
@@ -204,23 +242,23 @@ fi
 check_database
 if [[ "$action" == promote ]]; then
   log "Migrating once"
-  docker compose --profile app run --rm --no-deps migrate
-  heads=$(docker compose --profile app run --rm --no-deps migrate alembic heads)
+  docker compose --profile app --profile research run --rm --no-deps migrate
+  heads=$(docker compose --profile app --profile research run --rm --no-deps migrate alembic heads)
   [[ "$heads" == "$(sql 'SELECT version_num FROM alembic_version') (head)" ]] || fail "unexpected schema after migration"
 fi
 
 baseline=$(sql 'SELECT COALESCE(MAX(id),0) FROM job_runs')
 [[ "$baseline" =~ ^[0-9]+$ ]] || fail "invalid scheduler baseline"
 stop_failed_start() {
-  docker compose --profile app stop --timeout "${DEPLOY_DRAIN_SECONDS:-180}" bot scheduler
+  docker compose --profile app --profile research stop --timeout "${DEPLOY_DRAIN_SECONDS:-180}" "${services[@]}"
 }
 trap stop_failed_start EXIT
-docker compose --profile app up -d --no-build --no-deps --pull never --force-recreate bot scheduler
+docker compose --profile app --profile research up -d --no-build --no-deps --pull never --force-recreate "${services[@]}"
 sleep "$STARTUP_WAIT_SECONDS"
 deadline=$((SECONDS + ${DEPLOY_PROGRESS_TIMEOUT_SECONDS:-480}))
 while true; do
   check_database
-  for service in bot scheduler; do
+  for service in "${services[@]}"; do
     assert_running "$service"
     assert_expected_image "$service"
   done
@@ -231,6 +269,25 @@ while true; do
   (( SECONDS < deadline )) || fail "no fresh scheduler progress"
   sleep 5
 done
+if [[ "${services[*]}" == *research-mcp* ]]; then
+  docker compose --profile research exec -T research-mcp python -m news_agent.v2.reads get_market_changes >/dev/null
+  docker compose --profile research exec -T research-mcp python -c '
+from urllib.request import urlopen
+from urllib.error import HTTPError
+try:
+    urlopen("http://127.0.0.1:8000/mcp", timeout=5)
+except HTTPError as error:
+    if error.code != 401:
+        raise
+else:
+    raise SystemExit("MCP authentication check failed")
+'
+fi
+updated_env=$(mktemp "$DEPLOY_DIR/.env.XXXXXXXX")
+awk '$0 !~ /^[[:space:]]*NEWS_AGENT_IMAGE[[:space:]]*=/' "$ENV_FILE" > "$updated_env"
+printf 'NEWS_AGENT_IMAGE=%s\n' "$NEWS_AGENT_IMAGE" >> "$updated_env"
+chmod 600 "$updated_env"
+mv "$updated_env" "$ENV_FILE"
 trap - EXIT
 log "$action succeeded: $NEWS_AGENT_IMAGE"
-docker compose --profile app ps
+docker compose --profile app --profile research ps

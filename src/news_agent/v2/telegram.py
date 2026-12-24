@@ -2,7 +2,7 @@
 
 from urllib.parse import urlsplit
 
-RENDERER_VERSION = "industry-v1"
+RENDERER_VERSION = "industry-v2"
 COMMANDS = {"/changes", "/timeline", "/themes"}
 
 
@@ -25,7 +25,7 @@ def source_lines(evidence: list[dict]) -> list[str]:
         if url in seen or len(url) > 2048:
             continue
         seen.add(url)
-        label = item.get("origin") or parsed.hostname
+        label = parsed.hostname
         status = item.get("link_status", "unverified")
         lines.append(
             f"{label} · {item.get('published_at') or 'date unavailable'} · link {status}\n{url}"
@@ -35,7 +35,7 @@ def source_lines(evidence: list[dict]) -> list[str]:
     return lines or ["Source link unavailable."]
 
 
-def event_text(event: dict) -> str:
+def event_text(event: dict, *, detailed: bool = False) -> str:
     evidence = event.get("evidence") or []
     headline = (
         evidence[0].get("title", "Event details unavailable")
@@ -66,13 +66,23 @@ def event_text(event: dict) -> str:
     return (
         f"{change} · event {event.get('event_id')} revision {revision}\n"
         f"{headline[:350]}\n{event.get('known_at') or 'date unavailable'} · {score_label}\n"
-        f"{driver_text}\n" + "\n".join(source_lines(evidence))
+        + (f"{driver_text}\n" if detailed else "")
+        + "\n".join(source_lines(evidence))
     )
 
 
 def coverage_text(envelope: dict) -> str:
+    if envelope.get("status") in {"unavailable", "invalid_request"}:
+        return "Research unavailable. No completed, accessible snapshot can answer this request."
     gaps = envelope.get("coverage_gaps") or []
     freshness = "STALE" if envelope.get("stale") else "Stored snapshot"
+    gap_labels = {
+        "no_completed_run": "No completed research snapshot",
+        "missing_source": "Required source coverage is incomplete",
+        "stale_source": "A required source is stale",
+        "missing_approved_feed": "A required research feed is missing",
+    }
+    gaps = [gap_labels.get(str(gap), str(gap).replace("_", " ")) for gap in gaps]
     return (
         f"As of {envelope.get('as_of') or 'unavailable'} · {freshness}\n"
         f"Last source success: {envelope.get('last_source_success') or 'unavailable'}\n"
@@ -298,8 +308,11 @@ async def handle_v2(update, context) -> bool:
                     + "\n\n"
                     + "\n\n".join(event_text(event) for event in envelope.get("items", []))
                 )
-                if not envelope.get("items"):
-                    text += "\nNo stored events for this ticker in the selected view."
+                if envelope.get("status") in {"unavailable", "invalid_request"}:
+                    text += "\nCompany coverage cannot be inferred. Try again after publication."
+                elif not envelope.get("items"):
+                    text += "\nNo retained events for this ticker in the selected view."
+                text = ticker.upper().lstrip("$") + "\n" + text
                 await _reply_chunks(
                     message,
                     text,
@@ -316,6 +329,11 @@ async def handle_v2(update, context) -> bool:
                 + "\n\n"
                 + "\n".join(theme_text(theme) for theme in envelope.get("items", []))
             )
+            if (
+                envelope.get("status") not in {"unavailable", "invalid_request"}
+                and not envelope.get("items")
+            ):
+                text += "\nNo approved themes are available in this snapshot."
             await _reply_chunks(message, text)
         else:
             envelope = await query_view(settings, factory, "get_market_changes", {"limit": 100})
@@ -361,7 +379,10 @@ async def handle_v2(update, context) -> bool:
         )
         if envelope.get("event"):
             events.append({**envelope["event"], "evidence": envelope["items"]})
-    response = coverage_text(envelope) + "\n\n" + "\n\n".join(event_text(e) for e in events)
+    response = (
+        coverage_text(envelope) + "\n\n"
+        + "\n\n".join(event_text(e, detailed=True) for e in events)
+    )
     if "changed" in text.lower() and events:
         latest = await query_view(settings, factory, "get_market_changes", {"limit": 100})
         latest_events = {event.get("event_key"): event for event in latest.get("events", [])}

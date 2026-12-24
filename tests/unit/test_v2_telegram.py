@@ -147,3 +147,27 @@ async def test_cutover_reuses_public_reads_for_old_research_commands(monkeypatch
     update.message.text = "/sourcehealth"
     assert not await handle_v2(update, context)
     assert "Coverage cannot be inferred" in render_changes({"status": "unavailable"})["text"]
+
+
+async def test_unpublished_timeline_does_not_claim_company_had_no_events(monkeypatch):
+    update, context = update_context()
+    update.message.text = "/timeline MU"
+    query = AsyncMock(return_value={"status": "unavailable", "items": []})
+    monkeypatch.setattr("news_agent.v2.telegram.query_view", query)
+    assert await handle_v2(update, context)
+    reply = update.message.reply_text.await_args.args[0]
+    assert "MU" in reply and "Research unavailable" in reply
+    assert "coverage cannot be inferred" in reply
+    assert "No retained events" not in reply
+    assert "No recorded coverage gaps" not in reply
+
+
+def test_report_is_concise_and_details_retain_probabilities():
+    event = view()["events"][0]
+    event["score_drivers"] = {"formula": "Expected materiality", "probabilities": {"0": 1.0}}
+    event["evidence"] = [{"title": "Correction", "origin": "spoofed.example",
+                          "url": "https://issuer.example/filing"}]
+    rendered = event_text(event)
+    assert "Probabilities" not in rendered
+    assert "Probabilities" in event_text(event, detailed=True)
+    assert "issuer.example" in rendered and "spoofed.example" not in rendered
