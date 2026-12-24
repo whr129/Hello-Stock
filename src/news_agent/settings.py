@@ -65,6 +65,7 @@ class Settings(BaseSettings):
         default="http://127.0.0.1:8000/mcp", alias="V2_MCP_URL"
     )
     change_capture_enabled: bool = Field(default=False, alias="CHANGE_CAPTURE_ENABLED")
+    issuer_feeds_enabled: bool = Field(default=False, alias="ISSUER_FEEDS_ENABLED")
     theme_discovery_mode: Literal["off", "observe", "publish"] = Field(
         default="off", alias="THEME_DISCOVERY_MODE"
     )

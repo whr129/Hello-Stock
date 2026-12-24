@@ -27,9 +27,10 @@ from news_agent.v2.models import (
     UniverseMember,
     UniverseVersion,
 )
+from news_agent.v2.pilot_sources import ISSUER_FEEDS, issuer_source_ticker
 from news_agent.v2.scoring import PROMPT_VERSION
 
-SCORE_VERSION = "materiality-v1"
+SCORE_VERSION = "materiality-v2"
 
 
 class ProjectionPayload(TypedDict):
@@ -116,6 +117,26 @@ def aggregate_companies(
         )
     )
     return companies, industries
+
+
+def covered_issuers(
+    sources: list[Source], members: list[UniverseMember], cutoff: datetime, activated_at: datetime
+) -> set[str]:
+    """A successful issuer poll covers only its dated owner, never the entire roster."""
+    identities = {m.issuer_id: {m.ticker, *m.aliases} for m in members}
+    earliest = max(activated_at, cutoff - timedelta(hours=2))
+    covered = set()
+    for source in sources:
+        ticker = issuer_source_ticker(source)
+        if not ticker or source.last_error or not source.last_success_at:
+            continue
+        issuer_id = ISSUER_FEEDS[ticker][2]
+        if (
+            ticker in identities.get(issuer_id, ())
+            and earliest <= source.last_success_at <= cutoff
+        ):
+            covered.add(issuer_id)
+    return covered
 
 
 async def publish_projection(
@@ -211,10 +232,8 @@ async def _publish_projection(
         )
         kinds = {approved_source(s) for s in sources}
         gaps = ["missing_approved_feed:" + k for k in PILOT_FEEDS if k not in kinds]
-        if not any(k and k not in PILOT_FEEDS for k in kinds):
-            gaps.append("company_feed_unavailable")
         for source in sources:
-            if approved_source(source):
+            if approved_source(source) in PILOT_FEEDS:
                 interval = 3600  # Required feeds must have succeeded within two scheduler hours.
                 if source.last_success_at is None or not (
                     cutoff - timedelta(seconds=interval * 2) <= source.last_success_at <= cutoff
@@ -359,7 +378,12 @@ async def _publish_projection(
             item_records.append(
                 (event.id, assessment.id if assessment else None, evidence_ids, issuers, item)
             )
-        checked = member_ids - unchecked if not gaps else set()
+        covered = covered_issuers(sources, members, cutoff, universe.activated_at)
+        checked = covered - unchecked if not gaps else set()
+        if not covered:
+            gaps.append("company_feed_unavailable")
+        elif covered != member_ids:
+            gaps.append("company_feed_partial")
         member_data = [
             {"issuer_id": m.issuer_id, "ticker": m.ticker, "name": m.name, "industry": m.industry}
             for m in members
@@ -367,6 +391,7 @@ async def _publish_projection(
         companies, industries = aggregate_companies(member_data, events, checked_ids=checked)
         coverage = {
             "eligible": len(members),
+            "issuer_feeds_matched": len(covered),
             "checked": len(checked),
             "gaps": gaps,
             "unscored_issuers": sorted(unchecked),

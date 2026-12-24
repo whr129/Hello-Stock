@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hello Stock · V2 architecture</title>
+<title>Hello Stock · Architecture, guide and evaluation</title>
 <style>
 :root{--ink:#192d36;--light:#546770;--teal:#05665d;--rule:#d9e1e2;--paper:#f6f9f8;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
 *{box-sizing:border-box}
@@ -54,6 +54,13 @@ tr:last-child td{border:0}
 code{font: .89em var(--mono);overflow-wrap:anywhere}
 .links{display:flex;flex-wrap:wrap;gap:7px 19px;margin-top:19px;font-size:14px}
 ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--teal);font-weight:600}
+.bar{display:grid;grid-template-columns:155px 1fr 55px;align-items:center;gap:12px;margin:13px 0;font-size:14px}
+.bar b{text-align:right;font:600 14px var(--mono)}
+.track{background:#dbe6e4;border-radius:3px;position:relative;height:14px;overflow:hidden}
+.track i{display:block;height:100%;background:#087367;border-radius:3px}
+.track:after{content:"";position:absolute;left:66.6667%;top:0;bottom:0;border-left:2px solid #a1620b}
+@media(max-width:600px){.bar{grid-template-columns:minmax(0,1fr) auto;gap:4px}.track{grid-column:1/-1;grid-row:2}}
+@media print{.track,.track i{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 @media(max-width:950px){.layout{display:block;max-width:850px}aside{padding:23px 0 0;position:static;max-height:none}aside small{display:none}nav{margin:18px 0 0;display:flex;flex-wrap:wrap;gap:5px 17px}nav a{padding:3px 0;border:0;gap:5px}main{padding:32px 0}}
 @media(max-width:600px){.flow,.branch{display:flex;flex-direction:column;gap:0}.arrow{width:1px;height:20px}.arrow:after{top:auto;bottom:0;right:-3px;transform:rotate(45deg)}.branch .arrow{width:1px}.fork{display:none}.branch .read{margin-top:17px;position:relative}.branch .read:before{content:"↓";position:absolute;top:-19px;left:50%;color:#58767b}.branch .read+.read:before{content:"+"}figure{padding:16px}.node{flex:auto;padding:11px}.lead{font-size:16px}h2{font-size:23px}section{padding:27px 0}table,tbody,tr,td{display:block}thead{display:none}tr{border-bottom:1px solid var(--rule);padding:10px 0}td,td:first-child{width:auto;padding:3px 0;border:0}td[data-label]:before{content:attr(data-label) " · ";font-weight:600;color:var(--teal)}}
 @media print{aside,.links{display:none}.layout{display:block;padding:0}main{padding:0}body,td{font-size:11pt}figure,table,tr{break-inside:avoid}h2,h3{break-after:avoid}.node.core{color:var(--ink);background:white}.core small{color:var(--light)}}
@@ -64,13 +71,13 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <aside>
 <div class="brand"><svg viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="30" rx="7" fill="#124e4b"/><path d="M6 21V12M12 21V8M18 21V15M24 21V5" stroke="#bdeada" stroke-width="3"/></svg>Hello Stock</div>
 <nav aria-label="Contents">
-<a href="#architecture"><span>01</span>Architecture</a>
+<a href="#architecture"><span>01</span>Flow and layout</a>
 <a href="#data"><span>02</span>Data and coverage</a>
 <a href="#search"><span>03</span>Search and themes</a>
 <a href="#ranking"><span>04</span>Scoring</a>
 <a href="#access"><span>05</span>Private access</a>
-<a href="#alerts"><span>06</span>Telegram delivery</a>
-<a href="#evaluation"><span>07</span>Evaluation</a>
+<a href="#alerts"><span>06</span>User guide</a>
+<a href="#evaluation"><span>07</span>Test results</a>
 <a href="#release"><span>08</span>Deployment</a>
 <a href="#decisions"><span>09</span>Tradeoffs</a>
 </nav>
@@ -78,10 +85,10 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 </aside>
 <main>
 <header>
-<div class="label">Engineering / System design</div>
-<h1>Research architecture</h1>
-<p class="lead">Hello Stock collects market news on a private VPS. The scheduler builds dated research snapshots. Telegram delivers alerts and reports, and readers can trace each result to its evidence.</p>
-<div class="note"><strong>Release boundary.</strong> Keep daily delivery and paid research off until the US roster, company sources and ranking pilot pass review. Alerts have a separate policy and budget.</div>
+<div class="label">System design · V2</div>
+<h1>How Hello Stock works</h1>
+<p class="lead">Hello Stock collects market news on a private VPS. Telegram delivers time-sensitive alerts. Once a verified roster and the pilot are ready, a daily report will group changes by industry and company. Replies trace a result to its original evidence.</p>
+<div class="note"><strong>Release boundary.</strong> Daily reports are paused. Scheduled research spending is disabled. Alerts use a separate policy and budget. <a href="#evaluation">See the evaluation and remaining checks</a>.</div>
 </header>
 <section id="architecture">
 <h2><span class="index">01</span>Architecture</h2>
@@ -89,14 +96,25 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <div class="branch">
 <div class="node">Public feeds<small>News and releases</small></div>
 <span class="arrow"></span>
-<div class="node core">Scheduler<small>Validate and store</small></div>
+<div class="node core">Scheduler<small>Validate and store in PostgreSQL</small></div>
 <svg class="fork" viewBox="0 0 58 150" preserveAspectRatio="none" aria-hidden="true"><path d="M0 75H25V34H56M25 75V116H56M50 30L56 34L50 38M50 112L56 116L50 120" stroke="#718991" stroke-width="1.3" fill="none"/></svg>
-<div class="node read">Research path<small>Rank once per snapshot</small></div>
-<div class="node read">Alert path<small>Assess urgent changes</small></div>
+<div class="node read">Research path<small>Snapshot → MCP reads<br>Daily report → Telegram</small></div>
+<div class="node read">Alert path<small>Urgency check → Outbox<br>Confirmed send → Telegram</small></div>
 </div>
-<figcaption>Both paths use PostgreSQL. Research reads never trigger collection, model calls or delivery.</figcaption>
+<figcaption>The two paths run independently. Direct issuer feeds enter research only. Reading stored results never triggers collection, model calls or delivery.</figcaption>
 </figure>
 <p>The bot, scheduler and read-only MCP server run as separate containers. PostgreSQL stores evidence, issuer versions, decisions and delivery receipts. pgvector shares the same database.</p>
+<h3>Project layout</h3>
+<p>Application paths below are relative to <code>src/news_agent/</code>.</p>
+<table><thead><tr><th>Directory</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td><code>scheduler/</code><br><code>graph/</code></td><td>Run timed jobs and bulk refreshes. With capture enabled, evaluate revisions and attempt publication every 15 minutes. Run issuer polls and theme discovery hourly when enabled.</td></tr>
+<tr><td><code>ingestion/</code><br><code>markets/</code></td><td>Read public data, pace requests and normalize articles and market observations.</td></tr>
+<tr><td><code>v2/</code></td><td>Validate membership, collect issuer releases, preserve evidence, assess events, publish snapshots and serve read-only tools. Replay uses historical cutoffs.</td></tr>
+<tr><td><code>alerts/</code></td><td>Run the fast collector, provider assessment, deduplication, budget checks and delivery queue separately.</td></tr>
+<tr><td><code>bot/</code> · <code>app/</code><br><code>agent/</code></td><td>Authorize Telegram requests, resolve replies and route open-ended questions to one main agent. Research commands read stored results.</td></tr>
+<tr><td><code>storage/</code> · <code>memory/</code><br><code>observability/</code></td><td>Manage database access, private memory, traces and delivery state. Private records stay outside research tools.</td></tr>
+<tr><td>Repository root</td><td><code>migrations/</code> owns schema history. <code>tests/</code> holds verification. <code>scripts/</code>, Compose and GitHub Actions handle backup and deployment.</td></tr>
+</tbody></table>
 </section>
 
 <section id="data">
@@ -130,7 +148,7 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 
 <section id="ranking">
 <h2><span class="index">04</span>Scoring</h2>
-<p>The research pilot accepts monetary policy statements from the Federal Reserve and CPI and employment releases from BLS. SEC collection is disabled. These three feeds cover the economy. Company rankings need a separate issuer source.</p>
+<p>The research pilot accepts monetary policy statements from the Federal Reserve and CPI and employment releases from BLS. SEC collection is disabled. These three feeds cover the economy. Nine opt-in company feeds cover AMD, INTC, INTU, KLAC, MCHP, MRVL, NVDA, TER and TSLA. Each poll covers only its own issuer after activation. Publication and collection must agree on the owner. Older releases, calendar notices and broad headline matches cannot authorize paid work.</p>
 <figure><div class="flow">
 <div class="node">Eligibility<small>Source, event, dates</small></div><span class="arrow"></span>
 <div class="node">Budget<small>Reuse or reserve</small></div><span class="arrow"></span>
@@ -138,7 +156,7 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <div class="node">Snapshot<small>Industry → issuer → event</small></div>
 </div><figcaption>Missing evidence or unavailable budget leaves an event unassessed. An unknown charge keeps its reservation until reconciliation.</figcaption></figure>
 <table><thead><tr><th>Measure</th><th>Calculation</th></tr></thead><tbody>
-<tr><td>Event materiality</td><td>Expected level from 0 to 3. <code>P(1) + 2P(2) + 3P(3)</code>. Measures significance, not expected return.</td></tr>
+<tr><td>Event materiality</td><td>Expected level from 0 to 3. <code>P(1) + 2P(2) + 3P(3)</code>. Measures significance. It gives no price direction or expected return.</td></tr>
 <tr><td>Company priority</td><td>Highest active direct event score. Independent sources and recency break ties.</td></tr>
 <tr><td>Industry breadth</td><td>Share of checked issuers scoring at least 2. Compare only fully covered industries with at least five issuers.</td></tr>
 </tbody></table>
@@ -158,7 +176,17 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 </section>
 
 <section id="alerts">
-<h2><span class="index">06</span>Telegram delivery</h2>
+<h2><span class="index">06</span>Telegram user guide</h2>
+<p>Use the configured private chat. Start with <code>/help</code>. Reply directly to the original message to keep the same evidence, even after a newer release.</p>
+<table><thead><tr><th>Task</th><th>What to do</th></tr></thead><tbody>
+<tr><td>Check today</td><td>Use <code>/alerts</code> for recent activity, <code>/sourcehealth</code> for feed problems and <code>/runtime</code> for job status.</td></tr>
+<tr><td>Check evidence</td><td>Reply with “source?”, “what changed?” or “why” plus a ticker. Use the source link to read the original. A missing reference or unverified URL stays labeled.</td></tr>
+<tr><td>Give feedback</td><td>Tap <strong>Useful</strong>, <strong>Already knew</strong> or <strong>Irrelevant</strong> on a confirmed alert. The first rating is retained.</td></tr>
+<tr><td>Read a snapshot</td><td>After publication, <code>/changes</code> groups events by industry. <code>/timeline</code> accepts up to three symbols. An unavailable snapshot means coverage is missing.</td></tr>
+<tr><td>Follow themes</td><td><code>/themes</code> shows published topics only. Observation mode keeps proposed themes private.</td></tr>
+<tr><td>Ask a new question</td><td>Send a normal message outside a reply for general research. This path can use a model and web search. <code>/memory</code> and <code>/forget</code> manage private memories.</td></tr>
+</tbody></table>
+<h3>Delivery rules</h3>
 <table><thead><tr><th>Path</th><th>Delivery rules</th></tr></thead><tbody>
 <tr><td>Alerts</td><td>Collect, assess and dispatch independently. The host checks freshness, confidence, quiet hours, cooldown and rate limits before sending.</td></tr>
 <tr><td>Daily report</td><td>Use the latest completed snapshot. Compare against the last confirmed report for the same recipient and renderer. Save exact chunks before delivery.</td></tr>
@@ -170,7 +198,34 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 </section>
 
 <section id="evaluation">
-<h2><span class="index">07</span>Evaluation and observability</h2>
+<h2><span class="index">07</span>Evaluation · 24 December 2026</h2>
+<p><strong>Decision — keep reports paused.</strong> The delivery rehearsal passed. The data still cannot support a fair industry ranking. No verified roster was active at the test cutoff.</p>
+<h3>What the source tests found</h3>
+<table><thead><tr><th>Test</th><th>Measured result</th><th>Interpretation</th></tr></thead><tbody>
+<tr><td>Roster</td><td data-label="Measured">500 dated price checks. 464 reconstructed values within 1% of a screen.</td><td data-label="Limit">A screen timestamp cannot establish the valuation date. Of 64 flagged cases, 31 specific questions have supporting evidence and 33 remain open.</td></tr>
+<tr><td>Issuer collection</td><td data-label="Measured">9 of 9 feeds yielded 26 dated releases. 25 were older than 72 hours.</td><td data-label="Limit">One recent item. The isolated PostgreSQL run stored zero legacy articles and zero embeddings. All test writes rolled back.</td></tr>
+<tr><td>Headline discovery</td><td data-label="Measured">54 of 500 candidates mentioned across all outlets. 3 of 500 across ten priority domains.</td><td data-label="Limit">95 of 96 one-minute archive samples available on 23 December UTC. A mention cannot prove relevance or ownership.</td></tr>
+<tr><td>Release wires</td><td data-label="Measured">5 of 6 feeds returned 96 dated entries in total. Two matched a candidate ticker.</td><td data-label="Limit">Only one matched the issuer as publisher. The other came from a law firm. Keep this path in discovery.</td></tr>
+</tbody></table>
+<h3>OpenAI Decisions · public releases</h3>
+<p>Mean materiality on a 0–3 scale. We classified 26 public releases by headline before scoring, including historical items that live collection would exclude.</p>
+<figure aria-label="Mean scores on 26 public releases">
+<div class="bar"><span>Results or output · 2</span><div class="track"><i style="width:39.333%"></i></div><b>1.18</b></div>
+<div class="bar"><span>Other releases · 16</span><div class="track"><i style="width:32.583%"></i></div><b>0.98</b></div>
+<div class="bar"><span>Dividends · 3</span><div class="track"><i style="width:29.444%"></i></div><b>0.88</b></div>
+<div class="bar"><span>Webcasts · 5</span><div class="track"><i style="width:8.667%"></i></div><b>0.26</b></div>
+<figcaption>Amber line at 2, the threshold for industry breadth. The maximum individual score was 1.69. No independent urgency labels were available for these items.</figcaption>
+</figure>
+<table><thead><tr><th>Evaluation</th><th>Result</th><th>Estimated cost</th></tr></thead><tbody>
+<tr><td>Alert routing</td><td data-label="Result">23/24 synthetic routes correct. All 8 urgent detected. No false urgency. Sentiment accuracy 75%.</td><td data-label="Estimate">$0.0032720</td></tr>
+<tr><td>Research proxy</td><td data-label="Result">On the same 24 cases, all 8 urgent scored at least 2 and all 16 others scored below 2.</td><td data-label="Estimate">$0.0025489</td></tr>
+<tr><td>Public releases</td><td data-label="Result">26/26 valid scores. Zero reached 2. The sample cannot measure critical misses.</td><td data-label="Estimate">$0.0030025</td></tr>
+<tr><td>Total</td><td data-label="Result">74 test calls across 50 inputs. Estimated from token usage. Excludes normal alert traffic.</td><td data-label="Estimate"><strong>$0.0088234</strong></td></tr>
+</tbody></table>
+<h3>Delivery rehearsal</h3>
+<p>Seven simulated days used PostgreSQL, the production renderer and a fake Telegram transport. All seven duplicate attempts were suppressed, eight replies found their original revision and seven cross-chat lookups were denied. A timeout stopped automatic retries. No live messages were sent.</p>
+<div class="links"><a href="eval/v2-decisions-20261224.md">Synthetic holdout</a><a href="../tests/regression/test_v2_delivery_rehearsal.py">Rehearsal test</a><a href="../docs/v2-data.md#direct-issuer-collection">Collection settings</a></div>
+<h3>Remaining release checks</h3>
 <ol>
 <li><strong>Verify coverage.</strong> Require 500 distinct eligible issuers, current primary evidence and a reviewed company source. Record missing dates and feed failures.</li>
 <li><strong>Replay in time order.</strong> Build a 20-trading-day baseline. Freeze rankings before joining independent labels and one- and five-session benchmark-relative outcomes.</li>

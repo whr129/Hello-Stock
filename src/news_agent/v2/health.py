@@ -19,6 +19,8 @@ def feed_health(sources: list[Source], now: datetime) -> dict[str, dict[str, int
     result = {kind: {"approved": 0, "fresh": 0, "errors": 0} for kind in PILOT_FEEDS}
     for source in sources:
         kind = approved_source(source)
+        if kind == "issuer_release":
+            result.setdefault(kind, {"approved": 0, "fresh": 0, "errors": 0})
         if kind not in result:
             continue
         result[kind]["approved"] += 1
@@ -127,6 +129,7 @@ async def health_report(
         name: getattr(settings, name)
         for name in (
             "change_capture_enabled",
+            "issuer_feeds_enabled",
             "research_decisions_enabled",
             "research_monthly_budget_usd",
             "daily_research_report_enabled",
@@ -137,10 +140,12 @@ async def health_report(
     }
     flags["market_alerts_enabled"] = alert_settings.market_alerts_enabled
     flags["market_alert_strict_sources"] = alert_settings.market_alert_strict_sources
-    # The current approved pilot contains only macro feeds.
     gaps = []
-    if not any(approved_source(s) and approved_source(s) not in PILOT_FEEDS for s in sources):
+    issuer_feeds = feeds.get("issuer_release")
+    if not issuer_feeds:
         gaps.append("company_feed_unavailable")
+    elif issuer_feeds["fresh"] < 500 or issuer_feeds["errors"]:
+        gaps.append("company_feed_partial")
     if roster != {"active_versions": 1, "active_members": 500}:
         gaps.append("active_500_company_roster_missing")
     gaps.extend(

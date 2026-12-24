@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -13,6 +14,25 @@ from news_agent.scheduler.service import (
     run_scheduler_tick,
 )
 from news_agent.settings import Settings
+
+
+async def test_issuer_polls_isolate_feed_failures_and_report_only_counts(monkeypatch):
+    from news_agent.scheduler.jobs import _collect_issuers
+    from news_agent.v2 import issuer_feeds
+
+    assert not Settings(_env_file=None).issuer_feeds_enabled
+    factory = SimpleNamespace(begin=Mock(side_effect=lambda: nullcontext(object())))
+    collector = AsyncMock(side_effect=[
+        {"AMD": {"error": "private provider detail"}},
+        {"INTC": {"observations_processed": 1, "page_errors": 1}},
+        {"INTU": {"observations_processed": 2, "page_errors": 0}},
+    ])
+    monkeypatch.setattr(issuer_feeds, "ISSUER_FEEDS", ["AMD", "INTC", "INTU"])
+    monkeypatch.setattr(issuer_feeds, "collect_issuer_feeds", collector)
+    assert await _collect_issuers(factory) == {
+        "sources": 3, "observations_processed": 3, "failed": 2,
+    }
+    assert factory.begin.call_count == 3
 
 
 @pytest.mark.asyncio

@@ -129,6 +129,26 @@ Measure issuers checked, issuers mentioned and verified primary coverage separat
 An empty window cannot prove the absence of news. Neither source checks nor
 headline matches enable research scoring or qualify a day for the ranking pilot.
 
+## Direct issuer collection
+
+Preview the fixed URLs with `python -m news_agent.v2.issuer_feeds`. For one
+manual poll use `--apply --limit 3`. Repeat `--ticker` to select specific feeds.
+The scheduler requires both `CHANGE_CAPTURE_ENABLED=true` and
+`ISSUER_FEEDS_ENABLED=true`. It polls nine feeds hourly, up to three releases
+per feed. A successful poll can return old releases.
+
+| Check | Result |
+| --- | --- |
+| Fixed issuer host, original release path, publication time with zone and usable text | Keep a public observation with a stable source and revision. Reject redirects. |
+| Older than 72 hours at first collection | Retain for historical reference only. |
+| Issuer ID and ticker or alias match the roster at publication and collection | Link the event only to the source owner. Later activation cannot backdate a match. |
+| Missing date, missing excerpt or partial page fetch | Skip invalid items. Inspect errors and processed counts in the scheduler trace. |
+
+The collector never adds legacy articles, triggers embeddings or queues alerts.
+The dedicated sources remain separate from manual refresh. Turning the issuer
+switch off stops scheduled collection and preserves public evidence. Apple stays
+outside this set because update times alone do not establish publication.
+
 ## Free valuation checks
 
 Use dated USD share prices from the [ITOT](https://www.ishares.com/us/products/239724/)

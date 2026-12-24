@@ -71,6 +71,13 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
                     _market_periodic("research_projection", research, 900, trace, stop),
                     name="research-projection",
                 )
+                if settings.issuer_feeds_enabled:
+                    tasks.create_task(
+                        _market_periodic(
+                            "issuer_releases", lambda: _collect_issuers(factory), 3600, trace, stop
+                        ),
+                        name="issuer-releases",
+                    )
             if settings.change_capture_enabled and settings.theme_discovery_mode != "off":
                 from news_agent.v2.discovery import discover_themes
 
@@ -111,6 +118,20 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
                     alert_settings.market_alert_dispatch_seconds, trace, stop,
                 ), name="market-alert-deliver",
             )
+
+
+async def _collect_issuers(factory: async_sessionmaker) -> dict[str, int]:
+    from news_agent.v2.issuer_feeds import ISSUER_FEEDS, collect_issuer_feeds
+
+    processed = failed = 0
+    for ticker in ISSUER_FEEDS:
+        async with factory.begin() as session:
+            result = await collect_issuer_feeds(session, tickers=[ticker], limit=3)
+        counts = result[ticker]
+        processed += counts.get("observations_processed", 0)
+        if not counts.get("observations_processed") or counts.get("page_errors"):
+            failed += 1
+    return {"sources": len(ISSUER_FEEDS), "observations_processed": processed, "failed": failed}
 
 
 async def _market_periodic(

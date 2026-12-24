@@ -4,7 +4,7 @@ import argparse
 import json
 import re
 from calendar import timegm
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
@@ -44,6 +44,58 @@ RELEASES = {
     "TSLA": ("https://ir.tesla.com/rss.xml", "/", "sec-cik-0001318605"),
     "AAPL": ("https://www.apple.com/newsroom/rss-feed.rss", "/newsroom/", "sec-cik-0000320193"),
 }
+
+
+ISSUER_FRESHNESS = timedelta(hours=72)
+# Apple publishes update-only entries; those cannot establish original publication time.
+ISSUER_FEEDS = {ticker: value for ticker, value in RELEASES.items() if ticker != "AAPL"}
+
+
+def issuer_source_ticker(source) -> str | None:
+    """Recognize only the dedicated collector's fixed, public issuer sources."""
+    config = source.config or {}
+    ticker = config.get("issuer_ticker")
+    if not isinstance(ticker, str) or ticker not in ISSUER_FEEDS:
+        return None
+    feed, _, issuer_id = ISSUER_FEEDS[ticker]
+    if (
+        source.provider != "issuer_rss"
+        or source.owner_user_id is not None
+        or not source.enabled
+        or source.url != feed
+        or source.external_account != feed
+        or config.get("feed_url", feed) != feed
+        or config.get("issuer_id") != issuer_id
+        or config.get("research_review_kind") != "issuer_release"
+        or config.get("research_enabled") is not True
+        or config.get("pipeline_tier") != "v2_issuer"
+        or config.get("alert_enabled") is not False
+    ):
+        return None
+    return ticker
+
+
+def issuer_release_url(ticker: str, value: str) -> bool:
+    """Allow only canonical original release paths, without redirects or tracking URLs."""
+    if not value.isascii() or any(c.isspace() for c in value) or "?" in value or "#" in value:
+        return False
+    try:
+        link = urlsplit(value)
+    except ValueError:
+        return False
+    feed, prefix, _ = ISSUER_FEEDS[ticker]
+    if (
+        link.scheme != "https" or link.netloc != urlsplit(feed).netloc
+        or link.query or link.fragment
+    ):
+        return False
+    pattern = (
+        re.escape(prefix) + r"[0-9]+/[a-zA-Z0-9-]+/?"
+        if ticker in PRESS_ROOMS
+        else r"/news/[a-zA-Z0-9-]+/?" if ticker == "NVDA"
+        else r"/press-release/[a-zA-Z0-9-]+/?"
+    )
+    return re.fullmatch(pattern, link.path) is not None
 
 
 def check_headlines(entries: list, members: list[dict]) -> dict:
@@ -175,7 +227,7 @@ class _ReleasePage(HTMLParser):
 
     def handle_data(self, data):
         if self.in_paragraph and not self.hidden_text:
-            self.paragraph += data[: 256 - len(self.paragraph)]
+            self.paragraph += data[: 8000 - len(self.paragraph)]
 
     def handle_endtag(self, tag):
         if tag in {"script", "style"}:
