@@ -150,7 +150,12 @@ async def test_daily_report_retries_with_backoff_and_stops_at_limit(delivery):
 @pytest.mark.asyncio
 async def test_daily_report_resumes_partial_chunks_without_rebuilding(delivery, monkeypatch):
     monkeypatch.setattr(reports, "split_telegram_message", lambda _: ["first", "second", "third"])
-    delivery.bot.send_message.side_effect = [None, RuntimeError("retry"), None, None]
+    from types import SimpleNamespace
+
+    delivery.bot.send_message.side_effect = [
+        SimpleNamespace(message_id=1), RuntimeError("retry"),
+        SimpleNamespace(message_id=3), SimpleNamespace(message_id=4),
+    ]
     await delivery.new_service().deliver_if_due(NOW)
     assert delivery.runs["2026-09-20"].run_metadata["chunks_sent"] == 1
     retry = delivery.new_service()
@@ -161,6 +166,7 @@ async def test_daily_report_resumes_partial_chunks_without_rebuilding(delivery, 
     ]
     assert delivery.runs["2026-09-20"].status == "completed"
     assert delivery.runs["2026-09-20"].run_metadata["chunks_sent"] == 3
+    assert delivery.runs["2026-09-20"].run_metadata["message_ids"] == [1, 3, 4]
     assert delivery.runs["2026-09-20"].run_metadata["delivery_error"] is None
 
 
