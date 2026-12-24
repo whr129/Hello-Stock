@@ -319,6 +319,7 @@ async def _publish_projection(
                 "event_key": event.event_key,
                 "revision": event.revision,
                 "event_type": event.event_type,
+                "change": event.payload.get("change"),
                 "status": event.status,
                 "known_at": event.known_at.isoformat(),
                 "known_timestamp": event.known_at.timestamp(),

@@ -89,7 +89,7 @@ def _evidence(value: dict) -> dict:
 def _event(value: dict, *, citations: bool = True) -> dict:
     result = _pick(
         value,
-        "event_id event_key revision event_type status known_at issuer_ids materiality "
+        "event_id event_key revision event_type change status known_at issuer_ids materiality "
         "independent_sources assessment_status",
     )
     drivers = value.get("score_drivers")

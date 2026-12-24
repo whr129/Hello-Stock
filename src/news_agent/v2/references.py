@@ -38,4 +38,11 @@ async def lookup_reply(factory, chat_id: int, message_id: int) -> dict | None:
         run_id = metadata.get("v2_context", {}).get("run_id")
         if not run_id or index >= len(chunks) or index >= metadata["chunks_sent"]:
             return None
-        return {"alert_id": None, "run_id": run_id, "event_ids": chunks[index]["event_ids"]}
+        context = metadata["v2_context"]
+        return {
+            "alert_id": None,
+            "run_id": run_id,
+            "event_ids": chunks[index]["event_ids"],
+            "revisions": context.get("revisions", {}),
+            "tickers": context.get("tickers", {}),
+        }

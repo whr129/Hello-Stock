@@ -57,6 +57,8 @@ class Settings(BaseSettings):
         default=SecretStr(""), alias="OPENROUTER_API_KEY", repr=False
     )
     harness_config_file: str = Field(default="", alias="HARNESS_CONFIG_FILE")
+    v2_telegram_enabled: bool = Field(default=False, alias="V2_TELEGRAM_ENABLED")
+    v2_reports_enabled: bool = Field(default=False, alias="V2_REPORTS_ENABLED")
     v2_mcp_token: SecretStr = Field(default=SecretStr(""), alias="V2_MCP_TOKEN")
     v2_mcp_url: Literal["http://127.0.0.1:8000/mcp", "http://research-mcp:8000/mcp"] = Field(
         default="http://127.0.0.1:8000/mcp", alias="V2_MCP_URL"

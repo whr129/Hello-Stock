@@ -244,3 +244,27 @@ async def test_daily_report_preserves_financial_guardrails(delivery, monkeypatch
 
     assert "You should buy" not in text
     assert "cannot provide buy/sell recommendations" in text
+
+
+async def test_v2_private_chunks_and_uncertain_send_do_not_replay(delivery):
+    delivery.settings.v2_reports_enabled = True
+    service = delivery.new_service()
+    await service.deliver_if_due(NOW)
+    delivery.conversations.latest_user_chat_id.assert_not_awaited()
+    delivery.bot.send_message.assert_not_awaited()
+    delivery.settings.daily_research_report_chat_id = 42
+    service._build_v2_report = AsyncMock(return_value={
+        "text": "saved report", "context": {"run_id": 7},
+        "chunks": [{"text": "first", "event_ids": [4]}, {"text": "second", "event_ids": [5]}],
+    })
+    delivery.bot.send_message.side_effect = [SimpleNamespace(message_id=41), TimeoutError()]
+    await service.deliver_if_due(NOW)
+    await service.deliver_if_due(NOW + timedelta(minutes=10))
+    assert [call.kwargs["text"] for call in delivery.bot.send_message.await_args_list] == [
+        "first", "second"
+    ]
+    saved = delivery.runs["2026-09-20"].run_metadata
+    assert saved["delivery_status"] == "unknown"
+    assert saved["message_ids"] == [41]
+    assert saved["chunks_sent"] == 1
+    service._build_v2_report.assert_awaited_once()

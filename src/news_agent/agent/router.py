@@ -80,6 +80,7 @@ def skills_response() -> str:
         "Commands:\n"
         "\n"
         "Research: /research, /candidates, /signals <ticker>, /researchstatus, /sourcehealth\n"
+        "V2 (when enabled): /changes, /timeline <ticker> [ticker], /themes\n"
         "\n"
         "Sources: /sources, /addsource <provider> <target>, /sourceconfig <id> <key> <value>, "
         "/sourcefields <id> <field> <value>, /sourcetest <id>, /removesource <id>\n"
