@@ -53,6 +53,15 @@ DEFAULT_SOURCE_PACK_PATH = (
 )
 
 
+def scheduled_capture_only(settings: Settings | None, state: SchedulerState) -> bool:
+    """Retire automatic v1 research only after both v2 switches are enabled."""
+    return bool(
+        getattr(settings, "v2_reports_enabled", False)
+        and getattr(settings, "change_capture_enabled", False)
+        and state.get("metadata", {}).get("scheduled") is True
+    )
+
+
 def _source_dict_to_model(payload: dict[str, Any]) -> Source:
     return Source(
         id=payload["id"],
@@ -106,6 +115,14 @@ class SchedulerNodes:
                 result = await func(state)
             except Exception as exc:
                 message = str(exc)
+                if state.get("job_id"):
+                    async with self.session_factory() as session:
+                        job = await session.get(JobRun, state["job_id"])
+                        if job is not None:
+                            await JobRepository(session).finish(
+                                job, status="failed", error_message=message,
+                            )
+                            await session.commit()
                 await self.trace_service.finish_step(
                     step_id,
                     status="failed",
@@ -668,13 +685,18 @@ class SchedulerNodes:
                 )
                 quality["fetched"] += 1
                 quality_by_id["fetched"] += 1
-                classification = await self.market_impact_classifier.classify(
-                    title=title,
-                    text=text,
-                    category=item.get("category", ""),
-                    source=item.get("source_name", ""),
-                    provider=item.get("provider", ""),
-                )
+                if scheduled_capture_only(getattr(self, "settings", None), state):
+                    classification = self.market_impact_classifier.classify_deterministic(
+                        title=title, text=text, category=item.get("category", ""),
+                    )
+                else:
+                    classification = await self.market_impact_classifier.classify(
+                        title=title,
+                        text=text,
+                        category=item.get("category", ""),
+                        source=item.get("source_name", ""),
+                        provider=item.get("provider", ""),
+                    )
                 classification_metadata.append(
                     {
                         "title": title[:160],

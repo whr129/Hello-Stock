@@ -156,7 +156,8 @@ async def test_run_scheduler_tick_triggers_due_tiered_pipelines(monkeypatch, inj
         async def can_start_refresh(self) -> bool:
             return True
 
-        async def run_refresh(self, job_type: str = "manual_refresh"):
+        async def run_refresh(self, job_type: str = "manual_refresh", *, scheduled=False):
+            assert scheduled is True
             calls.append(job_type)
             return RefreshSummary(job_type, 0, 0, 0, 0, {}, [])
 
@@ -226,3 +227,21 @@ async def test_daily_report_reuses_scheduler_factory_on_idle_tick(monkeypatch) -
 
     report.assert_called_once_with(factory, settings)
     report.return_value.deliver_if_due.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scheduled", [False, True])
+async def test_refresh_forwards_scheduled_origin_to_graph(monkeypatch, scheduled):
+    from news_agent.scheduler import jobs
+
+    graph = SimpleNamespace(ainvoke=AsyncMock(return_value={}))
+    monkeypatch.setattr(jobs, "build_scheduler_graph", Mock(return_value=graph))
+    control = SchedulerControlService(Settings(_env_file=None), Mock())
+    if scheduled:
+        await control.run_refresh("breaking_resources", scheduled=True)
+    else:
+        await control.run_refresh("breaking_resources")
+    graph.ainvoke.assert_awaited_once_with({
+        "job_type": "breaking_resources", "errors": [],
+        "metadata": {"scheduled": True} if scheduled else {},
+    })

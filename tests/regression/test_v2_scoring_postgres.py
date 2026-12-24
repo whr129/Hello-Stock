@@ -184,7 +184,7 @@ async def test_concurrent_reservation_cache_and_explicit_unknown_reconciliation(
         assert budget.reserved_usd == Decimal("0.05") and budget.spent_usd == 0
     assert await engine.assess(event_id, now=now) == "unknown"
     await reconcile_assessment(
-        sessions,
+        sessions,  # noqa: F811
         assessment_id,
         settled_cost=Decimal("0.01"),
         request_id="verified-request",
@@ -231,3 +231,42 @@ async def test_projection_freezes_cutoff_and_concurrent_publication(sessions):  
     assert await publish_projection(sessions, cutoff=cutoff) == published[0]
     async with sessions() as session:
         assert (await session.get(ProjectionRun, published[0])).payload == original
+
+
+@pytest.mark.asyncio
+async def test_historical_events_are_not_scored_or_published_and_unassessed_live_events_are_visible(
+    sessions,  # noqa: F811
+    monkeypatch,
+):  # noqa: F811
+    from unittest.mock import AsyncMock
+
+    ids, now, key = await seed(sessions)
+    async with sessions.begin() as session:
+        historical = await session.get(EventRevision, ids[0])
+        historical.payload = {"historical_partial": True}
+    client = FakeClient()
+    engine = service(sessions, client)
+    assert await engine.assess(ids[0], now=now) == "historical_backfill"
+    assert client.calls == 0
+    observed = []
+
+    async def no_call(event_id, **kwargs):
+        observed.append(event_id)
+        return "disabled"
+
+    monkeypatch.setattr(engine, "assess", AsyncMock(side_effect=no_call))
+    await engine.process_once(limit=100)
+    assert ids[0] not in observed
+    assert ids[1] in observed
+    cutoff = datetime.now(UTC)
+    run_id = await publish_projection(sessions, cutoff=cutoff)
+    async with sessions() as session:
+        run = await session.get(ProjectionRun, run_id)
+        assert ids[0] not in {event["event_id"] for event in run.payload["events"]}
+        company = next(c for c in run.payload["companies"] if c["issuer_id"] == key)
+        assert company["event_ids"] == [ids[1]]
+        assert company["materiality"] is None
+        assert not company["checked"]
+        industry = next(g for g in run.payload["industries"] if g["industry"] == "Test")
+        assert company in industry["companies"]
+        assert industry["breadth"] is None

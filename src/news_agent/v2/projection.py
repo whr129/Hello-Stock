@@ -53,7 +53,7 @@ def aggregate_companies(
     """One maximum per directly affected issuer; incomplete industries remain unranked."""
     by_issuer: dict[str, list[dict]] = defaultdict(list)
     for event in events:
-        if event["status"] != "active" or event["materiality"] is None:
+        if event["status"] != "active":
             continue
         for issuer_id in set(event["issuer_ids"]):
             by_issuer[issuer_id].append(event)
@@ -63,7 +63,8 @@ def aggregate_companies(
         best = sorted(
             changes,
             key=lambda e: (
-                -e["materiality"],
+                e["materiality"] is None,
+                -(e["materiality"] or 0),
                 -e["independent_sources"],
                 -e["known_timestamp"],
                 e["event_id"],
@@ -71,7 +72,8 @@ def aggregate_companies(
         )
         company = {
             **member,
-            "checked": member["issuer_id"] in checked_ids,
+            "checked": member["issuer_id"] in checked_ids
+            and all(event["materiality"] is not None for event in changes),
             "materiality": best[0]["materiality"] if best else None,
             "event_ids": [e["event_id"] for e in best],
             "independent_sources": best[0]["independent_sources"] if best else 0,
@@ -84,9 +86,10 @@ def aggregate_companies(
         checked = [c for c in group if c["checked"]]
         affected = [c for c in checked if c["materiality"] is not None and c["materiality"] >= 2]
         ranked = sorted(
-            [c for c in group if c["materiality"] is not None],
+            [c for c in group if c["event_ids"]],
             key=lambda c: (
-                -c["materiality"],
+                c["materiality"] is None,
+                -(c["materiality"] or 0),
                 -c["independent_sources"],
                 -c["known_timestamp"],
                 c["issuer_id"],
@@ -222,6 +225,7 @@ async def _publish_projection(
                 .where(
                     EventRevision.known_at <= cutoff,
                     EventRevision.known_at > boundary,
+                    EventRevision.payload["historical_partial"].as_boolean().is_not(True),
                 )
                 .distinct(EventRevision.event_key)
                 .order_by(
@@ -242,6 +246,10 @@ async def _publish_projection(
                     .join(Source, Source.id == MarketObservation.source_id)
                     .where(
                         EventEvidence.event_revision_id == event.id,
+                        EventEvidence.relationship == "supports",
+                        MarketObservation.metadata_json["historical_partial"]
+                        .as_boolean()
+                        .is_not(True),
                         MarketObservation.public.is_(True),
                         MarketObservation.observed_at <= cutoff,
                         MarketObservation.published_at <= cutoff,
@@ -297,9 +305,9 @@ async def _publish_projection(
                 ).eligible
                 for o, source in linked
             )
-            if qualifies and assessment is None:
+            if assessment is None:
                 unchecked.update(issuers)
-                if not issuers:
+                if qualifies and not issuers:
                     gaps.append("unscored_macro:" + str(event.id))
             evidence = [
                 {
@@ -416,6 +424,7 @@ async def _theme_snapshots(session: Any, run_id: int, cutoff: datetime) -> list[
             select(EventRevision)
             .where(
                 EventRevision.known_at <= cutoff,
+                EventRevision.payload["historical_partial"].as_boolean().is_not(True),
             )
             .distinct(EventRevision.event_key)
             .order_by(

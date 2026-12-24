@@ -87,8 +87,11 @@ def coverage_text(envelope: dict) -> str:
 def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
     """Return exact, bounded chunks with the event IDs each chunk actually contains."""
     header = "Market research\n" + coverage_text(envelope)
+    if envelope.get("status") in {"unavailable", "invalid_request"}:
+        header += "\nA completed research view is unavailable. Coverage cannot be inferred."
+        return {"text": header, "chunks": [{"text": header, "event_ids": []}], "context": {}}
     if baseline is None:
-        header += "\nBaseline unavailable; this is not a measured day-over-day change."
+        header += "\nBaseline unavailable for a day-over-day comparison."
     elif (baseline.get("list_version"), baseline.get("score_version")) != (
         envelope.get("list_version"),
         envelope.get("score_version"),
@@ -102,6 +105,8 @@ def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
     prior = {item.get("event_key"): item for item in (baseline or {}).get("events", [])}
     shown = set()
     featured = [row for row in envelope.get("items", []) if row.get("companies")]
+    if envelope.get("events_truncated") or envelope.get("next_offset") or len(featured) > 5:
+        chunks[0]["text"] += "\nShowing selected industries. Use /timeline for a specific ticker."
     for industry in featured[:5]:
         lines = [
             str(industry.get("industry", "Industry unavailable")),
@@ -227,7 +232,7 @@ async def query_view(settings, factory, tool, args):
 
 
 async def handle_v2(update, context) -> bool:
-    """Return false for legacy commands and unrelated chat so their routes stay intact."""
+    """Preserve administration and general chat while routing published research."""
     data = context.application.bot_data
     settings = data.get("settings")
     if not settings or not getattr(settings, "v2_telegram_enabled", False):
@@ -238,6 +243,14 @@ async def handle_v2(update, context) -> bool:
     text = (message.text or "").strip()
     parts = text.split()
     command = parts[0].split("@")[0].lower() if parts else ""
+    if getattr(settings, "v2_reports_enabled", False):
+        aliases = {
+            "/research": "/timeline" if len(parts) > 1 else "/changes",
+            "/candidates": "/changes",
+            "/signals": "/timeline",
+            "/researchstatus": "/changes",
+        }
+        command = aliases.get(command, command)
     reply = getattr(message, "reply_to_message", None)
     followup = reply is not None and any(
         term in text.lower()
@@ -305,7 +318,7 @@ async def handle_v2(update, context) -> bool:
             )
             await _reply_chunks(message, text)
         else:
-            envelope = await query_view(settings, factory, "get_market_changes", {"limit": 20})
+            envelope = await query_view(settings, factory, "get_market_changes", {"limit": 100})
             await _reply_chunks(message, render_changes(envelope)["text"])
         return True
     from news_agent.v2.references import lookup_reply

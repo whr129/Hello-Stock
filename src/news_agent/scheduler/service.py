@@ -67,10 +67,14 @@ class SchedulerControlService:
             await session.commit()
             return not await JobRepository(session).has_running_job()
 
-    async def run_refresh(self, job_type: str = "manual_refresh") -> RefreshSummary:
+    async def run_refresh(
+        self, job_type: str = "manual_refresh", *, scheduled: bool = False,
+    ) -> RefreshSummary:
         from news_agent.scheduler.jobs import run_scheduler_once
 
-        result = await run_scheduler_once(self.session_factory, self.settings, job_type)
+        result = await run_scheduler_once(
+            self.session_factory, self.settings, job_type, scheduled=scheduled,
+        )
         metadata = result.get("metadata", {})
         return RefreshSummary(
             job_type=job_type,
@@ -149,7 +153,7 @@ async def run_scheduler_tick(
 
     for pipeline_name in _due_pipelines(settings, last_runs, now):
         if await control.can_start_refresh():
-            await control.run_refresh(job_type=pipeline_name)
+            await control.run_refresh(job_type=pipeline_name, scheduled=True)
             last_runs[pipeline_name] = now
 
     await memory_service.process_due_jobs()

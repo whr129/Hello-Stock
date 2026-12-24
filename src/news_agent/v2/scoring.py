@@ -107,6 +107,7 @@ class ResearchScoringService:
                     .where(
                         EventRevision.status == "active",
                         EventRevision.known_at <= now,
+                        EventRevision.payload["historical_partial"].as_boolean().is_not(True),
                         ~select(EventAssessment.id)
                         .where(
                             EventAssessment.event_revision_id == EventRevision.id,
@@ -142,6 +143,8 @@ class ResearchScoringService:
             event = await session.get(EventRevision, event_revision_id, with_for_update=True)
             if event is None or event.status != "active" or event.known_at > now:
                 return "inactive"
+            if (event.payload or {}).get("historical_partial"):
+                return "historical_backfill"
             newer = await session.scalar(
                 select(EventRevision.id)
                 .where(
