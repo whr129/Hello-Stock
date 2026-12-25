@@ -334,6 +334,9 @@ class JobRun(Base):
 
 class RuntimeRun(Base):
     __tablename__ = "runtime_runs"
+    __table_args__ = (
+        Index("ix_runtime_runs_started_at_brin", "started_at", postgresql_using="brin"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     workflow: Mapped[str] = mapped_column(String(64), index=True)
@@ -345,6 +348,15 @@ class RuntimeRun(Base):
     run_metadata: Mapped[dict[str, Any]] = mapped_column("metadata", JSONB, default=dict)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class RuntimePollHour(Base):
+    __tablename__ = "runtime_poll_hours"
+
+    hour: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    workflow: Mapped[str] = mapped_column(String(64), primary_key=True)
+    run_count: Mapped[int] = mapped_column(BigInteger)
+    evidence_count: Mapped[int] = mapped_column(BigInteger)
 
 
 class RuntimeStep(Base):

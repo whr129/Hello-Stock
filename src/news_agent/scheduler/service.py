@@ -112,15 +112,19 @@ class SchedulerControlService:
         event_cutoff = now - timedelta(days=self.settings.conversation_event_retention_days)
 
         async with self.session_factory() as session:
+            runtime = RuntimeRunRepository(session)
+            poll_deleted = await runtime.compact_poll_counters(
+                now - timedelta(days=self.settings.runtime_poll_retention_days),
+                now - timedelta(days=self.settings.runtime_poll_rollup_days),
+                limit=self.settings.runtime_poll_cleanup_batch,
+            )
             summary_deleted = await SummaryRepository(session).delete_created_before(article_cutoff)
             article_deleted = await ArticleRepository(session).delete_created_before(article_cutoff)
             snapshot_deleted = await MarketRepository(session).delete_captured_before(
                 snapshot_cutoff
             )
             job_deleted = await JobRepository(session).delete_started_before(job_cutoff)
-            runtime_deleted = await RuntimeRunRepository(session).delete_started_before(
-                runtime_cutoff
-            )
+            runtime_deleted = await runtime.delete_started_before(runtime_cutoff)
             session_deleted = await ShortTermSessionRepository(session).delete_expired_before(now)
             event_deleted = await ConversationEventRepository(session).delete_created_before(
                 event_cutoff
@@ -133,6 +137,7 @@ class SchedulerControlService:
             "snapshots": snapshot_deleted,
             "job_runs": job_deleted,
             "runtime_runs": runtime_deleted,
+            "runtime_poll_runs": poll_deleted,
             "short_term_sessions": session_deleted,
             "conversation_events": event_deleted,
         }

@@ -33,6 +33,7 @@ PUBLIC_METADATA = frozenset(
         "accession_number",
         "publication_time_recovered",
         "filing_form",
+        "fiscal_period",
         "filing_items",
         "release_id",
         "event_type",

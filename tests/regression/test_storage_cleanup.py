@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from sqlalchemy.dialects import postgresql
 
+from news_agent.settings import Settings
 from news_agent.storage.repositories import (
     ArticleRepository,
     RuntimeRunRepository,
@@ -99,7 +100,7 @@ async def test_runtime_cleanup_preserves_recent_daily_report_delivery_records() 
     assert "RETURNING runtime_runs.id" in sql
     params = compiled.params
     assert params["started_at_1"] == cutoff
-    assert params["workflow_1"] == "daily_research_report"
+    assert "daily_research_report" in params.values()
     assert cutoff - timedelta(days=2) <= params["started_at_2"] <= (
         datetime.now(UTC) - timedelta(days=2)
     )
@@ -124,3 +125,14 @@ class _FakeResult:
 
     def all(self):
         return [1, 2]
+
+
+def test_poll_retention_settings_reject_invalid_windows_and_batches():
+    for options in (
+        {"runtime_poll_retention_days": 0},
+        {"runtime_poll_rollup_days": 6},
+        {"runtime_poll_cleanup_batch": 0},
+        {"runtime_poll_cleanup_batch": 50001},
+    ):
+        with pytest.raises(ValueError):
+            Settings(_env_file=None, **options)

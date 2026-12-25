@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
 from news_agent.alerts.sentiment import SentimentObservation
-from news_agent.ingestion.dedupe import exact_content_key
+from news_agent.ingestion.dedupe import REWRITE_WINDOW, exact_content_key, rewrite_key
 from news_agent.research.web_search import canonicalize_public_url
 
 EVENT_TEXT_LIMIT = 4000
@@ -80,11 +80,37 @@ class ArticleEvidence(BaseModel):
         return self
 
 
+def alert_rewrite_key(item: ArticleEvidence) -> str | None:
+    # Bounded event and assessment excerpts can differ past the visible text.
+    if (
+        item.revision != 1
+        or "provider_metadata" not in item.model_fields_set
+        or len(item.text) >= EVENT_TEXT_LIMIT
+        or len(item.text) == ASSESSMENT_TEXT_LIMIT
+        or len(item.title) in (ASSESSMENT_TITLE_LIMIT, 512)
+        or not item.copy_key
+    ):
+        return None
+    metadata = item.provider_metadata
+    # The issuer collector uses the page URL as the release locator. Preserve
+    # independent provider IDs, even when two releases have the same wording.
+    if item.provider == "issuer_rss" and metadata.get("release_id") == item.url:
+        metadata = {**metadata, "release_id": None}
+    return rewrite_key(
+        item.title, item.text, issuers=item.tickers,
+        publisher=json.dumps(
+            [item.source_id, item.provider, item.primary_source, item.trust_score]
+        ),
+        metadata=metadata,
+    )
+
+
 def latest_evidence(evidence: Sequence[ArticleEvidence]) -> list[ArticleEvidence]:
     """Current presentation view; the caller's full revision audit is never mutated."""
     by_url: dict[str, ArticleEvidence] = {}
     revisions: dict[str, int] = {}
     superseded: set[str] = set()
+    corrected: dict[str, datetime] = {}
     for item in sorted(
         evidence,
         key=lambda row: (row.revision, row.first_seen_at, row.content_hash, row.article_id),
@@ -93,6 +119,8 @@ def latest_evidence(evidence: Sequence[ArticleEvidence]) -> list[ArticleEvidence
         if item.article_id in revisions:
             if item.primary_source and item.copy_key and item.revision < revisions[item.article_id]:
                 superseded.add(item.copy_key)
+                if rewrite := alert_rewrite_key(item):
+                    corrected[rewrite] = item.published_at
             continue
         revisions[item.article_id] = item.revision
         current = by_url.get(item.url)
@@ -106,6 +134,7 @@ def latest_evidence(evidence: Sequence[ArticleEvidence]) -> list[ArticleEvidence
 
     # Choose a whole row so trust, timestamp and citation always belong together.
     representatives: dict[str, ArticleEvidence] = {}
+    rewrites: dict[str, datetime] = {}
     for item in sorted(
         by_url.values(),
         key=lambda row: (
@@ -115,7 +144,19 @@ def latest_evidence(evidence: Sequence[ArticleEvidence]) -> list[ArticleEvidence
         # A stale repost must not reintroduce a claim the primary source corrected.
         if not item.primary_source and item.copy_key in superseded:
             continue
-        representatives.setdefault(item.copy_key or item.url, item)
+        key = item.copy_key or item.url
+        if key in representatives:
+            continue
+        rewrite = alert_rewrite_key(item)
+        if rewrite:
+            replaced = corrected.get(rewrite)
+            if replaced and abs(replaced - item.published_at) <= REWRITE_WINDOW:
+                continue
+            anchor = rewrites.get(rewrite)
+            if anchor and abs(anchor - item.published_at) <= REWRITE_WINDOW:
+                continue
+            rewrites[rewrite] = item.published_at
+        representatives[key] = item
     return sorted(representatives.values(), key=lambda row: (row.published_at, row.article_id))
 
 

@@ -1,6 +1,26 @@
 import hashlib
 import json
 import re
+from collections.abc import Collection, Mapping
+from datetime import timedelta
+
+REWRITE_WINDOW = timedelta(hours=36)
+
+# Preserve word order, signs, amounts, qualifiers and punctuation. A bag of words
+# cannot distinguish a change in who bought whom or which metric a number describes.
+_FINANCIAL_TERMS = {
+    "guidance": "outlook",
+    "forecast": "outlook",
+    "lifts": "raises",
+    "increases": "raises",
+    "lowers": "cuts",
+    "reduces": "cuts",
+    "rose": "increased",
+    "fell": "decreased",
+    "repurchase": "buyback",
+}
+_TERM = re.compile(r"\b(?:" + "|".join(_FINANCIAL_TERMS) + r")\b")
+_REVISION = re.compile(r"\b(?:correct\w*|updat\w*|retract\w*|restat\w*|withdraw\w*|amend\w*)\b")
 
 
 def normalize_title(title: str) -> str:
@@ -20,3 +40,40 @@ def exact_content_key(title: str, text: str | None) -> str | None:
         return None
     payload = json.dumps([headline, body], ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def rewrite_key(
+    title: str,
+    text: str | None,
+    *,
+    issuers: Collection[str],
+    publisher: str,
+    metadata: Mapping,
+) -> str | None:
+    """A bounded financial paraphrase from one publisher. Compare publication times too."""
+    if not publisher or len(issuers) != 1 or not all(issuers) or not title or not text:
+        return None
+    headline, body = normalize_title(title), normalize_title(text)
+    if not headline or headline == body or not re.search(r"\d", body):
+        return None
+    if metadata.get("withdrawn") or _REVISION.search(headline + " " + body):
+        return None
+    if not re.search(r"\b(?:guidance|outlook|forecast|dividend|repurchase|buyback)\b", headline):
+        return None
+    fields = (
+        "fiscal_period",
+        "accession_number",
+        "case_number",
+        "release_id",
+        "counterparty",
+        "event_type",
+        "filing_form",
+        "filing_items",
+        "issuer_id",
+    )
+    context = [metadata.get(field) for field in fields]
+    if any(isinstance(value, (dict, list)) for value in context):
+        return None
+    claims = [_TERM.sub(lambda m: _FINANCIAL_TERMS[m[0]], s) for s in (headline, body)]
+    payload = json.dumps([publisher, sorted(issuers), context, claims], ensure_ascii=False)
+    return hashlib.sha256(payload.encode()).hexdigest()

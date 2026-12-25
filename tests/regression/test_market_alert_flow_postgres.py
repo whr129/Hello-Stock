@@ -116,6 +116,11 @@ async def flow(sessions):  # noqa: F811 - imported shared pytest fixture
     try:
         result = await collector.collect_once(now)
         assert result["saved"] == 1
+        # The Docker database and test runner can straddle the freshness cutoff.
+        # Pin the synthetic first observation to the collector's injected clock.
+        async with sessions.begin() as session:
+            seed = await session.scalar(select(Article).where(Article.url == url + "/story"))
+            seed.created_at = seed.updated_at = now
         yield SimpleNamespace(
             sessions=sessions,
             settings=settings,

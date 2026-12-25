@@ -63,6 +63,9 @@ Migration `0011_schema_integrity` enforces required timestamps and parent IDs fo
 embeddings and removes the duplicate memory ID index. Both migrations retain
 per-source articles and their references. Copies are discounted when weighing
 evidence, so a future correction can still be traced to its publisher.
+Migration `0012_poll_retention` adds the `runtime_runs.started_at` BRIN index
+and the `runtime_poll_hours` counters. The [retention runbook](ci-cd.md#routine-poll-retention)
+describes compaction, exclusions and recovery.
 See the [upgrade and rollback limits](ci-cd.md#failure-and-application-only-rollback).
 The application preserves revisions and completed snapshots. SQL constraints enforce
 identity and references; the privileged application role can still modify records.

@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
+from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -17,6 +19,42 @@ from news_agent.v2.discovery import hybrid_search
 from news_agent.v2.models import EventEvidence, EventRevision, MarketObservation
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
+
+
+async def test_vector_review_only_pairs_compatible_current_public_evidence(sessions):  # noqa: F811
+    now = datetime.now(UTC) - timedelta(minutes=1)
+    issuer = uuid4().hex
+    async with sessions() as session:
+        session.info["capture_members"] = [
+            SimpleNamespace(name="Synthetic", ticker="SYN", issuer_id=issuer, aliases=[]),
+        ]
+        source = Source(name="Public", url=f"https://example.com/{issuer}", external_account="")
+        session.add(source)
+        await session.flush()
+        ids = []
+        for i, (model, age, period) in enumerate([
+            ("first", 1, "Q1"), ("first", 0, "Q1"), ("other", 0, "Q1"),
+            ("first", 0, "Q2"), ("first", 48, "Q1"),
+        ]):
+            row = await capture_item(
+                session, source, url=f"{source.url}/{i}", title=f"Synthetic {issuer} {i}",
+                text="Annual revenue outlook", observed_at=now,
+                published_at=now - timedelta(hours=age), metadata={"fiscal_period": period},
+            )
+            row.embedding = [1.0] * 1536
+            row.embedding_model = model
+            row.metadata_json = {**row.metadata_json, "embedding_at": now.isoformat()}
+            ids.append(row.id)
+        await session.flush()
+        script = (Path(__file__).parents[2] / "scripts/review-story-candidates.sql").read_text()
+        query = script[script.index("WITH recent AS"):script.index("ROLLBACK;")]
+        connection = await session.connection()
+        pairs = [(r.newer_id, r.earlier_id) for r in await connection.exec_driver_sql(query)
+                 if r.newer_id in ids]
+        assert pairs == [(ids[1], ids[0])]
+        source.enabled = False
+        await session.flush()
+        assert not any(r.newer_id in ids for r in await connection.exec_driver_sql(query))
 
 
 async def test_atom_update_cannot_renew_an_alert_or_inherit_old_publication(

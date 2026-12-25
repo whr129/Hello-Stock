@@ -19,7 +19,7 @@ WITH buckets AS (
       AND r.completed_at IS NOT NULL AND r.started_at <= r.completed_at
       AND r.chat_id IS NULL AND r.telegram_user_id IS NULL AND r.metadata = '{}'::jsonb
       AND ((r.workflow = 'market_alert_deliver' AND r.summary = '0')
-        OR (r.workflow = 'market_alert_assess' AND r.summary ~ '^\{''evidence'': [0-9]+\}$'))
+        OR (r.workflow = 'market_alert_assess' AND r.summary ~ '^\{''evidence'': [0-9]{1,9}\}$'))
       AND NOT EXISTS (SELECT FROM runtime_steps WHERE run_id = r.id)
       AND NOT EXISTS (SELECT FROM runtime_alerts WHERE run_id = r.id)
       AND NOT EXISTS (SELECT FROM runtime_errors WHERE run_id = r.id)

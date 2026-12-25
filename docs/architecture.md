@@ -1,6 +1,7 @@
 # Hello Stock architecture
 
-[Migration and operating status](v2-migration-report.md) · [Evaluation protocol](v2-benchmark.md)
+[Migration and operating status](v2-migration-report.md) · [Evaluation protocol](v2-benchmark.md) ·
+[Data infrastructure review](../reports/eval/data-infrastructure-20261225.md)
 
 [Offline technical guide](../reports/hello-stock-architecture.html) · [Deployment](ci-cd.md) · [V1 archive](v1-archive.md)
 

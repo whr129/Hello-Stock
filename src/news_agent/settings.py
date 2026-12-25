@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_MARKET_RESEARCH_SECTOR_CONFIG: str = (
@@ -157,6 +157,12 @@ class Settings(BaseSettings):
     answer_reflection_max_retries: int = Field(default=1, alias="ANSWER_REFLECTION_MAX_RETRIES")
     runtime_alert_telegram_chat_id: int = Field(default=0, alias="RUNTIME_ALERT_TELEGRAM_CHAT_ID")
     runtime_retention_days: int = Field(default=30, alias="RUNTIME_RETENTION_DAYS")
+    runtime_poll_retention_days: int = Field(default=7, ge=1, alias="RUNTIME_POLL_RETENTION_DAYS")
+    runtime_poll_rollup_days: int = Field(default=90, ge=1, alias="RUNTIME_POLL_ROLLUP_DAYS")
+    runtime_poll_cleanup_batch: int = Field(
+        default=5000, ge=1, le=50000, alias="RUNTIME_POLL_CLEANUP_BATCH"
+    )
+
     embedding_model: str = Field(default="text-embedding-3-small", alias="EMBEDDING_MODEL")
     news_fetch_interval_seconds: int = Field(default=900, alias="NEWS_FETCH_INTERVAL_SECONDS")
     rss_fetch_timeout_seconds: int = Field(default=15, alias="RSS_FETCH_TIMEOUT_SECONDS")
@@ -349,6 +355,12 @@ class Settings(BaseSettings):
     eval_max_cases: int = Field(default=50, alias="EVAL_MAX_CASES")
     eval_output_path: str = Field(default="reports/eval", alias="EVAL_OUTPUT_PATH")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+
+    @model_validator(mode="after")
+    def validate_poll_retention(self) -> "Settings":
+        if self.runtime_poll_rollup_days < self.runtime_poll_retention_days:
+            raise ValueError("Poll rollup retention must cover detailed poll retention")
+        return self
 
     @field_validator("daily_research_report_timezone", "market_alert_timezone")
     @classmethod

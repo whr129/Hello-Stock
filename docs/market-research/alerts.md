@@ -13,6 +13,23 @@ A verified primary source takes priority when selecting a citation for identical
 text. The alert audit retains the source rows. Independent reporting can still
 corroborate the event under the normal trust and freshness rules.
 
+For guidance, dividends and buybacks, the alert service also recognizes a small
+[set of equivalent financial terms](../../src/news_agent/ingestion/dedupe.py).
+The title and body must match in order after those substitutions. They need a
+number in the body, one matching ticker, the same publisher and trust context,
+compatible identifiers and a publication gap of at most 36 hours. The dedicated
+issuer collector uses a page URL as its release locator. A separate provider
+release ID remains significant. Revisions, corrections and clipped excerpts
+are ineligible for this extra comparison. A correction on a retained alias
+can supersede an unsent alert. Both URLs remain in the event audit.
+
+For wider paraphrases, run [the read-only candidate query](../../scripts/review-story-candidates.sql)
+with a PostgreSQL account that can read public evidence. It compares stored
+vectors from the same model for current, directly linked issuer observations
+of the same event type and fiscal period. It returns up to three earlier
+neighbors per observation, scoped to the latest 500 from seven days. Review
+the source claims before labeling a pair. No vector score authorizes suppression.
+
 ## What reaches Telegram
 
 | Decision | Action |

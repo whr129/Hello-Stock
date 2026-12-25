@@ -186,6 +186,34 @@ docker compose exec -T scheduler python -m news_agent.v2.health
 df -h .
 ```
 
+### Routine poll retention
+
+Before upgrading to `0012_poll_retention`, run the [read-only count](../scripts/audit-retention.sql)
+and verify the off-host backup. Build the index during the normal writer pause.
+The migration creates the index and an empty aggregate table. The scheduler
+starts compaction on its next cleanup tick after restart.
+
+| Setting | Default | Effect |
+| --- | ---: | --- |
+| `RUNTIME_POLL_RETENTION_DAYS` | 7 | Minimum detail age for completed, unlinked poll counters |
+| `RUNTIME_POLL_ROLLUP_DAYS` | 90 | UTC hourly totals counted from completion, at least the detail window |
+| `RUNTIME_POLL_CLEANUP_BATCH` | 5,000 | Maximum rows per cleanup tick, between 1 and 50,000 |
+| `RUNTIME_RETENTION_DAYS` | 30 | Existing general trace policy and unresolved-delivery exceptions |
+
+Only zero-delivery summaries and evidence-only assessment counters qualify.
+Chat identifiers, metadata, linked steps, errors, alerts, actions and unknown
+formats exclude a run from early compaction. Each batch updates totals and
+removes the corresponding detail in one transaction. An overlapping cleaner
+skips that batch. Check `runtime_poll_hours` by workflow and hour, compare
+the audit counts before and after cleanup and monitor the 24-hour scheduler
+health query. Evidence counts sum poll observations and can count repeated items.
+
+**Recovery limit.** Downgrading drops the aggregate table. Reconstructing
+compacted details requires a verified pre-cleanup backup. This policy leaves
+research evidence, conversation settings and backup rotation unchanged.
+
+### Backup retention
+
 `backup-database.sh` writes a PostgreSQL custom-format dump and validates every
 archive block before completing the file. Its raw-dump retention defaults to
 14 days through `BACKUP_RETENTION_DAYS`. Running this helper alone does not copy
