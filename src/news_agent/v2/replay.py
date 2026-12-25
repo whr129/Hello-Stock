@@ -12,6 +12,8 @@ from pathlib import Path
 from statistics import mean, stdev
 from typing import Any
 
+from news_agent.v2.event_status import EventStatus
+
 MAX_FILE_BYTES = 10_000_000
 MAX_ROWS = 50_000
 STRATEGIES = ("attention", "distinct_events", "recorded_materiality")
@@ -41,6 +43,14 @@ def load_dataset(path: Path) -> dict[str, Any]:
     return value
 
 
+def _label_id(row: dict) -> tuple:
+    revision = row.get("revision", 1)
+    if type(revision) is not int or revision < 1:
+        raise ValueError("Label revisions must be positive integers")
+    cutoff = timestamp(row["cutoff"]) if "cutoff" in row else None
+    return (row["event_key"], revision, cutoff)
+
+
 def _validate(data: dict[str, Any]) -> None:
     fields = (
         "cutoffs",
@@ -51,6 +61,7 @@ def _validate(data: dict[str, Any]) -> None:
         "prices",
         "labels",
         "rosters",
+        "snapshots",
     )
     if any(not isinstance(data.get(field, []), list) for field in fields):
         raise ValueError("Replay collections must be arrays")
@@ -65,11 +76,32 @@ def _validate(data: dict[str, Any]) -> None:
         ("events", ("event_key", "revision")),
         ("prices", ("issuer_id", "session")),
         ("sessions", ("session",)),
-        ("labels", ("event_key",)),
     ):
         identities = [tuple(row[k] for k in keys) for row in data.get(collection, [])]
         if len(set(identities)) != len(identities):
             raise ValueError(f"Duplicate {collection} identity")
+    label_ids = [_label_id(label) for label in data.get("labels", [])]
+    if len(label_ids) != len(set(label_ids)):
+        raise ValueError("Duplicate labels identity")
+    snapshots = data.get("snapshots", [])
+    frozen = {timestamp(snapshot["cutoff"]) for snapshot in snapshots}
+    if len(frozen) != len(snapshots) or not frozen.issubset(cutoffs):
+        raise ValueError("Unmatched or duplicate snapshot")
+    count = sum(len(data.get(field, [])) for field in fields)
+    for snapshot in snapshots:
+        if timestamp(snapshot["window_start"]) >= timestamp(snapshot["cutoff"]):
+            raise ValueError("Invalid snapshot interval")
+        refs = snapshot["references"]
+        count += len(refs)
+        if count > MAX_ROWS or len({r["event_key"] for r in refs}) != len(refs):
+            raise ValueError("Too many or duplicate snapshot references")
+        for ref in refs:
+            if type(ref["review_eligible"]) is not bool:
+                raise ValueError("Snapshot eligibility must be explicit")
+            if ref.get("assessed_at") and timestamp(ref["assessed_at"]) > timestamp(
+                snapshot["cutoff"]
+            ):
+                raise ValueError("Future snapshot assessment")
     previous_close = None
     for row in data.get("sessions", []):
         opened, closed = timestamp(row["open_at"]), timestamp(row["close_at"])
@@ -90,8 +122,7 @@ def _validate(data: dict[str, Any]) -> None:
             raise ValueError("Event revisions must be positive integers")
         for field in ("known_at", "published_at", "observed_at"):
             timestamp(event[field])
-        if event["status"] not in {"active", "retracted", "corrected"}:
-            raise ValueError("Unknown event status")
+        EventStatus.historical(event["status"])
     for roster in data.get("rosters", []):
         timestamp(roster["known_at"])
         timestamp(roster["effective_at"])
@@ -164,16 +195,28 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
         raise ValueError("Audit ranking size must be between 1 and 10")
     price_index = {(p["issuer_id"], p["session"]): p for p in data.get("prices", [])}
     days = []
-    labels = {r["event_key"]: r for r in data.get("labels", [])}
+    reviews = {_label_id(r): r for r in data.get("labels", [])}
+    snapshots = {timestamp(r["cutoff"]): r for r in data.get("snapshots", [])}
     prior = None
     for raw_cutoff in data["cutoffs"]:
         cutoff = timestamp(raw_cutoff)
-        boundary = prior or cutoff - timedelta(days=1)
+        snapshot = snapshots.get(cutoff)
+        frozen = "snapshots" in data
+        gaps = []
+        if frozen and snapshot is None:
+            gaps.append("snapshot_unavailable")
+        if snapshot and snapshot.get("incomplete"):
+            gaps.append("incomplete_snapshot")
+        refs = {(r["event_key"], r["revision"]): r for r in (snapshot or {}).get("references", [])}
+        boundary = timestamp(snapshot["window_start"]) if snapshot else cutoff - timedelta(days=1)
+        cost_start = prior or boundary
         prior = cutoff
         roster_choices = [
             r
             for r in data.get("rosters", [])
-            if timestamp(r["known_at"]) <= cutoff and timestamp(r["effective_at"]) <= cutoff
+            if timestamp(r["known_at"]) <= cutoff
+            and timestamp(r["effective_at"]) <= cutoff
+            and (not frozen or (snapshot and snapshot["list_version"] == r.get("list_version")))
         ]
         roster = max(
             roster_choices,
@@ -184,6 +227,11 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
         latest = {}
         excluded_history = 0
         for event in data.get("events", []):
+            if frozen:
+                ref = refs.get((event["event_key"], event["revision"]))
+                if ref is None:
+                    continue
+                event = event | {"review_eligible": ref["review_eligible"]}
             if any(
                 timestamp(event[t]) > cutoff for t in ("known_at", "published_at", "observed_at")
             ):
@@ -195,6 +243,18 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
             if previous is None or event["revision"] > previous["revision"]:
                 latest[event["event_key"]] = event
         changes = [e for e in latest.values() if boundary < timestamp(e["known_at"]) <= cutoff]
+        if frozen and len(changes) != len(refs):
+            gaps.append("incomplete_event_references")
+        labels = {
+            e["event_key"]: reviews.get(
+                (e["event_key"], e["revision"], cutoff),
+                reviews.get((e["event_key"], e["revision"], None), {}),
+            )
+            for e in changes
+            if EventStatus.historical(e["status"]) == EventStatus.ACTIVE
+        }
+        reviewed = sum("critical" in label for label in labels.values())
+        complete = bool(labels) and reviewed == len(labels) and not gaps
         active = [
             e for e in changes if e["status"] == "active" and e.get("review_eligible") is True
         ]
@@ -203,18 +263,29 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
         for row in data.get("assessments", []):
             if timestamp(row["assessed_at"]) > cutoff:
                 continue
-            if boundary < timestamp(row["assessed_at"]):
+            if cost_start < timestamp(row["assessed_at"]):
                 if row.get("cost_usd") is None:
                     unknown_costs += 1
                 else:
                     costs += row["cost_usd"]
             identity = (row["event_key"], row["revision"])
+            if frozen:
+                ref = refs.get(identity)
+                if (
+                    not ref
+                    or not ref.get("assessed_at")
+                    or timestamp(ref["assessed_at"]) != timestamp(row["assessed_at"])
+                    or ref.get("assessment_id") != row.get("assessment_id")
+                ):
+                    continue
             if row.get("materiality") is not None and row.get("status") == "completed":
                 previous = assessed.get(identity)
                 if previous is None or timestamp(previous["assessed_at"]) < timestamp(
                     row["assessed_at"]
                 ):
                     assessed[identity] = row
+        if any(r.get("assessed_at") and key not in assessed for key, r in refs.items()):
+            gaps.append("incomplete_assessment_references")
         attention = {}
         for row in data.get("attention", []):
             if boundary < timestamp(row["known_at"]) <= cutoff:
@@ -284,9 +355,8 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
                 "labeled_items": len(usefulness),
                 "useful_items": sum(usefulness),
                 "useful_fraction": sum(usefulness) / len(usefulness) if usefulness else None,
-                "critical_misses": misses
-                if any(type(label.get("critical")) is bool for label in labels.values())
-                else None,
+                "critical_misses": misses if complete else None,
+                "observed_critical_misses": misses if reviewed else None,
                 "misses_by_industry": {
                     industry: sum(
                         1 for k in misses if labels[k].get("industry", "unknown") == industry
@@ -297,7 +367,6 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
                 if mentions
                 else None,
             }
-        gaps = []
         if not roster:
             gaps.append("roster_unavailable")
         if excluded_history:
@@ -314,6 +383,10 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
             {
                 "cutoff": raw_cutoff,
                 "window_start": boundary.isoformat(),
+                "cost_window_start": cost_start.isoformat(),
+                "run_id": (snapshot or {}).get("run_id"),
+                "coverage": (snapshot or {}).get("coverage"),
+                "critical_coverage": {"reviewed": reviewed, "expected": len(labels)},
                 "comparable": not gaps,
                 "gaps": gaps,
                 "rankings": rankings,
@@ -340,7 +413,7 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
             }
         )
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "offline": True,
         "dataset_digest": hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest(),
         "paired_cutoffs": [d["cutoff"] for d in days if d["comparable"]],
@@ -372,7 +445,7 @@ def paired_summary(days: list[dict]) -> dict[str, Any]:
             "mean_daily_useful_fraction": mean(usefulness) if usefulness else None,
             "critical_labeled_days": sum(row["critical_misses"] is not None for row in daily),
             "critical_misses": sum(len(row["critical_misses"] or []) for row in daily)
-            if any(row["critical_misses"] is not None for row in daily)
+            if daily and all(row["critical_misses"] is not None for row in daily)
             else None,
             "observed_research_cost_usd": sum(day["cost_usd"] for day in paired),
             "unknown_cost_records": sum(day["unknown_cost_records"] for day in paired),

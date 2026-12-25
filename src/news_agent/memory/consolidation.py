@@ -229,7 +229,7 @@ class MemoryConsolidationService:
                         step_name="consolidate_candidate",
                         step_type="tool",
                         parent_step_id=root_step_id,
-                        metadata={"candidate": candidate.text[:200]},
+                        metadata={"candidate_length": len(candidate.text)},
                     )
                     candidate_embedding = await self.embedding_service.embed_text(candidate.text)
                     nearest = await memory_repo.nearest_for_user(

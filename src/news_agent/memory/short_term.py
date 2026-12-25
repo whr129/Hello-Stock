@@ -13,6 +13,17 @@ from langchain_core.messages import (
 from langgraph.graph.message import add_messages
 
 
+def is_memory_command(text: str) -> bool:
+    # /resources also includes a preview of the user's stored memories.
+    parts = text.split(maxsplit=1)
+    return bool(parts) and parts[0].lower().split("@")[0] in {
+        "/memory",
+        "/forget",
+        "/resetmemory",
+        "/resources",
+    }
+
+
 def append_message(
     state: dict[str, Any],
     role: str,
@@ -27,14 +38,26 @@ def append_message(
 
 def deserialize_state(payload: dict[str, Any] | None) -> dict[str, Any]:
     raw_messages = [_normalize_message(item) for item in (payload or {}).get("messages", [])]
-    if not raw_messages:
-        return {"messages": []}
-    return {
-        "messages": trim_messages(
-            messages_from_dict(raw_messages),
-            max_messages=len(raw_messages),
-        )
-    }
+    # Older sessions stored entire memory listings. A trimmed window can start
+    # with the listing itself, without its corresponding user command.
+    messages = []
+    skip_reply = False
+    for message in messages_from_dict(raw_messages):
+        content = str(message.content)
+        if message.type == "human":
+            skip_reply = is_memory_command(content)
+            if skip_reply:
+                continue
+        elif message.type == "ai" and (
+            skip_reply
+            or content.startswith(
+                ("Recent session memory:", "Long-term memory:", "Resource inventory:")
+            )
+        ):
+            skip_reply = False
+            continue
+        messages.append(message)
+    return {"messages": messages}
 
 
 def serialize_state(state: dict[str, Any], *, max_messages: int = 20) -> dict[str, Any]:

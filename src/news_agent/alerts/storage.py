@@ -28,7 +28,7 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
-from news_agent.storage.models import Base
+from news_agent.storage.models import Article, Base, Source
 
 MONEY = Numeric(20, 12)
 ZERO = Decimal("0")
@@ -198,6 +198,54 @@ def _owned_claim(item: Claim | None, token: str, now: datetime, status: str) -> 
 class AlertRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+
+    async def verified_revisions(self, article_ids: Sequence[int]) -> dict[int, int]:
+        """Only revisions still attributable to a public, enabled feed may leave the DB."""
+        rows = await self.session.execute(
+            select(Article.id, Article.revision)
+            .join(Source, Article.source_id == Source.id)
+            .where(
+                Article.id.in_(article_ids),
+                Article.source_verified.is_(True),
+                Source.owner_user_id.is_(None),
+                Source.enabled.is_(True),
+            )
+        )
+        return dict(rows.all())
+
+    async def supersede_unsent(
+        self, *, event_id: int, revision: int, destination: int, kind: str
+    ) -> tuple[bool, datetime | None]:
+        """Under the recipient lock, retire only obsolete, definitely unsent work."""
+        current = await self.session.scalar(
+            select(MarketAlertEvent.revision)
+            .where(MarketAlertEvent.id == event_id)
+            .with_for_update()
+        )
+        if current != revision:
+            return False, None
+        previous = await self.session.scalars(
+            select(MarketAlertDelivery)
+            .where(
+                MarketAlertDelivery.event_id == event_id,
+                MarketAlertDelivery.destination == destination,
+                MarketAlertDelivery.kind == kind,
+                MarketAlertDelivery.revision < revision,
+                MarketAlertDelivery.status.in_(("pending", "failed")),
+                MarketAlertDelivery.chunks_sent == 0,
+            )
+            .with_for_update()
+        )
+        retry_at = None
+        for item in previous:
+            # A correction must not bypass Telegram's RetryAfter deadline.
+            if item.last_error == "telegram_rate_limited" and item.next_attempt_at:
+                retry_at = max(retry_at or item.next_attempt_at, item.next_attempt_at)
+            item.status = "expired"
+            item.last_error = "superseded_event"
+            item.next_attempt_at = None
+        await self.session.flush()
+        return True, retry_at
 
     async def register_event(
         self,

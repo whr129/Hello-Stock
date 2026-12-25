@@ -65,13 +65,17 @@ async def _historical_migration_article(*, insert):
             else:
                 row = (
                     await connection.execute(
-                        text("SELECT created_at,updated_at,revision FROM articles WHERE url=:url"),
+                        text(
+                            "SELECT created_at,updated_at,revision,source_verified "
+                            "FROM articles WHERE url=:url"
+                        ),
                         {"url": url},
                     )
                 ).one()
                 assert row.created_at == row.updated_at
                 assert row.updated_at.year == 2000
                 assert row.revision == 1
+                assert not row.source_verified
                 await connection.execute(text("DELETE FROM articles WHERE url=:url"), {"url": url})
     finally:
         await engine.dispose()
@@ -445,7 +449,7 @@ async def test_same_url_corrections_are_atomic_and_keep_observation_time_separat
         async with sessions.begin() as session:
             item = await session.get(Article, article_id)
             assert item.created_at == created_at
-            assert item.published_at == NOW
+            assert item.published_at is None  # Undated correction, not the original publication.
             assert item.title == correction["title"]
             assert "updated_at" not in item.provider_metadata
             observed_at = item.updated_at

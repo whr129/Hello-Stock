@@ -5,6 +5,7 @@ import asyncio
 import json
 import re
 from calendar import timegm
+from collections import Counter
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from urllib.request import build_opener
@@ -89,14 +90,19 @@ def fetch_releases(ticker: str, *, limit: int, now: datetime) -> dict:
         raise ValueError("Invalid or empty RSS feed")
     items, seen = [], set()
     sampled_pages = 0
-    page_errors = 0
+    skipped: Counter[str] = Counter()
     for entry in data.entries[:200]:
         item = release_entry(ticker, entry, now)
-        if item is None or item["url"] in seen:
+        if item is None:
+            skipped["invalid_entry"] += 1
+            continue
+        if item["url"] in seen:
+            skipped["duplicate"] += 1
             continue
         seen.add(item["url"])
         if len(item["text"]) < 30 and ticker in PRESS_ROOMS:
             if sampled_pages >= limit:
+                skipped["page_limit"] += 1
                 continue
             sampled_pages += 1
             try:
@@ -109,14 +115,21 @@ def fetch_releases(ticker: str, *, limit: int, now: datetime) -> dict:
                         item["text"] = body
                         break
             except (OSError, ValueError):
-                page_errors += 1
+                skipped["page_error"] += 1
                 continue
         if len(item["text"]) < 30:
+            skipped["missing_text"] += 1
             continue
         items.append(item)
         if len(items) >= limit:
             break
-    return {"items": items, "sampled_pages": sampled_pages, "page_errors": page_errors}
+    return {
+        "items": items,
+        "entries_examined": len(items) + skipped.total(),
+        "sampled_pages": sampled_pages,
+        "page_errors": skipped["page_error"],
+        "skipped": dict(skipped),
+    }
 
 
 async def issuer_source(session, ticker: str) -> Source:
@@ -178,7 +191,7 @@ async def collect_issuer_feeds(
                         source,
                         **item,
                         observed_at=observed,
-                        historical=item["published_at"] < observed - ISSUER_FRESHNESS,
+                        archive_before=observed - ISSUER_FRESHNESS,
                         metadata={
                             "issuer_id": ISSUER_FEEDS[ticker][2],
                             "issuer_ticker": ticker,
@@ -187,21 +200,31 @@ async def collect_issuer_feeds(
                             "event_type": "issuer_release",
                         },
                     )
-                if batch["items"]:
-                    await mark_captured(session, source.id)
-                    source.last_success_at = observed
-                source.last_fetched_at = observed
-                source.last_error = (
-                    "Partial original-page failures"
-                    if batch["page_errors"]
-                    else None
-                    if batch["items"]
-                    else "No dated release evidence"
+                skipped = batch.get("skipped", {})
+                missed = (
+                    batch["page_errors"]
+                    + skipped.get("missing_text", 0)
+                    + skipped.get("page_limit", 0)
                 )
+                source.last_fetched_at = observed
+                if batch["items"]:
+                    source.last_success_at = observed
+                if missed:
+                    # A partial poll proves availability only. Leave the capture
+                    # watermark unchanged and retry on the next bounded poll.
+                    source.last_error = "Incomplete issuer release evidence"
+                elif not batch["items"]:
+                    source.last_error = "No dated release evidence"
+                else:
+                    await mark_captured(session, source.id)
+                    source.last_error = None
             result[ticker] = {
+                "entries_examined": batch.get("entries_examined", len(batch["items"])),
                 "observations_processed": len(batch["items"]),
                 "sampled_pages": batch["sampled_pages"],
                 "page_errors": batch["page_errors"],
+                "missed_releases": missed,
+                "skipped": skipped,
             }
         except (OSError, ValueError) as exc:
             # Only a class name is reported; remote error bodies and URLs are untrusted.

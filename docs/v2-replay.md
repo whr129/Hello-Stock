@@ -52,14 +52,24 @@ and 500 unique, increasing cutoffs.
 | Collection | Required data |
 | --- | --- |
 | `cutoffs` | Ordered decision timestamps |
+| `snapshots` | Run ID, window start, cutoff, list and score versions, coverage and exact event revision, eligibility and assessment references |
 | `rosters` | `known_at`, `effective_at`, members with `issuer_id`, `ticker`, `industry` |
 | `events` | Stable key and revision, knowledge/publication/observation times, status, public access, recorded eligibility, issuer IDs and evidence |
 | `assessments` | Exact event key/revision, assessment time/status, nullable materiality and cost |
 | `attention` | Issuer, knowledge time and recorded legacy score |
 | `sessions` | Ordered regular-session dates, opening and closing times |
 | `prices` | Issuer, session, positive open/close and explicit adjustment basis |
-| `labels` | Event key, independent usefulness/critical flags and industry |
+| `labels` | Event key, revision (default 1), optional cutoff, independent usefulness/critical flags and industry |
 | `benchmark_issuer_id` | Benchmark identity in the price export |
+
+Replay uses the latest completed run at each exported cutoff. It preserves the
+frozen event and assessment membership, including absence, and the actual window
+start. A revoked snapshot stays unavailable. Legacy datasets without `snapshots`
+use a rolling 24 hours at each cutoff. Observed cost uses consecutive cutoff
+intervals to avoid counting an assessment twice. Withdrawal and legacy retraction
+records suppress earlier versions. A cutoff-specific label overrides the matching
+revision label. Critical misses are null on incomplete reviews, with known misses
+and reviewed/expected counts reported separately.
 
 The export includes `export_gaps`. With no completed runs it emits a gap report;
 there is no replayable dataset yet. Missing observations, assessment metadata,

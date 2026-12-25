@@ -83,3 +83,34 @@ def test_repeated_revision_preserves_first_snapshot_and_blocks_companion_injecti
         replay_export.merge_companion(data, {"events": []})
     replay_export.merge_companion(data, {"labels": [{"event_key": "earnings", "useful": True}]})
     assert data["labels"][0]["useful"] is True
+
+
+async def test_export_pins_membership_eligibility_and_assessment_for_each_cutoff(monkeypatch):
+    from datetime import timedelta
+
+    runs = [snapshot() for _ in range(6)]
+    for i, run in enumerate(runs):
+        run.id = i + 1
+        run.cutoff += timedelta(minutes=i * 15)
+        run.payload["window_start"] = (run.cutoff - timedelta(hours=12)).isoformat()
+        run.payload["events"][0]["assessment_id"] = 42
+    runs[0].payload["events"][0]["materiality"] = None
+    runs[2].payload["events"][0]["review_eligible"] = False
+    runs[3].payload["events"] = []
+    runs[5].payload["events"][0].update(status="withdrawn", revision=2, materiality=None)
+    factory, _ = factory_for(runs)
+    monkeypatch.setattr(
+        replay_export, "_permitted", AsyncMock(side_effect=[True] * 4 + [False, True])
+    )
+    data = await replay_export.export_replay(factory, start=runs[0].cutoff, end=runs[-1].cutoff)
+    days = replay(data)["days"]
+    assert [bool(day["rankings"]["recorded_materiality"]["items"]) for day in days] == [
+        False, True, False, False, False, False
+    ]
+    assert sum(day["cost_usd"] for day in days) == 0.01
+    assert days[1]["window_start"] == runs[1].payload["window_start"]
+    assert days[2]["critical_coverage"]["expected"] == 1
+    assert days[3]["critical_coverage"]["expected"] == 0
+    assert "snapshot_unavailable" in days[4]["gaps"]
+    assert days[5]["corrections"][0]["status"] == "withdrawn"
+    assert data["snapshots"][1]["references"][0]["assessment_id"] == 42

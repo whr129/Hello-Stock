@@ -9,6 +9,7 @@ from telegram.ext import (
 )
 
 from news_agent.agent.router import COMMAND_INTENTS
+from news_agent.bot.access import contains_secret_field, private_reader
 
 TELEGRAM_SAFE_MESSAGE_LIMIT = 3900
 
@@ -19,7 +20,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     from news_agent.v2.telegram import handle_v2
 
+    settings = context.application.bot_data["settings"]
+    if not private_reader(settings, update.effective_chat, update.effective_user):
+        return
+    if contains_secret_field(update.message.text or ""):
+        await update.message.reply_text("Configure credentials in the server environment.")
+        return
     if await handle_v2(update, context):
+        return
+    if update.effective_user.id != settings.telegram_owner_user_id:
         return
     graph = context.application.bot_data["chat_graph"]
     result = await graph.ainvoke(

@@ -41,6 +41,7 @@ class ReadArgs(BaseModel):
     revision: int | None = Field(default=None, gt=0)
     start: datetime | None = None
     end: datetime | None = None
+    newest_first: bool = False
     window: Literal["7d"] = "7d"
     score_version: str | None = Field(default=None, min_length=1, max_length=128)
 
@@ -275,7 +276,7 @@ async def read_query(
                     .where(
                         ProjectionRun.status == "completed",
                         ProjectionRun.cutoff >= scan_start,
-                        ProjectionRun.cutoff <= run.cutoff,
+                        ProjectionRun.cutoff <= end,
                         ProjectionRun.completed_at <= run.completed_at,
                     )
                     .order_by(ProjectionRun.cutoff.desc(), ProjectionRun.id.desc())
@@ -314,6 +315,16 @@ async def read_query(
                 e["event_id"],
             ),
         )
+        # Mark older revisions before slicing so a withdrawal on a newer page
+        # remains visible when the reader navigates back to the original.
+        latest: dict[str, dict] = {}
+        for item in reversed(items):
+            if key := item.get("event_key"):
+                current = latest.setdefault(key, item)
+                if current["revision"] > item["revision"]:
+                    item["superseded_by"] = _pick(current, "event_id revision status")
+        if args.newest_first:
+            items.reverse()
         result["history_window"] = {
             "start": scan_start.isoformat(),
             "end": end.isoformat(),
@@ -390,15 +401,20 @@ async def read_query(
             if not args.industry or i["industry"] == args.industry
         ]
         if issuer:
-            industry = next(
-                (
-                    c["industry"]
-                    for c in run.payload.get("companies", [])
-                    if c["issuer_id"] == issuer
-                ),
+            # Industries retain only the three leaders. A direct lookup must
+            # select from the full company snapshot, including unranked members.
+            target = next(
+                (c for c in run.payload.get("companies", []) if c["issuer_id"] == issuer),
                 None,
             )
-            items = [i for i in items if i["industry"] == industry]
+            if target is None:
+                result["coverage_gaps"].append("issuer_outside_universe")
+                items = []
+            else:
+                items = [
+                    {**i, "companies": [_company(target)]}
+                    for i in items if i["industry"] == target["industry"]
+                ]
         shown = items[args.offset : args.offset + args.limit]
         company_ids = {c["issuer_id"] for i in shown for c in i["companies"]}
         matching = [e for e in selected if company_ids.intersection(e.get("issuer_ids", []))]

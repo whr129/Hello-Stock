@@ -97,7 +97,7 @@ unfinished jobs, assessments and uncertain sends before restarting writers.
    writers stopped cleanly and PostgreSQL retained its identity.
 3. Dump the database, read the archive with `pg_restore`, verify its checksum and
    wait for the encrypted off-host acknowledgment.
-4. Run the additive migration once and check the resulting schema head.
+4. Run migrations once and check the resulting schema head.
 5. Recreate the active application services. Require matching running images and
    a completed scheduler job. For MCP, check its database read and rejection of
    an unauthenticated HTTP request.
@@ -109,6 +109,15 @@ still requires a source-health review. Deployment success does not validate the
 roster, research quality or report delivery policy.
 
 ## Failure and application-only rollback
+
+**Migration 0010 changes the article writer.** Prepare PostgreSQL 15+ with pgvector,
+a verified backup, a maintenance window for the unique index rebuild, and
+`TELEGRAM_OWNER_USER_ID` before promotion. Stop every old writer before migrating.
+Existing rows stay in place but require a fresh source poll to reestablish provenance.
+After `0010_source_articles`, the controller rejects application rollback to a
+bundle saved on an earlier schema. Old writers assume a globally unique URL.
+Roll forward with compatible code or reconcile a verified isolated restore. A schema
+downgrade fails atomically when an article URL belongs to multiple sources.
 
 Preflight failures leave running services unchanged. A failure after the drain
 leaves application services stopped. Startup failures stop the attempted release,

@@ -30,7 +30,6 @@ from news_agent.alerts.storage import (
     StaleClaimError,
 )
 from news_agent.settings import Settings
-from news_agent.storage.models import Article
 
 logger = logging.getLogger(__name__)
 
@@ -177,9 +176,7 @@ class MarketAlertDispatcher:
                     for row in decision.input_payload["state"]["evidence"]
                 ])
                 article_ids = [int(row.article_id) for row in evidence if row.article_id.isdigit()]
-                versions = dict((await session.execute(
-                    select(Article.id, Article.revision).where(Article.id.in_(article_ids))
-                )).all())
+                versions = await self.repository_type(session).verified_revisions(article_ids)
                 if len(article_ids) != len(evidence) or any(
                     versions.get(int(row.article_id)) != row.revision for row in evidence
                 ):

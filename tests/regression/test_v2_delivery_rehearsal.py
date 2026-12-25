@@ -70,6 +70,8 @@ async def test_seven_cycle_projection_delivery_and_reply_rehearsal(sessions, mon
     bot.send_message.side_effect = send
     monkeypatch.setattr("news_agent.scheduler.reports.Bot", lambda **kwargs: bot)
     service = DailyResearchReportService(sessions, settings)
+    # Simulate from the next whole hour so the ten-minute retry stays on the same day.
+    started = (started + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
     now = started + timedelta(minutes=1)
     queries = []
 

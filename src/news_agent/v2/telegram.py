@@ -2,7 +2,7 @@
 
 from urllib.parse import urlsplit
 
-RENDERER_VERSION = "industry-v2"
+RENDERER_VERSION = "industry-v2.1"
 COMMANDS = {"/changes", "/timeline", "/themes"}
 
 
@@ -35,7 +35,7 @@ def source_lines(evidence: list[dict]) -> list[str]:
     return lines or ["Source link unavailable."]
 
 
-def event_text(event: dict, *, detailed: bool = False) -> str:
+def event_text(event: dict, *, detailed: bool = False, unchanged: bool = False) -> str:
     evidence = event.get("evidence") or []
     headline = (
         evidence[0].get("title", "Event details unavailable")
@@ -44,8 +44,15 @@ def event_text(event: dict, *, detailed: bool = False) -> str:
     )
     status = event.get("status", "unknown")
     revision = event.get("revision", 1)
-    if status == "withdrawn":
+    if replacement := event.get("superseded_by"):
+        change = (
+            f"Superseded by event {replacement['event_id']} revision {replacement['revision']} "
+            f"({replacement['status']})"
+        )
+    elif status == "withdrawn":
         change = "Withdrawn"
+    elif unchanged:
+        change = "Unchanged"
     elif event.get("change") == "corroborated":
         change = "Additional reporting"
     else:
@@ -94,6 +101,21 @@ def coverage_text(envelope: dict) -> str:
     )
 
 
+def _append_block(
+    chunks: list[dict], text: str, event_id: int | None = None, *, merge: bool = False
+) -> None:
+    """Pack whole claims together. Split oversized claims before assigning references."""
+    from news_agent.bot.handlers import TELEGRAM_SAFE_MESSAGE_LIMIT, split_telegram_message
+
+    if merge and chunks and len(chunks[-1]["text"]) + 2 + len(text) <= TELEGRAM_SAFE_MESSAGE_LIMIT:
+        chunks[-1]["text"] += "\n\n" + text
+        if event_id is not None and event_id not in chunks[-1]["event_ids"]:
+            chunks[-1]["event_ids"].append(event_id)
+        return
+    for part in split_telegram_message(text):
+        chunks.append({"text": part, "event_ids": [] if event_id is None else [event_id]})
+
+
 def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
     """Return exact, bounded chunks with the event IDs each chunk actually contains."""
     header = "Market research\n" + coverage_text(envelope)
@@ -116,43 +138,38 @@ def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
         baseline = None
     else:
         header += f"\nCompared with delivered report as of {baseline.get('as_of')}."
-    chunks = [{"text": header, "event_ids": []}]
     events = {item["event_id"]: item for item in envelope.get("events", [])}
     prior = {item.get("event_key"): item for item in (baseline or {}).get("events", [])}
     shown = set()
     featured = [row for row in envelope.get("items", []) if row.get("companies")]
     if envelope.get("events_truncated") or envelope.get("next_offset") or len(featured) > 5:
-        chunks[0]["text"] += "\nShowing selected industries. Use /timeline for a specific ticker."
+        header += "\nShowing selected industries. Use /timeline for a specific ticker."
+    chunks = []
+    _append_block(chunks, header)
     for industry in featured[:5]:
-        lines = [
-            str(industry.get("industry", "Industry unavailable")),
+        _append_block(
+            chunks,
+            f"{industry.get('industry', 'Industry unavailable')}\n"
             f"Coverage: {industry.get('checked', 0)}/{industry.get('eligible', '?')} checked",
-        ]
-        event_ids = []
-        for company in industry.get("companies", [])[:2]:
-            lines.append(f"\n{company.get('ticker', '?')} · {company.get('name', '')}")
-            for event_id in company.get("event_ids", [])[:1]:
-                event = events.get(event_id)
-                if event is None:
-                    lines.append("Event evidence unavailable in this page.")
-                    continue
-                previous = prior.get(event.get("event_key"))
-                if previous and previous.get("revision") == event.get("revision"):
-                    lines.append("Unchanged event revision since the previous delivered report.")
-                    if previous.get("materiality") != event.get("materiality"):
-                        lines.append(
-                            f"Assessment changed: {previous.get('materiality')} → "
-                            f"{event.get('materiality')} (missing values are unassessed)."
-                        )
-                lines.append(event_text(event))
-                event_ids.append(event_id)
-                shown.add(event_id)
-        text = "\n".join(lines)
-        from news_agent.bot.handlers import split_telegram_message
-
-        chunks.extend(
-            {"text": part, "event_ids": event_ids} for part in split_telegram_message(text)
         )
+        for company in industry.get("companies", [])[:2]:
+            lines = [f"{company.get('ticker', '?')} · {company.get('name', '')}"]
+            event_id = next(iter(company.get("event_ids", [])), None)
+            event = events.get(event_id)
+            if event is None:
+                lines.append("Event evidence unavailable in this page.")
+                event_id = None
+            else:
+                previous = prior.get(event.get("event_key"))
+                unchanged = previous is not None and previous["revision"] == event["revision"]
+                if unchanged and previous.get("materiality") != event.get("materiality"):
+                    lines.append(
+                        f"Assessment changed: {previous.get('materiality')} → "
+                        f"{event.get('materiality')} (missing values are unassessed)."
+                    )
+                lines.append(event_text(event, unchanged=unchanged))
+                shown.add(event_id)
+            _append_block(chunks, "\n".join(lines), event_id, merge=True)
     for event in list(events.values()):
         if event["event_id"] in shown:
             continue
@@ -164,9 +181,7 @@ def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
             continue
         if len(chunks) >= 10:
             break
-        chunks.append(
-            {"text": "Wider market event\n" + event_text(event), "event_ids": [event["event_id"]]}
-        )
+        _append_block(chunks, "Wider market event\n" + event_text(event), event["event_id"])
     if not shown and len(chunks) == 1:
         chunks.append(
             {
@@ -175,14 +190,8 @@ def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
                 "event_ids": [],
             }
         )
-    chunks[-1]["text"] += "\n\nInformational research, not investment advice."
-    from news_agent.bot.handlers import split_telegram_message
-
-    chunks = [
-        {"text": part, "event_ids": chunk["event_ids"]}
-        for chunk in chunks
-        for part in split_telegram_message(chunk["text"])
-    ]
+    _append_block(chunks, "Informational research, not investment advice.", merge=True)
+    included = {eid for c in chunks for eid in c["event_ids"]}
     return {
         "text": "\n\n".join(chunk["text"] for chunk in chunks),
         "chunks": chunks,
@@ -191,14 +200,14 @@ def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
         }
         | {
             "renderer_version": RENDERER_VERSION,
-            "revisions": {str(key): value["revision"] for key, value in events.items()},
+            "revisions": {str(key): events[key]["revision"] for key in included},
             "tickers": {
-                company["ticker"]: company.get("event_ids", [])
+                company["ticker"]: [eid for eid in company.get("event_ids", []) if eid in included]
                 for industry in envelope.get("items", [])
                 for company in industry.get("companies", [])
                 if company.get("ticker")
             },
-            "event_ids": sorted({eid for c in chunks for eid in c["event_ids"]}),
+            "event_ids": sorted(included),
         },
     }
 
@@ -247,6 +256,24 @@ async def query_view(settings, factory, tool, args):
         return response
 
 
+def _timeline_request(args: list[str]) -> tuple[list[str], int | None, int] | None:
+    """A continuation is always for one ticker and its original run."""
+    run_id, offset = None, 0
+    if "--page" in args:
+        if len(args) != 4 or args[1] != "--page" or any(
+            not (s.isascii() and s.isdigit() and len(s) <= 10) for s in args[2:]
+        ):
+            return None
+        run_id, offset = int(args[2]), int(args[3])
+        if not 0 < run_id <= 2147483647 or not 0 <= offset <= 10000:
+            return None
+        args = args[:1]
+    tickers = [arg.upper().lstrip("$") for arg in args]
+    if not 1 <= len(tickers) <= 3 or any(not 1 <= len(t) <= 16 for t in tickers):
+        return None
+    return tickers, run_id, offset
+
+
 async def handle_v2(update, context) -> bool:
     """Preserve administration and general chat while routing published research."""
     data = context.application.bot_data
@@ -268,21 +295,15 @@ async def handle_v2(update, context) -> bool:
         }
         command = aliases.get(command, command)
     reply = getattr(message, "reply_to_message", None)
-    followup = reply is not None and any(
+    followup = reply is not None and not command.startswith("/") and any(
         term in text.lower()
         for term in ("source", "article", "evidence", "why", "changed", "detail")
     )
     if command not in COMMANDS and not followup:
         return False
-    allowed = {
-        getattr(settings, "daily_research_report_chat_id", 0),
-        getattr(settings, "market_alert_chat_id", 0),
-    } - {0}
-    if (
-        update.effective_chat.type != "private"
-        or update.effective_chat.id != update.effective_user.id
-        or update.effective_chat.id not in allowed
-    ):
+    from news_agent.bot.access import private_reader
+
+    if not private_reader(settings, update.effective_chat, update.effective_user):
         await message.reply_text("V2 research is available only in the configured private chat.")
         return True
     factory = data["session_factory"]
@@ -290,25 +311,28 @@ async def handle_v2(update, context) -> bool:
         if command == "/themes" and settings.theme_discovery_mode != "publish":
             await message.reply_text("Published themes are not enabled yet.")
             return True
-        if command == "/timeline" and (
-            not 2 <= len(parts) <= 4 or any(len(ticker) > 16 for ticker in parts[1:])
-        ):
-            await message.reply_text("Use /timeline MU (up to three tickers).")
-            return True
         if command == "/timeline":
-            pinned_run = None
-            for ticker in parts[1:]:
+            request = _timeline_request(parts[1:])
+            if request is None:
+                await message.reply_text(
+                    "Use /timeline MU (up to three tickers) or the exact page command shown."
+                )
+                return True
+            tickers, pinned_run, offset = request
+            for ticker in tickers:
                 envelope = await query_view(
                     settings,
                     factory,
                     "get_company_timeline",
                     {
-                        "ticker": ticker.upper().lstrip("$"),
+                        "ticker": ticker,
                         "limit": 5,
+                        "newest_first": True,
+                        "offset": offset,
                         **({"run_id": pinned_run} if pinned_run else {}),
                     },
                 )
-                pinned_run = envelope.get("run_id") or pinned_run
+                pinned_run = pinned_run or envelope.get("run_id")
                 text = (
                     coverage_text(envelope)
                     + "\n\n"
@@ -317,8 +341,12 @@ async def handle_v2(update, context) -> bool:
                 if envelope.get("status") in {"unavailable", "invalid_request"}:
                     text += "\nCompany coverage cannot be inferred. Try again after publication."
                 elif not envelope.get("items"):
-                    text += "\nNo retained events for this ticker in the selected view."
-                text = ticker.upper().lstrip("$") + "\n" + text
+                    text += "\nNo retained events for this ticker on the selected page."
+                next_offset = envelope.get("next_offset")
+                if next_offset is not None and pinned_run:
+                    page = f"/timeline {ticker} --page {pinned_run} {next_offset}"
+                    text += f"\n\nOlder events: {page}"
+                text = ticker + "\n" + text
                 await _reply_chunks(
                     message,
                     text,
@@ -343,7 +371,15 @@ async def handle_v2(update, context) -> bool:
             await _reply_chunks(message, text)
         else:
             envelope = await query_view(settings, factory, "get_market_changes", {"limit": 100})
-            await _reply_chunks(message, render_changes(envelope)["text"])
+            await _reply_chunks(
+                message,
+                render_changes(envelope)["text"],
+                evidence=[
+                    row
+                    for event in envelope.get("events", [])
+                    for row in event.get("evidence", [])
+                ],
+            )
         return True
     from news_agent.v2.references import lookup_reply
 
@@ -414,23 +450,21 @@ async def _reply_chunks(message, text, *, evidence=None):
 
     from news_agent.bot.handlers import split_telegram_message
 
-    urls = [
-        line.rsplit("\n", 1)[-1]
-        for line in source_lines(evidence or [])
-        if "\nhttps://" in line or "\nhttp://" in line
-    ]
-    markup = (
-        InlineKeyboardMarkup(
-            [
-                [InlineKeyboardButton(f"Source {index}", url=url)]
-                for index, url in enumerate(urls, 1)
-            ]
-        )
-        if urls
-        else None
-    )
     for chunk in split_telegram_message(text):
-        if markup:
+        lines = set(chunk.splitlines())
+        visible = [row for row in evidence or [] if row.get("url") in lines]
+        urls = [
+            line.rsplit("\n", 1)[-1]
+            for line in source_lines(visible)
+            if "\nhttps://" in line or "\nhttp://" in line
+        ]
+        if urls:
+            markup = InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton(f"Source {index}", url=url)]
+                    for index, url in enumerate(urls, 1)
+                ]
+            )
             await message.reply_text(chunk, reply_markup=markup)
         else:
             await message.reply_text(chunk)

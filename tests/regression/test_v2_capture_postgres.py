@@ -1,18 +1,83 @@
 """Capture/retrieval contracts against the explicit disposable PostgreSQL database."""
 
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 from test_alert_storage_postgres import URL, sessions  # noqa: F401
+from test_market_alert_flow_postgres import flow  # noqa: F401
 
-from news_agent.storage.models import Source
-from news_agent.v2.capture import capture_item
+from news_agent.ingestion.providers import RSSIngestProvider
+from news_agent.storage.models import Article, Source
+from news_agent.storage.repositories import ArticleRepository
+from news_agent.v2.capture import capture_article, capture_item, item_metadata
 from news_agent.v2.discovery import hybrid_search
 from news_agent.v2.models import EventEvidence, EventRevision, MarketObservation
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
+
+
+async def test_atom_update_cannot_renew_an_alert_or_inherit_old_publication(
+    flow,  # noqa: F811
+    monkeypatch,
+):
+    payload = f"""<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+    <title>Revised Nvidia guidance</title><link href="{flow.url}/story"/>
+    <updated>{flow.now.isoformat(timespec="seconds")}</updated></entry></feed>""".encode()
+    monkeypatch.setattr("news_agent.ingestion.feeds.urlopen", lambda *a, **k: BytesIO(payload))
+    async with flow.sessions() as session:
+        source = await session.scalar(select(Source).where(Source.url == flow.url))
+        (item,) = RSSIngestProvider().fetch_items(source, timeout_seconds=5)
+        article, changed = await ArticleRepository(session).upsert_article(
+            source_id=source.id,
+            url=item.url,
+            title=item.title,
+            content_hash="correction",
+            category=source.category,
+            published_at=item.published_at,
+            provider_metadata=item_metadata(item),
+        )
+        assert changed and article.revision == 2 and article.published_at is None
+        observation = await capture_article(session, article, source)
+        assert observation.published_at is None and not observation.eligible
+        assert observation.updated_at == flow.now.replace(microsecond=0)
+        items = await flow.service._articles(
+            session, since=flow.now - timedelta(minutes=5), now=datetime.now(UTC)
+        )
+        assert all(e.url != item.url for e in items)
+
+
+async def test_unverified_or_mismatched_article_cannot_be_backfilled(sessions):  # noqa: F811
+    async with sessions() as session:
+        sources = [
+            Source(
+                name="Test",
+                url="https://example.org/" + uuid4().hex,
+                external_account="",
+                provider="rss",
+                enabled=True,
+            )
+            for _ in range(2)
+        ]
+        session.add_all(sources)
+        await session.flush()
+        article = Article(
+            source_id=sources[0].id,
+            source_verified=False,
+            url="https://example.org/" + uuid4().hex,
+            title="Unverified pre-migration article",
+            content_hash=uuid4().hex,
+        )
+        session.add(article)
+        await session.flush()
+        assert await capture_article(session, article, sources[0], historical=True) is None
+        article.source_verified = True
+        assert await capture_article(session, article, sources[1]) is None
+        assert await session.scalar(
+            select(MarketObservation).where(MarketObservation.article_id == article.id)
+        ) is None
 
 
 @pytest.mark.asyncio
@@ -89,8 +154,8 @@ async def test_backfill_preserves_missing_dates_and_reuses_only_current_compatib
 ):  # noqa: F811
     from sqlalchemy import func
 
-    from news_agent.storage.models import Article, ArticleEmbedding
-    from news_agent.v2.capture import backfill_batch, capture_article
+    from news_agent.storage.models import ArticleEmbedding
+    from news_agent.v2.capture import backfill_batch
     from news_agent.v2.models import SourceCursor
 
     now = datetime.now(UTC)

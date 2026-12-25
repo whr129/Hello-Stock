@@ -32,6 +32,10 @@ async def test_real_sdk_registers_only_public_reads_and_passes_flat_arguments():
     reader.assert_awaited_once_with(
         "get_event_evidence", {"run_id": 1, "event_id": 10, "revision": 2, "limit": 20, "offset": 0}
     )
+    page = {"ticker": "TEST", "newest_first": True, "run_id": 1, "offset": 5, "limit": 5}
+    result = await server.call_tool("get_company_timeline", page)
+    assert not result.is_error
+    assert all(reader.await_args.args[1][k] == v for k, v in page.items())
 
 
 def test_http_auth_origin_initialization_and_tool_discovery():

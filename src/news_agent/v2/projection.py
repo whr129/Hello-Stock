@@ -36,6 +36,7 @@ SCORE_VERSION = "materiality-v2"
 class ProjectionPayload(TypedDict):
     run_id: int
     as_of: str
+    window_start: str
     list_version: str
     score_version: str
     coverage: dict[str, Any]
@@ -432,6 +433,7 @@ async def _publish_projection(
         run.payload = {
             "run_id": run.id,
             "as_of": cutoff.isoformat(),
+            "window_start": boundary.isoformat(),
             "list_version": universe.list_version,
             "score_version": SCORE_VERSION,
             "coverage": coverage,

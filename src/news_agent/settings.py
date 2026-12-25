@@ -46,6 +46,7 @@ class Settings(BaseSettings):
         populate_by_name=True,
     )
 
+    telegram_owner_user_id: int = Field(default=0, alias="TELEGRAM_OWNER_USER_ID", ge=0)
     telegram_bot_token: str = Field(default="", alias="TELEGRAM_BOT_TOKEN", repr=False)
     database_url: str = Field(
         default="postgresql+asyncpg://news_agent:news_agent@localhost:5432/news_agent",
@@ -272,7 +273,9 @@ class Settings(BaseSettings):
         default=2,
         alias="MARKET_FETCH_RETRY_BACKOFF_SECONDS",
     )
-    daily_research_report_enabled: bool = Field(default=True, alias="DAILY_RESEARCH_REPORT_ENABLED")
+    daily_research_report_enabled: bool = Field(
+        default=False, alias="DAILY_RESEARCH_REPORT_ENABLED"
+    )
     daily_research_report_time: str = Field(
         default="18:00",
         pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$",

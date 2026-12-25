@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 
 from news_agent.ingestion.dedupe import content_hash
 from news_agent.storage.models import Article, ArticleEmbedding, Source
+from news_agent.v2.event_status import EventStatus
 from news_agent.v2.models import (
     EventEvidence,
     EventIssuer,
@@ -105,6 +106,7 @@ async def capture_item(
     eligible: bool = True,
     observed_at: datetime | None = None,
     historical: bool = False,
+    archive_before: datetime | None = None,
 ) -> MarketObservation | None:
     if source.owner_user_id is not None or not source.enabled or not public_url(url):
         return None
@@ -125,16 +127,21 @@ async def capture_item(
     )
     if historical and prior is not None:
         return prior
-    historical = historical or metadata.get("publication_time_recovered") is True
-    safe_metadata = {key: metadata[key] for key in PUBLIC_METADATA if key in metadata}
-    safe_metadata["historical_partial"] = historical
-    safe_metadata["partial_history"] = historical
     if published_at is not None:
         published_at = (
             published_at.replace(tzinfo=UTC)
             if published_at.tzinfo is None
             else published_at.astimezone(UTC)
         )
+    # Classify issuer releases once, under the provider-item lock. A live release
+    # can still be corrected after its original publication ages out of scoring.
+    stale = archive_before is not None and (published_at is None or published_at < archive_before)
+    if archive_before is not None and not historical:
+        historical = prior.metadata_json.get("historical_partial") is True if prior else stale
+    historical = historical or metadata.get("publication_time_recovered") is True
+    safe_metadata = {key: metadata[key] for key in PUBLIC_METADATA if key in metadata}
+    safe_metadata["historical_partial"] = historical
+    safe_metadata["partial_history"] = historical
     digest = content_hash(
         title, text, str(published_at), json.dumps(safe_metadata, sort_keys=True, default=str)
     )
@@ -171,7 +178,13 @@ async def capture_item(
         observed_at=now,
         origin=urlsplit(url).hostname or "",
         public=True,
-        eligible=eligible and published_at is not None and published_at <= now,
+        eligible=(
+            eligible
+            and not historical
+            and not stale
+            and published_at is not None
+            and published_at <= now
+        ),
         metadata_json=safe_metadata,
     )
     session.add(observation)
@@ -204,7 +217,7 @@ async def capture_item(
         revision=current.revision + 1 if current else 1,
         event_type=str(metadata.get("event_type") or metadata.get("filing_form") or "news"),
         known_at=now,
-        status="withdrawn" if metadata.get("withdrawn") else "active",
+        status=EventStatus.WITHDRAWN if metadata.get("withdrawn") else EventStatus.ACTIVE,
         prior_revision_id=current.id if current else None,
         payload={
             "change": "corrected" if prior else "corroborated" if current else "new",
@@ -311,6 +324,8 @@ async def capture_item(
 
 
 async def capture_article(session, article: Article, source: Source, **kwargs):
+    if article.source_verified is not True or article.source_id != source.id:
+        return None
     return await capture_item(
         session,
         source,

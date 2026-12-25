@@ -180,6 +180,32 @@ async def test_alias_resolution_and_history_version_gaps():
     assert history["items"][0]["coverage_gap"] == "incompatible_score_version"
 
 
+@pytest.mark.parametrize("rank", [1, 4, 6, 7])
+async def test_issuer_filter_resolves_full_frozen_membership_without_peers(rank):
+    run = run_fixture()
+    company, event = run.payload["companies"][0], run.payload["events"][0]
+    members = [
+        {**company, "issuer_id": f"issuer-{i}", "ticker": f"T{i}", "event_ids": [i]}
+        for i in range(1, 7)
+    ]
+    run.payload["companies"] = members
+    run.payload["industries"][0]["companies"] = members[:3]
+    run.payload["events"] = [
+        {**event, "event_id": i, "issuer_ids": [c["issuer_id"]]}
+        for i, c in enumerate(members, start=1)
+    ]
+    result = await read_query(
+        session_for(run), "get_market_changes", {"issuer_id": f"issuer-{rank}"}, now=NOW
+    )
+    if rank > len(members):
+        assert not result["items"] and not result["events"]
+        assert "issuer_outside_universe" in result["coverage_gaps"]
+    else:
+        assert result["items"][0]["companies"] == [members[rank - 1]]
+        assert [item["event_id"] for item in result["events"]] == [rank]
+    assert run.payload["industries"][0]["companies"] == members[:3]
+
+
 async def test_timeline_deduplicates_orders_and_pins_each_historical_event(monkeypatch):
     import news_agent.v2.reads as reads
 
