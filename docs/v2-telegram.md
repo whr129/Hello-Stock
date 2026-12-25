@@ -58,6 +58,14 @@ model and restart the bot. Review any explicit search or harness overrides as we
 
 ## Delivery and recovery
 
+Only urgent events can trigger a market alert. The separately scheduled V2
+summary shows selected company headlines, changes, assessment status and
+coverage gaps. It leaves out excerpts, source links and scoring details.
+Reply to the original summary with “source” plus the ticker to retrieve the
+saved revision with up to three source links and short attributed excerpts
+when available. For a single-event message, “source?” is enough. Alert replies
+return the saved alert text. Keep daily delivery off during evaluation.
+
 Daily report text, exact chunks, included event IDs, run cutoff, universe/scoring
 versions and renderer version are saved before sending. Retries reuse the saved
 payload. The comparison baseline is the last completed daily report for the same
@@ -71,8 +79,9 @@ pinned rendering, corrections, missing source links and legacy delivery behavior
 Live Telegram, model quality and production deployment are separate operator checks.
 
 Every daily report requires a positive configured private chat ID and explicit opt-in.
-Changed recipients or renderers cannot inherit a pending send. Renderer `industry-v2.1`
-starts a new baseline. Comparison uses only the prior delivered event IDs.
+Retry the original saved chunks only for the original recipient. Renderer
+`daily-summary-v1` starts a new comparison baseline. Interactive views keep
+`industry-v2.1`. Comparison uses only the prior delivered event IDs.
 Cleanup retains unresolved `sending` and `unknown` daily runs.
 A V2 report uses the same destination rules. It never chooses a
 destination from recent conversations. Reports save per-chunk event IDs and the

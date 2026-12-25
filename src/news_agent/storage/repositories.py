@@ -576,20 +576,6 @@ class MarketRepository:
         rows = result.scalars().all()
         return len(rows)
 
-    async def latest_snapshot_for_symbols(self, symbols: Sequence[str]) -> list[MarketSnapshot]:
-        snapshots: list[MarketSnapshot] = []
-        for symbol in {item.upper() for item in symbols if item.strip()}:
-            result = await self.session.execute(
-                select(MarketSnapshot)
-                .where(MarketSnapshot.symbol == symbol)
-                .order_by(MarketSnapshot.captured_at.desc())
-                .limit(1)
-            )
-            snapshot = result.scalar_one_or_none()
-            if snapshot:
-                snapshots.append(snapshot)
-        return snapshots
-
 
 class MarketEntityRepository:
     def __init__(self, session: AsyncSession) -> None:

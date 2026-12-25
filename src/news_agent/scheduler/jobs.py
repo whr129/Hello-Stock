@@ -82,7 +82,8 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
                 if settings.issuer_feeds_enabled:
                     tasks.create_task(
                         _market_periodic(
-                            "issuer_releases", lambda: _collect_issuers(factory), 3600, trace, stop
+                            "issuer_releases", lambda: _collect_issuers(factory),
+                            300 if alert_settings.market_alerts_enabled else 3600, trace, stop,
                         ),
                         name="issuer-releases",
                     )

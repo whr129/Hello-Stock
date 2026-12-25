@@ -79,8 +79,8 @@ class Repository:
     def __init__(self, session):
         self.tracker = session.tracker
 
-    async def verified_revisions(self, article_ids):
-        return {article_id: 1 for article_id in article_ids}
+    async def current_evidence(self, records, **kwargs):
+        return records
 
     async def supersede_unsent(self, **kwargs):
         return True, None
@@ -114,6 +114,7 @@ def setup():
     settings = Settings(
         _env_file=None,
         openrouter_api_key="test-key",
+        market_alert_strict_sources=False,  # Synthetic ACME publisher.
         market_alerts_enabled=True,
         market_alert_shadow_mode=False,
         market_alert_chat_id=123,
@@ -280,10 +281,12 @@ async def test_event_provenance_digest_is_stable_across_poll_order(setup):
     service, _, _ = setup
     first = evidence()
     second = evidence(article_id="2", url="https://second.example/story")
-    repository = SimpleNamespace(prepare_decision=AsyncMock())
+    repository = SimpleNamespace(
+        prepare_decision=AsyncMock(), latest_decision=AsyncMock(return_value=None),
+    )
     service.repository_type = lambda session: repository
     event = SimpleNamespace(
-        id=1,
+        id=1, revision=1,
         tickers=["ACME"],
         evidence=[first.model_dump(mode="json"), second.model_dump(mode="json")],
     )
@@ -292,6 +295,51 @@ async def test_event_provenance_digest_is_stable_across_poll_order(setup):
     event.evidence.reverse()
     await service._prepare_event_decision(None, event, NOW + timedelta(minutes=1))
     assert repository.prepare_decision.call_args.kwargs["input_digest"] == digest
+
+
+@pytest.mark.asyncio
+async def test_paid_identity_ignores_repoll_metadata_but_keeps_corrections_and_sources(setup):
+    service, _, _ = setup
+    original = evidence(text="x" * 600 + " original", content_hash="original")
+    other = evidence(
+        article_id="2", url="https://other.example/story", text="Independent reporting",
+    )
+    repository = SimpleNamespace(
+        prepare_decision=AsyncMock(), latest_decision=AsyncMock(return_value=None),
+    )
+    service.repository_type = lambda session: repository
+    event = SimpleNamespace(id=1, revision=1, tickers=["ACME"], evidence=[])
+
+    async def prepare(*items):
+        event.evidence = [item.model_dump(mode="json") for item in items]
+        await service._prepare_event_decision(None, event, NOW)
+        return repository.prepare_decision.call_args.kwargs
+
+    first = await prepare(original, other)
+    repoll = original.model_copy(update={
+        "revision": 12,
+        "published_at": NOW,
+        "first_seen_at": NOW + timedelta(minutes=2),
+    })
+    second = await prepare(other, repoll)
+    assert second["input_digest"] == first["input_digest"]
+    assert second["input_payload"]["state"]["evidence"][-1]["revision"] == 12
+    assert original.revision == 1 and original.published_at < repoll.published_at
+
+    changed = evidence(text="x" * 600 + " correction", content_hash="original")
+    assert (await prepare(changed, other))["input_digest"] != first["input_digest"]
+    assert (await prepare(original))["input_digest"] != first["input_digest"]
+    trusted = original.model_copy(update={"trust_score": 0.4})
+    assert (await prepare(trusted, other))["input_digest"] != first["input_digest"]
+
+    previous = first["input_payload"]["state"] | {
+        "as_of": NOW.isoformat(), "event_revision": 1, "delivery_history": [],
+    }
+    repository.latest_decision.return_value = SimpleNamespace(input_payload={"state": previous})
+    repository.prepare_decision.reset_mock()
+    event.evidence = [row.model_dump(mode="json") for row in (other, repoll)]
+    await service._prepare_event_decision(None, event, NOW)
+    repository.prepare_decision.assert_not_awaited()
 
 
 @pytest.mark.asyncio

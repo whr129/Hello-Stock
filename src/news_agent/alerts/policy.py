@@ -179,8 +179,15 @@ def format_alert(
     windows: SentimentWindows | None = None,
 ) -> str:
     heading = "News sentiment alert" if kind == "sentiment" else "Market news alert"
+    items = latest_evidence(evidence)
+    owners = sorted({
+        ticker for item in items if item.provider == "issuer_rss" and item.primary_source
+        for ticker in item.tickers
+    })
+    if owners:
+        heading += " · " + ", ".join(owners)
     lines = [heading, _REASONS[decision.reason_code]]
-    for item in latest_evidence(evidence):
+    for item in items:
         lines.extend(["", item.title[:500], item.published_at.isoformat(), item.url])
     if windows is not None:
         lines.extend(

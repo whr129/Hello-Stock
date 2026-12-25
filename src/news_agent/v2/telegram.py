@@ -1,14 +1,22 @@
 """Small read-only Telegram surface over the same pinned research views as Codex."""
 
+import re
 from urllib.parse import urlsplit
 
 from news_agent.v2.ranking import REPORT_COMPANIES, REPORT_INDUSTRIES
 
 RENDERER_VERSION = "industry-v2.1"
+DAILY_RENDERER_VERSION = "daily-summary-v1"
 COMMANDS = {"/changes", "/timeline", "/themes"}
 
 
-def source_lines(evidence: list[dict]) -> list[str]:
+def _plain_text(value: str, limit: int) -> str:
+    # Keep links in the validated citation field, outside headlines and quoted text.
+    text = " ".join(re.sub(r"(?:https?://|www\.)\S+", "", value, flags=re.I).split())
+    return text if len(text) <= limit else text[:limit].rstrip() + "…"
+
+
+def source_lines(evidence: list[dict], *, detailed: bool = False) -> list[str]:
     lines = []
     seen = set()
     for item in evidence[:10]:
@@ -29,21 +37,23 @@ def source_lines(evidence: list[dict]) -> list[str]:
         seen.add(url)
         label = parsed.hostname
         status = item.get("link_status", "unverified")
-        lines.append(
-            f"{label} · {item.get('published_at') or 'date unavailable'} · link {status}\n{url}"
-        )
+        citation = f"{label} · {item.get('published_at') or 'date unavailable'} · link {status}"
+        if detailed and isinstance(item.get("excerpt"), str):
+            excerpt = _plain_text(item["excerpt"], 350)
+            if excerpt:
+                citation += f"\n“{excerpt}”"
+        lines.append(f"{citation}\n{url}")
         if len(lines) == 3:
             break
     return lines or ["Source link unavailable."]
 
 
-def event_text(event: dict, *, detailed: bool = False, unchanged: bool = False) -> str:
+def event_text(
+    event: dict, *, detailed: bool = False, unchanged: bool = False, summary_only: bool = False
+) -> str:
     evidence = event.get("evidence") or []
-    headline = (
-        evidence[0].get("title", "Event details unavailable")
-        if evidence
-        else ("Event details unavailable")
-    )
+    headline = _plain_text(evidence[0].get("title") or "", 350) if evidence else ""
+    headline = headline or "Event details unavailable"
     status = event.get("status", "unknown")
     revision = event.get("revision", 1)
     if replacement := event.get("superseded_by"):
@@ -63,6 +73,8 @@ def event_text(event: dict, *, detailed: bool = False, unchanged: bool = False) 
         change = "Corrected" if revision > 1 else "New"
     score = event.get("materiality")
     score_label = f"Materiality {score}/3" if score is not None else "Not assessed"
+    if summary_only:
+        return f"{change} · {headline}\n{score_label}"
     drivers = event.get("score_drivers")
     if isinstance(drivers, dict):
         driver_text = str(
@@ -76,9 +88,9 @@ def event_text(event: dict, *, detailed: bool = False, unchanged: bool = False) 
         driver_text = "Driver details unavailable."
     return (
         f"{change} · event {event.get('event_id')} revision {revision}\n"
-        f"{headline[:350]}\n{event.get('known_at') or 'date unavailable'} · {score_label}\n"
+        f"{headline}\n{event.get('known_at') or 'date unavailable'} · {score_label}\n"
         + (f"{driver_text}\n" if detailed else "")
-        + "\n".join(source_lines(evidence))
+        + "\n".join(source_lines(evidence, detailed=detailed))
     )
 
 
@@ -120,9 +132,12 @@ def _append_block(
         chunks.append({"text": part, "event_ids": [] if event_id is None else [event_id]})
 
 
-def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
+def render_changes(
+    envelope: dict, *, baseline: dict | None = None, summary_only: bool = False
+) -> dict:
     """Return exact, bounded chunks with the event IDs each chunk actually contains."""
-    header = "Market research\n" + coverage_text(envelope)
+    title = "Daily research summary" if summary_only else "Market research"
+    header = title + "\n" + coverage_text(envelope)
     coverage = envelope.get("coverage") or {}
     if coverage.get("eligible") and coverage.get("issuer_feeds_matched") is not None:
         header += (
@@ -159,6 +174,7 @@ def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
             chunks,
             f"{industry.get('industry', 'Industry unavailable')}\n"
             f"Coverage: {industry.get('checked', 0)}/{industry.get('eligible', '?')} checked",
+            merge=summary_only,
         )
         for company in industry.get("companies", [])[:REPORT_COMPANIES]:
             lines = [f"{company.get('ticker', '?')} · {company.get('name', '')}"]
@@ -175,7 +191,7 @@ def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
                         f"Assessment changed: {previous.get('materiality')} → "
                         f"{event.get('materiality')} (missing values are unassessed)."
                     )
-                lines.append(event_text(event, unchanged=unchanged))
+                lines.append(event_text(event, unchanged=unchanged, summary_only=summary_only))
                 shown.add(event_id)
             _append_block(chunks, "\n".join(lines), event_id, merge=True)
     for event in list(events.values()):
@@ -189,7 +205,11 @@ def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
             continue
         if len(chunks) >= 10:
             break
-        _append_block(chunks, "Wider market event\n" + event_text(event), event["event_id"])
+        _append_block(
+            chunks,
+            "Wider market event\n" + event_text(event, summary_only=summary_only),
+            event["event_id"],
+        )
     if not shown and len(chunks) == 1:
         chunks.append(
             {
@@ -198,7 +218,12 @@ def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
                 "event_ids": [],
             }
         )
-    _append_block(chunks, "Informational research, not investment advice.", merge=True)
+    footer = (
+        "Reply with ‘source <ticker>’ for the saved evidence."
+        if summary_only
+        else "Informational research, not investment advice."
+    )
+    _append_block(chunks, footer, merge=True)
     included = {eid for c in chunks for eid in c["event_ids"]}
     return {
         "text": "\n\n".join(chunk["text"] for chunk in chunks),
@@ -207,7 +232,7 @@ def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
             key: envelope.get(key) for key in ("run_id", "as_of", "list_version", "score_version")
         }
         | {
-            "renderer_version": RENDERER_VERSION,
+            "renderer_version": DAILY_RENDERER_VERSION if summary_only else RENDERER_VERSION,
             "revisions": {str(key): events[key]["revision"] for key in included},
             "tickers": {
                 company["ticker"]: [eid for eid in company.get("event_ids", []) if eid in included]

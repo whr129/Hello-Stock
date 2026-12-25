@@ -7,7 +7,7 @@
 | Scope | Companies | Purpose |
 | --- | ---: | --- |
 | Headline collection | 100 | Screen Nasdaq company names and marked tickers locally. Record leads only. |
-| Direct releases | 9 of the 100 | Poll issuer websites hourly for attributable evidence. |
+| Direct releases | 9 of the 100 | Verify company announcements and assess fresh releases for urgency. |
 | Research test | 6 of the 9 | Test NVDA, AMD, INTC, KLAC, MCHP and TER in one semiconductor and equipment group. |
 
 The custom list uses US incorporation, operating status, normal Nasdaq listings
@@ -178,6 +178,10 @@ title, candidate tickers, observation time and a scope fingerprint. Ignore
 repeated windows and feeds over 30 minutes old. No article fetches, embeddings,
 events, paid decisions or Telegram sends originate from these leads.
 
+**Future source improvement.** Review frequent leads outside direct coverage
+to find missing issuer feeds. Check provenance, publication times and duplication
+before promoting any new source. Keep headline hits out of alert decisions.
+
 Compare `headline_discovery.companies` and `mentioned_24h` with
 `roster.active_members` and `issuer_feeds_matched` separately. An hour without
 a current discovery window raises a health warning. Sampling misses stories,
@@ -188,8 +192,9 @@ and several links can repeat one story. [Benchmark](../reports/hello-stock-archi
 Preview the fixed URLs with `python -m news_agent.v2.issuer_feeds`. For one
 manual poll use `--apply --limit 3`. Repeat `--ticker` to select specific feeds.
 The scheduler requires both `CHANGE_CAPTURE_ENABLED=true` and
-`ISSUER_FEEDS_ENABLED=true`. It polls nine feeds hourly, up to three releases
-per feed. A successful poll can return old releases.
+`ISSUER_FEEDS_ENABLED=true`. It polls nine feeds every five minutes when alerts
+are enabled and hourly otherwise, up to three releases per feed. A successful
+poll can return old releases.
 
 | Check | Result |
 | --- | --- |
@@ -198,8 +203,10 @@ per feed. A successful poll can return old releases.
 | Issuer ID and ticker or alias match the roster at publication and collection | Link the event only to the source owner. Later activation cannot backdate a match. |
 | Missing date, missing excerpt or partial page fetch | Skip invalid items. Inspect errors and processed counts in the scheduler trace. |
 
-The collector never adds legacy articles, triggers embeddings or queues alerts.
-The dedicated sources remain separate from manual refresh. Turning the issuer
+Eligible releases also enter the verified article store. The separate alert
+service checks urgency for all nine owners. Its default 30-minute window is
+shorter than the 72-hour research window. The collector cannot send a message.
+Dedicated sources stay outside manual refresh and fast RSS polling. Turning the issuer
 switch off stops scheduled collection and preserves public evidence. Apple stays
 outside this set because update times alone do not establish publication.
 

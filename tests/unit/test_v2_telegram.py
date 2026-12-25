@@ -56,6 +56,46 @@ def test_render_pins_context_and_exposes_gaps_and_missing_links():
     assert "Unchanged" in comparison and "New ·" not in comparison
 
 
+async def test_daily_summary_omits_evidence_and_reply_retrieves_original_sources(monkeypatch):
+    data = view()
+    evidence = [{
+        "title": "Memory shipment correction https://unverified.example/story",
+        "url": "https://issuer.example/release",
+        "excerpt": "The issuer revised the shipment estimate downward.",
+        "published_at": data["as_of"],
+    }]
+    data["events"][0]["evidence"] = evidence
+    result = render_changes(data, summary_only=True)
+    assert "Daily research summary" in result["text"]
+    assert "MU · Micron" in result["text"]
+    assert "Corrected" in result["text"]
+    assert "Memory shipment correction" in result["text"]
+    assert "Not assessed" in result["text"]
+    assert "Required source coverage is incomplete" in result["text"]
+    assert "https://" not in result["text"]
+    assert evidence[0]["excerpt"] not in result["text"]
+    assert len(result["chunks"]) == 1
+    assert result["chunks"][0]["event_ids"] == [7]
+    assert result["context"]["revisions"] == {"7": 2}
+    assert result["context"]["renderer_version"] == "daily-summary-v1"
+    assert "https://issuer.example/release" in render_changes(data)["text"]
+
+    update, context = update_context()
+    update.message.text = "source MU"
+    update.message.reply_to_message = SimpleNamespace(message_id=721)
+    reference = result["context"] | {"event_ids": result["chunks"][0]["event_ids"]}
+    monkeypatch.setattr("news_agent.v2.references.lookup_reply", AsyncMock(return_value=reference))
+    query = AsyncMock(return_value=data | {"event": data["events"][0], "items": evidence})
+    monkeypatch.setattr("news_agent.v2.telegram.query_view", query)
+    assert await handle_v2(update, context)
+    assert query.await_args.args[2:] == (
+        "get_event_evidence", {"run_id": 1, "event_id": 7, "revision": 2}
+    )
+    reply = update.message.reply_text.await_args.args[0]
+    assert evidence[0]["url"] in reply and evidence[0]["excerpt"] in reply
+    assert "unverified.example" not in reply
+
+
 def long_report():
     data = view()
     event = data["events"][0]

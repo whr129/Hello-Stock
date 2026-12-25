@@ -6,6 +6,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from news_agent.storage.models import Article, Source
+from news_agent.v2.pilot_sources import issuer_source_ticker
 
 
 def is_primary_article(article: Article, source: Source) -> bool:
@@ -28,6 +29,7 @@ def is_primary_article(article: Article, source: Source) -> bool:
         and host == source_host
         and (
             host.endswith(".gov")
+            or issuer_source_ticker(source) is not None
             or (source.config or {}).get("primary_source") is True
             or source.category == "company_ir"
         )

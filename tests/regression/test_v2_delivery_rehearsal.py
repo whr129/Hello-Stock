@@ -151,7 +151,9 @@ async def test_seven_cycle_projection_delivery_and_reply_rehearsal(sessions, mon
             saved = report.run_metadata
             assert saved["v2_context"]["run_id"] == run_id
             assert ids[1] not in saved["v2_context"]["event_ids"]
-            assert "Source link unavailable" in saved["text"]
+            assert "Source link unavailable" not in saved["text"]
+            assert "Reply with ‘source <ticker>’" in saved["text"]
+            assert saved["v2_context"]["renderer_version"] == "daily-summary-v1"
             assert "Not assessed" in saved["text"]
             assert ("Compared with delivered report" if cycle else "Baseline unavailable") in saved[
                 "text"

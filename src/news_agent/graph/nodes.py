@@ -539,11 +539,14 @@ class SchedulerNodes:
                     await session.commit()
 
         market_snapshots: list[dict[str, Any]] = []
+        # Full refresh still uses these symbols for article tagging.
+        scope = _pipeline_scope(state.get("job_type", ""), state.get("pipeline_scope"))
+        price_symbols = state.get("due_tickers", []) if scope == "market_prices" else []
         logger.info(
             "scheduler fetching market snapshots",
-            extra={"ticker_count": len(state.get("due_tickers", []))},
+            extra={"ticker_count": len(price_symbols)},
         )
-        for ticker in state.get("due_tickers", []):
+        for ticker in price_symbols:
             provider_step_id = None
             ticker_metrics["attempted"] += 1
             attempts = []

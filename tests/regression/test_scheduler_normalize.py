@@ -329,13 +329,15 @@ async def test_fetch_parallel_retries_source_and_records_metadata(monkeypatch) -
                     "category": "markets",
                 }
             ],
-            "due_tickers": [],
+            "due_tickers": ["AAPL"],
             "errors": [],
             "metadata": {"fetch_metrics": {"sources": {"due": 1}, "tickers": {}, "retry_count": 0}},
         }
     )
 
     metrics = result["metadata"]["fetch_metrics"]
+    assert result["due_tickers"] == ["AAPL"]
+    assert metrics["tickers"]["attempted"] == 0
     assert calls["source"] == 2
     assert metrics["retry_count"] == 1
     assert metrics["sources"]["succeeded"] == 1

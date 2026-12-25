@@ -71,6 +71,8 @@ from news_agent.research.source_health import is_primary_article
 from news_agent.settings import Settings
 from news_agent.storage.models import Article, Source
 from news_agent.storage.queries import distinct_on
+from news_agent.v2.eligibility import alert_article_eligibility
+from news_agent.v2.pilot_sources import issuer_source_ticker
 
 
 class AssessmentInput(BaseModel):
@@ -84,13 +86,29 @@ def _digest(value: Any) -> str:
 
 
 def _model_state(state: dict[str, Any]) -> dict[str, Any]:
-    """Keep internal copy keys out of prompts, paid decision identity and token estimates."""
+    """Keep internal copy keys out of prompts and token estimates."""
     return state | {
         "evidence": [
             {key: value for key, value in row.items() if key != "copy_key"}
             for row in state["evidence"]
         ]
     }
+
+
+def _assessment_digest(state: dict[str, Any]) -> str:
+    # A feed timestamp edit can reorder the same evidence without changing the facts.
+    evidence = [
+        {
+            key: value for key, value in row.items()
+            if key not in {"revision", "published_at", "first_seen_at"}
+        }
+        for row in state["evidence"]
+    ]
+    stable = {
+        key: value for key, value in state.items()
+        if key not in {"as_of", "event_revision", "delivery_history"}
+    }
+    return _digest(stable | {"evidence": sorted(evidence, key=lambda row: row["article_id"])})
 
 
 def assessment_state(
@@ -249,10 +267,15 @@ class MarketAlertService:
             or not article.source_verified or article.source_id != source.id
         ):
             return None
-        mentions = self.extractor.extract(
-            text=f"{article.title}\n{article.extracted_text or ''}",
-            related_tickers=article.related_tickers or (),
-        )
+        issuer_ticker = issuer_source_ticker(source)
+        if issuer_ticker:
+            tickers = [issuer_ticker]
+        else:
+            mentions = self.extractor.extract(
+                text=f"{article.title}\n{article.extracted_text or ''}",
+                related_tickers=article.related_tickers or (),
+            )
+            tickers = sorted({item.ticker for item in mentions if item.ticker})[:10]
         try:
             return ArticleEvidence(
                 article_id=str(article.id),
@@ -267,7 +290,7 @@ class MarketAlertService:
                     if getattr(article, "revision", 1) > 1
                     else article.created_at
                 ),
-                tickers=sorted({item.ticker for item in mentions if item.ticker})[:10],
+                tickers=tickers,
                 source_name=source.name,
                 provider=source.provider,
                 trust_score=source.trust_score,
@@ -297,50 +320,18 @@ class MarketAlertService:
         )
         if fresh:
             statement = statement.where(Article.updated_at >= self.started_at)
+        if self.settings.market_alert_strict_sources:
+            # Filter before the limit so bulk news cannot crowd out official releases.
+            statement = statement.where(Source.config.contains({"research_enabled": True}))
         rows = (
             await session.execute(statement.order_by(Article.created_at.desc()).limit(5000))
         ).all()
         if self.settings.market_alert_strict_sources:
-            rows = await self._approved_articles(session, rows, now)
+            rows = [
+                (article, source) for article, source in rows
+                if alert_article_eligibility(source, article, now).eligible
+            ]
         return [item for article, source in rows if (item := self._evidence(article, source))]
-
-    async def _approved_articles(self, session, rows, now):
-        from news_agent.v2.eligibility import article_review_eligibility
-        from news_agent.v2.universe import members_as_of
-
-        symbols = {
-            ticker: row.issuer_id
-            for row in await members_as_of(session, now)
-            for ticker in (row.ticker, *row.aliases)
-        }
-        members = set(symbols.values())
-        approved = []
-        for article, source in rows:
-            direct = {symbols[t] for t in article.related_tickers or () if t in symbols}
-            result = article_review_eligibility(
-                source, article, member_issuer_ids=members, direct_issuer_ids=direct, now=now
-            )
-            if result.eligible:
-                approved.append((article, source))
-        return approved
-
-    async def _approved_queue(self, session, records, now):
-        # Recheck old work and revoked sources before reserving any paid request.
-        if not all(row.article_id.isdecimal() for row in records):
-            return False
-        rows = (await session.execute(
-            select(Article, Source)
-            .join(Source, Article.source_id == Source.id)
-            .where(
-                Article.id.in_([int(row.article_id) for row in records]),
-                Article.source_verified.is_(True),
-            )
-        )).all()
-        current = {
-            (str(article.id), article.revision, article.url)
-            for article, _ in await self._approved_articles(session, rows, now)
-        }
-        return all((row.article_id, row.revision, row.url) in current for row in records)
 
     async def _lock(self, session: Any, scope: str) -> None:
         key = int.from_bytes(hashlib.sha256(scope.encode()).digest()[:8], "big", signed=True)
@@ -398,9 +389,13 @@ class MarketAlertService:
         repo = self.repository_type(session)
         items = [ArticleEvidence.model_validate(row) for row in event.evidence]
         state = self._state(items)
+        digest = _assessment_digest(state)
+        previous = await repo.latest_decision(event.id, event.revision, "shock", self.revision)
+        if previous and _assessment_digest(previous.input_payload["state"]) == digest:
+            return
         await repo.prepare_decision(
             event.id,
-            input_digest=_digest(_model_state(state)),
+            input_digest=digest,
             kind="shock",
             model_revision=self.revision,
             input_payload={"state": state, "tickers": event.tickers[:10]},
@@ -583,19 +578,34 @@ class MarketAlertService:
                 blocked = ("input_too_large", "input_too_large")
             elif not self.allowed or not self._has_decision_key:
                 blocked = ("capability_unavailable", "unavailable")
-            elif self.settings.market_alert_strict_sources:
-                if not await self._approved_queue(session, records, now):
-                    blocked = ("source_policy", "source_policy")
             else:
-                versions = await repo.verified_revisions(
-                    [int(row.article_id) for row in records if row.article_id.isdecimal()]
+                current = await repo.current_evidence(
+                    records, now=now if self.settings.market_alert_strict_sources else None
                 )
-                if any(
-                    not row.article_id.isdecimal()
-                    or versions.get(int(row.article_id)) != row.revision
-                    for row in records
+                if not current:
+                    reason = (
+                        "source_policy" if self.settings.market_alert_strict_sources
+                        else "superseded_evidence"
+                    )
+                    blocked = (reason, reason)
+                elif all(
+                    row.published_at + timedelta(minutes=self.settings.market_alert_max_age_minutes)
+                    <= now for row in current
                 ):
-                    blocked = ("superseded_evidence", "superseded_evidence")
+                    blocked = ("evidence_expired", "expired")
+                else:
+                    # Freeze the checked evidence before sending it to the provider.
+                    payload["state"]["evidence"] = [
+                        original | {
+                            "revision": checked.revision,
+                            "published_at": checked.published_at.isoformat(),
+                        }
+                        for original, checked in zip(
+                            payload["state"]["evidence"], current, strict=True
+                        )
+                    ]
+                    item.input_payload = payload
+                    model_payload = payload | {"state": _model_state(payload["state"])}
             if blocked is None and not await repo.reserve_budget(
                 decision_id,
                 token,
@@ -839,7 +849,11 @@ class MarketAlertService:
                         continue
                     # Keep each judgment attached to the article version it actually saw.
                     row = ArticleEvidence.model_validate(record)
-                    if row.revision != by_id[row.article_id].revision:
+                    latest = by_id[row.article_id]
+                    if row.revision != latest.revision and (
+                        _assessment_digest(self._state([row]))
+                        != _assessment_digest(self._state([latest]))
+                    ):
                         # Clear formerly supported series after a correction/retraction;
                         # keep the historical judgment, but do not keep its old vote alive.
                         for ticker in result.sentiments:

@@ -28,7 +28,12 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
+from news_agent.alerts.evidence import ArticleEvidence
+from news_agent.ingestion.dedupe import exact_content_key
+from news_agent.research.source_health import is_primary_article
+from news_agent.research.web_search import canonicalize_public_url
 from news_agent.storage.models import Article, Base, Source
+from news_agent.v2.eligibility import alert_article_eligibility
 
 MONEY = Numeric(20, 12)
 ZERO = Decimal("0")
@@ -212,6 +217,62 @@ class AlertRepository:
             )
         )
         return dict(rows.all())
+
+    async def current_evidence(
+        self, evidence: Sequence[ArticleEvidence], *, now: datetime | None = None
+    ) -> list[ArticleEvidence]:
+        """Accept metadata revisions without extending the assessed publication time."""
+        if not evidence or any(not row.article_id.isdecimal() for row in evidence):
+            return []
+        rows = (await self.session.execute(
+            select(Article, Source).join(Source, Article.source_id == Source.id).where(
+                Article.id.in_([int(row.article_id) for row in evidence]),
+                Article.source_verified.is_(True), Source.owner_user_id.is_(None),
+                Source.enabled.is_(True),
+            )
+        )).all()
+        current = {str(article.id): (article, source) for article, source in rows}
+        checked = []
+        for old in evidence:
+            if old.article_id not in current:
+                return []
+            article, source = current[old.article_id]
+            if now is not None and not alert_article_eligibility(source, article, now).eligible:
+                return []
+            if article.published_at is None or article.revision < old.revision:
+                return []
+            if (
+                (article.revision != old.revision and (
+                    not old.copy_key
+                    or exact_content_key(article.title, article.extracted_text) != old.copy_key
+                    or article.content_hash != old.content_hash
+                ))
+                or canonicalize_public_url(article.url) != old.url
+                or article.category != old.category
+                or source.trust_score != old.trust_score
+                or source.name != old.source_name
+                or source.provider != old.provider
+                or is_primary_article(article, source) != old.primary_source
+                or (article.provider_metadata or {}).get("publication_time_recovered") is True
+            ):
+                return []
+            checked.append(old.model_copy(update={
+                "revision": article.revision,
+                "published_at": min(old.published_at, article.published_at),
+            }))
+        return checked
+
+    async def latest_decision(
+        self, event_id: int, event_revision: int, kind: str, model_revision: str
+    ) -> MarketAlertDecision | None:
+        return await self.session.scalar(
+            select(MarketAlertDecision).where(
+                MarketAlertDecision.event_id == event_id,
+                MarketAlertDecision.event_revision == event_revision,
+                MarketAlertDecision.kind == kind,
+                MarketAlertDecision.model_revision == model_revision,
+            ).order_by(MarketAlertDecision.id.desc()).limit(1)
+        )
 
     async def supersede_unsent(
         self, *, event_id: int, revision: int, destination: int, kind: str
@@ -668,14 +729,20 @@ class AlertRepository:
         )
 
     async def list_recent_decisions(
-        self, *, since: datetime, limit: int = 20
+        self, *, since: datetime, limit: int = 20, alerts_only: bool = False
     ) -> list[MarketAlertDecision]:
+        query = select(MarketAlertDecision).where(MarketAlertDecision.created_at >= since)
+        if alerts_only:
+            query = query.where(
+                (MarketAlertDecision.delivery_choice == "immediate_alert")
+                | (MarketAlertDecision.status != "completed")
+            )
         return list(
             (
                 await self.session.scalars(
-                    select(MarketAlertDecision)
-                    .where(MarketAlertDecision.created_at >= since)
-                    .order_by(MarketAlertDecision.created_at.desc(), MarketAlertDecision.id.desc())
+                    query.order_by(
+                        MarketAlertDecision.created_at.desc(), MarketAlertDecision.id.desc()
+                    )
                     .limit(limit)
                 )
             ).all()

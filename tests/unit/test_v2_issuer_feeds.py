@@ -6,7 +6,11 @@ import pytest
 
 from news_agent.graph.nodes import _source_is_due
 from news_agent.storage.models import Source
-from news_agent.v2.eligibility import approved_source, review_eligibility
+from news_agent.v2.eligibility import (
+    alert_article_eligibility,
+    approved_source,
+    review_eligibility,
+)
 from news_agent.v2.health import feed_health
 from news_agent.v2.issuer_feeds import fetch_releases, release_entry
 from news_agent.v2.models import MarketObservation
@@ -200,9 +204,54 @@ def test_issuer_review_requires_exact_direct_owner_and_active_membership():
     observation.title = "AMD to report quarterly results via webcast"
     result = review_eligibility(source(), observation, **kwargs)
     assert result.reason == "promotional_or_calendar_release"
+    for title in ("Draft: AMD quarterly earnings", "Withdrawn: AMD quarterly earnings"):
+        observation.title = title
+        assert not review_eligibility(source(), observation, **kwargs).eligible
+    for title in ("AMD guidance withdrawn", "AMD updates draft regulations"):
+        observation.title = title
+        assert review_eligibility(source(), observation, **kwargs).eligible
     forged = source()
     forged.config = forged.config | {"issuer_id": "another"}
     assert approved_source(forged) is None
+
     forged = source()
     forged.owner_user_id = 42
     assert approved_source(forged) is None
+
+
+@pytest.mark.parametrize("ticker", sorted(ISSUER_FEEDS))
+def test_alert_issuer_coverage_uses_verified_owner_without_evaluation_roster(ticker):
+    from news_agent.alerts.service import MarketAlertService
+    from news_agent.settings import Settings
+    from news_agent.storage.models import Article
+
+    feed, path, issuer = ISSUER_FEEDS[ticker]
+    release_path = "news/earnings" if ticker == "NVDA" else (
+        "press-release/earnings" if ticker == "TSLA" else path.lstrip("/") + "111/earnings"
+    )
+    feed_source = source()
+    feed_source.name = ticker
+    feed_source.trust_score = 1.0
+    feed_source.url = feed_source.external_account = feed
+    feed_source.config = feed_source.config | {"issuer_ticker": ticker, "issuer_id": issuer}
+    article = Article(
+        id=1, source_id=feed_source.id, source_verified=True,
+        url="/".join(feed.split("/")[:3]) + "/" + release_path,
+        title=f"{ticker} reports earnings alongside $NVDA and $TSLA",
+        extracted_text="Revenue decreased by forty percent compared with last year.",
+        published_at=NOW, created_at=NOW, updated_at=NOW, revision=1,
+        content_hash="fixture", related_tickers=[ticker], category="company_ir",
+        provider_metadata={"issuer_id": issuer, "issuer_ticker": ticker},
+    )
+    assert alert_article_eligibility(feed_source, article, NOW).eligible
+    service = MarketAlertService(None, Settings(_env_file=None, openai_api_key=""))
+    evidence = service._evidence(article, feed_source)
+    assert evidence.tickers == [ticker] and evidence.primary_source
+    article.provider_metadata = article.provider_metadata | {"issuer_id": "forged"}
+    assert not alert_article_eligibility(feed_source, article, NOW).eligible
+    article.provider_metadata = {"issuer_id": issuer, "issuer_ticker": ticker}
+    article.source_verified = False
+    assert not alert_article_eligibility(feed_source, article, NOW).eligible
+    article.source_verified = True
+    feed_source.enabled = False
+    assert not alert_article_eligibility(feed_source, article, NOW).eligible

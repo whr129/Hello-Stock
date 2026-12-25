@@ -168,7 +168,7 @@ class DailyResearchReportService:
 
         from news_agent.storage.models import RuntimeRun
         from news_agent.v2.reads import read_query
-        from news_agent.v2.telegram import RENDERER_VERSION, render_changes
+        from news_agent.v2.telegram import DAILY_RENDERER_VERSION, render_changes
 
         async with self.session_factory() as session:
             envelope = await read_query(session, "get_market_changes", {"limit": 100}, now=now)
@@ -182,7 +182,7 @@ class DailyResearchReportService:
                     RuntimeRun.chat_id == metadata["target_chat_id"],
                     RuntimeRun.run_metadata["timezone"].as_string() == metadata["timezone"],
                     RuntimeRun.run_metadata["v2_context"]["renderer_version"].as_string()
-                    == RENDERER_VERSION,
+                    == DAILY_RENDERER_VERSION,
                 )
                 .order_by(RuntimeRun.started_at.desc())
                 .limit(1)
@@ -201,4 +201,4 @@ class DailyResearchReportService:
                         ]
                     else:
                         baseline = None
-            return render_changes(envelope, baseline=baseline)
+            return render_changes(envelope, baseline=baseline, summary_only=True)

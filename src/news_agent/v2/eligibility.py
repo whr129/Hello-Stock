@@ -119,7 +119,7 @@ def review_eligibility(
             return Eligibility(False, "missing_facts", kind)
         if re.search(
             r"webcast|conference|fireside|to (?:announce|report|present)|"
-            r"award|named (?:a |to )|sponsor|celebrat|sweepstakes",
+            r"award|named (?:a |to )|sponsor|celebrat|sweepstakes|^(?:draft|withdrawn)\s*:",
             observation.title, re.I,
         ):
             return Eligibility(False, "promotional_or_calendar_release", kind)
@@ -181,4 +181,23 @@ def article_review_eligibility(
         member_issuer_ids=member_issuer_ids,
         direct_issuer_ids=direct_issuer_ids,
         now=now,
+    )
+
+
+def alert_article_eligibility(source: Source, article: object, now: datetime) -> Eligibility:
+    """Official alert coverage is independent of the evaluation roster."""
+    if (
+        getattr(article, "source_verified", False) is not True
+        or (getattr(article, "provider_metadata", None) or {}).get("publication_time_recovered")
+    ):
+        return Eligibility(False, "unverified_article")
+    symbols = {ticker: row[2] for ticker, row in ISSUER_FEEDS.items()}
+    direct = {
+        symbols[ticker]
+        for ticker in getattr(article, "related_tickers", None) or ()
+        if ticker in symbols
+    }
+    return article_review_eligibility(
+        source, article, member_issuer_ids=set(symbols.values()),
+        direct_issuer_ids=direct, now=now,
     )
