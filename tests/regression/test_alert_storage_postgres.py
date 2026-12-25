@@ -217,6 +217,28 @@ async def queue(sessions):
 
 
 @pytest.mark.asyncio
+async def test_alert_history_excludes_routine_decisions_before_limiting(sessions):
+    await queue(sessions)
+    for choice in ("daily_report", "ignore"):
+        _, decision_id = await prepare(sessions, key=choice)
+        async with sessions.begin() as session:
+            repo = AlertRepository(session)
+            item = await repo.claim_decision(
+                decision_id, now=NOW, lease_seconds=120, max_attempts=3
+            )
+            await repo.complete_decision(
+                decision_id, item.lease_token, result={}, delivery_choice=choice,
+                actual_cost_usd=0, now=NOW,
+            )
+    async with sessions() as session:
+        repo = AlertRepository(session)
+        assert len(await repo.list_recent_decisions(since=NOW)) == 3
+        alert, = await repo.list_recent_decisions(since=NOW, limit=1, alerts_only=True)
+        assert alert.delivery_choice == "immediate_alert"
+        assert len(await repo.list_recent_deliveries(since=NOW)) == 1
+
+
+@pytest.mark.asyncio
 async def test_delivery_parallel_claim_retry_checkpoint_and_stale_worker(sessions):
     await queue(sessions)
 

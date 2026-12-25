@@ -89,7 +89,7 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <header>
 <div class="label">System design · V2</div>
 <h1>How Hello Stock works</h1>
-<p class="lead">Hello Stock monitors headlines for 100 companies and tests research on six. Telegram delivers alerts from approved sources. A reply can trace a result back to its original evidence.</p>
+<p class="lead">Nine official issuer feeds can trigger urgent alerts. Six companies test the ranking method. The 100-company headline pool helps identify gaps in source coverage.</p>
 <div class="note"><strong>Release boundary.</strong> Daily reports are paused. Scheduled research spending is disabled. Alerts use a separate policy and budget. <a href="#evaluation">See the evaluation and remaining checks</a>.</div>
 </header>
 <section id="architecture">
@@ -100,8 +100,8 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <span class="arrow"></span>
 <div class="node core">Scheduler<small>Validate and store in PostgreSQL</small></div>
 <svg class="fork" viewBox="0 0 58 150" preserveAspectRatio="none" aria-hidden="true"><path d="M0 75H25V34H56M25 75V116H56M50 30L56 34L50 38M50 112L56 116L50 120" stroke="#718991" stroke-width="1.3" fill="none"/></svg>
-<div class="node read">Research path<small>Snapshot → MCP reads<br>Daily report → Telegram</small></div>
-<div class="node read">Alert path<small>Urgency check → Outbox<br>Confirmed send → Telegram</small></div>
+<div class="node read">Research path<small>Saved runs → MCP reads<br>Daily summary paused</small></div>
+<div class="node read">Alert path<small>Group events → Assess urgency<br>Immediate only → Telegram</small></div>
 </div>
 <figcaption>Alerts and research run independently. Headline leads stop at storage. Reading a snapshot never triggers a model call or sends a message.</figcaption>
 </figure>
@@ -109,8 +109,8 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <h3>Project layout</h3>
 <p>Application paths below are relative to <code>src/news_agent/</code>.</p>
 <table><thead><tr><th>Directory</th><th>Responsibility</th></tr></thead><tbody>
-<tr><td><code>scheduler/</code><br><code>graph/</code></td><td>Run timed jobs and bulk refreshes. With capture enabled, evaluate revisions and attempt publication every 15 minutes. Run issuer polls and theme discovery hourly when enabled.</td></tr>
-<tr><td><code>ingestion/</code><br><code>markets/</code></td><td>Read public data, pace requests and normalize articles and market observations.</td></tr>
+<tr><td><code>scheduler/</code><br><code>graph/</code></td><td>Run timed jobs and bulk refreshes. With capture enabled, evaluate revisions and attempt publication every 15 minutes. Poll issuers every five minutes with alerts active, hourly otherwise. Theme discovery runs hourly when enabled.</td></tr>
+<tr><td><code>ingestion/</code><br><code>markets/</code></td><td>Normalize public articles. Price sampling is opt-in for evaluation. Routine research and MCP need no prices.</td></tr>
 <tr><td><code>v2/</code></td><td>Validate membership, collect issuer releases, preserve evidence, assess events, publish snapshots and serve read-only tools. Replay uses historical cutoffs.</td></tr>
 <tr><td><code>alerts/</code></td><td>Run the fast collector, provider assessment, deduplication, budget checks and delivery queue separately.</td></tr>
 <tr><td><code>bot/</code> · <code>app/</code><br><code>agent/</code></td><td>Authorize Telegram requests, resolve replies and route open-ended questions to one main agent. Research commands read stored results.</td></tr>
@@ -125,13 +125,13 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <div class="node">GDELT feed<small>About every 15 min</small></div><span class="arrow"></span>
 <div class="node core">100 companies<small>Match names and tickers</small></div><span class="arrow"></span>
 <div class="node read">Stored leads<small>Title, link and time</small></div>
-</div><figcaption>One shared feed. No article fetch, embedding, scoring or alert follows a headline match. Discovery time cannot establish publication time.</figcaption></figure>
+</div><figcaption>Future source improvement · Review leads for missing official feeds. A match cannot trigger article collection, scoring or alerts.</figcaption></figure>
 <figure><div class="flow">
-<div class="node">9 issuer feeds<small>Hourly releases</small></div><span class="arrow"></span>
+<div class="node">9 issuer feeds<small>5 min with alerts</small></div><span class="arrow"></span>
 <div class="node">Validate<small>Origin and time</small></div><span class="arrow"></span>
 <div class="node core">6 test companies<small>Match dated ownership</small></div><span class="arrow"></span>
 <div class="node">Snapshot<small>Events and gaps</small></div>
-</div><figcaption>All nine companies are among the 100. The six selected for the research test are NVDA, AMD, INTC, KLAC, MCHP and TER.</figcaption></figure>
+</div><figcaption>All nine feed owners qualify for alert review. Only NVDA, AMD, INTC, KLAC, MCHP and TER enter the ranking pilot.</figcaption></figure>
 <table><thead><tr><th>Record</th><th>Contract</th></tr></thead><tbody>
 <tr><td>Roster</td><td>Use distinct US-incorporated Nasdaq operating companies. The test groups semiconductors and equipment together. Dated common share estimates affect display order only.</td></tr>
 <tr><td>Observation</td><td>Preserve the source, URL, excerpt, publication time and first observation time. Keep imported history and recovered dates out of breaking news.</td></tr>
@@ -195,9 +195,9 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 </tbody></table>
 <h3>Delivery rules</h3>
 <table><thead><tr><th>Path</th><th>Delivery rules</th></tr></thead><tbody>
-<tr><td>Alerts</td><td>Collect, assess and dispatch independently. The host checks freshness, confidence, quiet hours, cooldown and rate limits before sending.</td></tr>
-<tr><td>Daily report</td><td>Use the latest completed snapshot. Compare against the last confirmed report for the same recipient and renderer. Save exact chunks before delivery.</td></tr>
-<tr><td>Replies</td><td>Resolve the original message to its saved evidence and revision. Flag missing or withdrawn evidence. General questions go to the main agent.</td></tr>
+<tr><td>Alerts</td><td>Group copies of one event so they count once. Timestamp edits cannot renew urgency. Only immediate decisions can reach Telegram after source, freshness, confidence and delivery checks.</td></tr>
+<tr><td>Daily report</td><td>Paused. Summarize selected headlines, changes and coverage. Save the exact evidence for replies. Routine alert classifications stay in the audit.</td></tr>
+<tr><td>Replies</td><td>A report reply retrieves the saved revision. An alert reply returns the saved message. General questions go to the main agent.</td></tr>
 <tr><td>Feedback</td><td>Accept one private rating per confirmed alert and user. Ratings inform later evaluation and never change policy automatically.</td></tr>
 </tbody></table>
 <p>Resume after confirmed chunks only. If Telegram acceptance is uncertain, stop retries and reconcile the receipt.</p>
@@ -277,6 +277,7 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <tr><td>Human theme review</td><td data-label="Benefit">Similarity cannot silently assign exposure.</td><td data-label="Cost">Emerging topics take longer to appear.</td></tr>
 <tr><td>Private endpoint</td><td data-label="Benefit">No public research port.</td><td data-label="Cost">Remote clients require a private route.</td></tr>
 </tbody></table>
+<p><strong>Planned MCP search.</strong> Query public evidence by ticker or topic without waiting for a completed research run. Preserve exact revisions for replies. Retiring scheduled snapshots remains open. <a href="../docs/v2-mcp.md#planned-evidence-search">Read the tool design</a>.</p>
 </section>
 </main>
 </div>

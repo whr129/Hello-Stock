@@ -182,10 +182,9 @@ def _due_pipelines(
     now: datetime,
 ) -> list[str]:
     due: list[str] = []
-    if is_us_market_open(now) and _pipeline_due(
-        last_runs.get("market_prices"),
-        now,
-        settings.market_price_pipeline_interval_seconds,
+    price_interval = settings.market_price_pipeline_interval_seconds
+    if price_interval and is_us_market_open(now) and _pipeline_due(
+        last_runs.get("market_prices"), now, price_interval,
     ):
         due.append("market_prices")
     if _pipeline_due(

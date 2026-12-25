@@ -1,4 +1,4 @@
-"""Explicitly collect nine dated company RSS feeds into V2 evidence only."""
+"""Collect nine dated company RSS feeds into evidence and the shared alert article store."""
 
 import argparse
 import asyncio
@@ -13,9 +13,13 @@ from urllib.request import build_opener
 import feedparser
 from sqlalchemy import select
 
+from news_agent.ingestion.dedupe import content_hash
 from news_agent.storage.database import create_session_factory
-from news_agent.storage.models import Source
-from news_agent.v2.capture import _lock, capture_item, mark_captured
+from news_agent.storage.models import Article, Source
+from news_agent.storage.repositories import ArticleRepository
+from news_agent.v2.capture import _lock, capture_item, mark_captured, source_identity
+from news_agent.v2.eligibility import review_eligibility
+from news_agent.v2.models import MarketObservation
 from news_agent.v2.pilot_sources import (
     ISSUER_FEEDS,
     ISSUER_FRESHNESS,
@@ -163,10 +167,67 @@ async def issuer_source(session, ticker: str) -> Source:
     return source
 
 
+async def _capture_release(
+    session, source: Source, ticker: str, item: dict, observed: datetime
+) -> None:
+    url = item["url"]
+    issuer_id = ISSUER_FEEDS[ticker][2]
+    metadata = {
+        "issuer_id": issuer_id,
+        "issuer_ticker": ticker,
+        "provider_key": url,
+        "release_id": url,
+        "event_type": "issuer_release",
+    }
+    if re.match(r"withdrawn\s*:", item["title"], re.I):
+        metadata["withdrawn"] = True
+
+    prior_id = await session.scalar(
+        select(MarketObservation.id)
+        .where(
+            MarketObservation.source_identity == source_identity(source),
+            MarketObservation.provider_key == url[:2048],
+        )
+        .order_by(MarketObservation.revision.desc())
+        .limit(1)
+    )
+    observation = await capture_item(
+        session, source, **item, observed_at=observed,
+        archive_before=observed - ISSUER_FRESHNESS, metadata=metadata,
+    )
+    if observation is None or observation.article_id is not None:
+        return
+
+    if not review_eligibility(
+        source, observation, member_issuer_ids={issuer_id},
+        direct_issuer_ids={issuer_id}, now=observed,
+    ).eligible:
+        # A rejected correction must invalidate any earlier queued alert.
+        if prior_id is not None and observation.id != prior_id:
+            article = await session.scalar(
+                select(Article).where(Article.source_id == source.id, Article.url == url)
+            )
+            if article is not None:
+                article.source_verified = False
+        return
+
+    article, _ = await ArticleRepository(session).upsert_article(
+        source_id=source.id, url=url, title=item["title"], extracted_text=item["text"],
+        published_at=item["published_at"],
+        content_hash=content_hash(item["title"], item["text"], url),
+        category="company_ir", related_tickers=[ticker],
+        provider_metadata=metadata | {"observation_id": observation.id},
+    )
+    # Pre-upgrade observations stay immutable. The article has the reverse link.
+    if observation.id != prior_id:
+        observation.article_id = article.id
+        observation.article_revision = article.revision
+
+
 async def collect_issuer_feeds(
     session, *, tickers: list[str] | None = None, limit: int = 10, now: datetime | None = None
 ) -> dict:
-    """Record immutable evidence; no scoring, embeddings, legacy articles or delivery."""
+    """Record immutable evidence and verified articles for the separate alert assessor."""
     if not 1 <= limit <= 50:
         raise ValueError("limit must be between 1 and 50")
     selected = list(dict.fromkeys(tickers if tickers is not None else ISSUER_FEEDS))
@@ -186,20 +247,7 @@ async def collect_issuer_feeds(
             observed = now or datetime.now(UTC)
             async with session.begin_nested():
                 for item in batch["items"]:
-                    await capture_item(
-                        session,
-                        source,
-                        **item,
-                        observed_at=observed,
-                        archive_before=observed - ISSUER_FRESHNESS,
-                        metadata={
-                            "issuer_id": ISSUER_FEEDS[ticker][2],
-                            "issuer_ticker": ticker,
-                            "provider_key": item["url"],
-                            "release_id": item["url"],
-                            "event_type": "issuer_release",
-                        },
-                    )
+                    await _capture_release(session, source, ticker, item, observed)
                 skipped = batch.get("skipped", {})
                 missed = (
                     batch["page_errors"]

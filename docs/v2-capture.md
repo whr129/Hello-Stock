@@ -25,7 +25,7 @@ A live issuer release may receive additional revisions after 72 hours. A late ed
 stays visible without becoming fresh paid evidence. Releases first seen outside the
 window remain archival. Missing page text, page errors and exhausted extraction limits
 leave issuer coverage incomplete, record the missed count and withhold the capture
-watermark. The next hourly poll retries within the same bounds. An archive audit is
+watermark. The next issuer poll retries within the same bounds. An archive audit is
 still needed if the item disappears from the feed before recovery.
 
 ## Collection and recovery

@@ -175,13 +175,16 @@ class MarketAlertDispatcher:
                     ArticleEvidence.model_validate(row)
                     for row in decision.input_payload["state"]["evidence"]
                 ])
-                article_ids = [int(row.article_id) for row in evidence if row.article_id.isdigit()]
-                versions = await self.repository_type(session).verified_revisions(article_ids)
-                if len(article_ids) != len(evidence) or any(
-                    versions.get(int(row.article_id)) != row.revision for row in evidence
-                ):
+                evidence = await self.repository_type(session).current_evidence(
+                    evidence, now=now if self.settings.market_alert_strict_sources else None
+                )
+                if not evidence:
                     await session.commit()
-                    await self._finish(item, "expired", error="superseded_evidence")
+                    reason = (
+                        "source_policy" if self.settings.market_alert_strict_sources
+                        else "superseded_evidence"
+                    )
+                    await self._finish(item, "expired", error=reason)
                     return False
                 # Serialize policy checks with other dispatchers for this destination.
                 lock_key = int.from_bytes(

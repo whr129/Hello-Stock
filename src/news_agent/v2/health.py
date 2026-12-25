@@ -164,10 +164,12 @@ async def health_report(
         for name in (
             "change_capture_enabled",
             "issuer_feeds_enabled",
+            "market_price_pipeline_interval_seconds",
             "research_decisions_enabled",
             "research_monthly_budget_usd",
             "daily_research_report_enabled",
             "v2_telegram_enabled",
+            "v2_reports_enabled",
             "v2_feedback_enabled",
             "theme_discovery_mode",
         )

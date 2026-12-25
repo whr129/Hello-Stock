@@ -11,7 +11,9 @@ company history. Replies to a delivered message use its saved revision.
 
 The manual refresh and compatibility paths can still compute attention signals.
 The [historical scorer](../../src/news_agent/research/scoring.py) is separate
-from v2 materiality. External web research cannot change a stored assessment.
+from v2 materiality. Routine scoring uses neutral values for price and volume.
+Explicit evaluation runs can supply price observations. External web research
+cannot change a stored assessment.
 
 ## Sources
 
@@ -50,8 +52,9 @@ for a specific source. Diagnose failures with `/sourcetest`, `/sourcehealth`,
 ## News and sentiment alerts
 
 The optional alert pipeline assesses new events and sustained sentiment changes.
-It can queue an immediate alert, add context to the daily report, or record a decision
-to ignore the event. Uncertain publication times cannot establish urgency. Sentiment
+Only immediate decisions can queue messages. Routine labels remain in decision
+history. The daily summary reads completed research independently.
+Uncertain publication times cannot establish urgency. Sentiment
 changes require enough observations and independent sources.
 
 See the [alert runbook](alerts.md) for provider selection, shadow mode, assessment

@@ -34,6 +34,8 @@ async def test_operator_health_is_read_only_and_redacts_runtime_details(
     assert first == second
     assert first["scheduler_24h"]["failed"] >= 1
     assert first["flags"]["daily_research_report_enabled"] is False
+    assert first["flags"]["market_alert_strict_sources"] is True
+    assert first["flags"]["market_price_pipeline_interval_seconds"] == 0
     assert first["quality_evaluation"] == "not_checked"
     assert "company_feed_unavailable" in first["gaps"]
     serialized = json.dumps(first, default=str)

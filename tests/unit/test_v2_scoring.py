@@ -209,17 +209,27 @@ def test_feed_override_cannot_impersonate_an_official_source():
 async def test_queued_alert_is_checked_again_after_source_revocation(monkeypatch):
     from unittest.mock import AsyncMock, Mock
 
-    from news_agent.alerts.service import MarketAlertService
-    from news_agent.v2 import universe
+    from news_agent.alerts.evidence import ArticleEvidence
+    from news_agent.alerts.storage import AlertRepository
 
     source, observation = eligible_pair("fed_policy")
-    record = SimpleNamespace(article_id="42", revision=1, url=observation.url)
+    source.name, source.provider, source.trust_score, source.category = (
+        "Federal Reserve", "rss", 0.95, "markets"
+    )
+    record = ArticleEvidence(
+        article_id="42", revision=1, url=observation.url, title=observation.title,
+        published_at=NOW, first_seen_at=NOW, source_name=source.name,
+        provider=source.provider, trust_score=source.trust_score, primary_source=True,
+        category=source.category,
+    )
     article = SimpleNamespace(
         source_id=source.id,
+        source_verified=True,
         id=42,
         revision=1,
         url=record.url,
         related_tickers=[],
+        category=source.category,
         title=observation.title,
         published_at=NOW,
         created_at=NOW,
@@ -230,11 +240,10 @@ async def test_queued_alert_is_checked_again_after_source_revocation(monkeypatch
     rows.all.return_value = [(article, source)]
     session = AsyncMock()
     session.execute.return_value = rows
-    monkeypatch.setattr(universe, "members_as_of", AsyncMock(return_value=[]))
-    service = object.__new__(MarketAlertService)
-    assert await service._approved_queue(session, [record], NOW)
+    repo = AlertRepository(session)
+    assert await repo.current_evidence([record], now=NOW)
     source.enabled = False
-    assert not await service._approved_queue(session, [record], NOW)
+    assert not await repo.current_evidence([record], now=NOW)
 
 
 def test_unassessed_direct_events_remain_visible_without_breadth_or_materiality():

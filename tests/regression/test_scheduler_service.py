@@ -129,7 +129,7 @@ async def test_can_start_refresh_recovers_stale_running_jobs(monkeypatch) -> Non
 
 
 def test_due_pipelines_respects_intervals_and_market_hours() -> None:
-    settings = Settings(openai_api_key="")
+    settings = Settings(_env_file=None, market_price_pipeline_interval_seconds=600)
     now = datetime(2026, 5, 29, 14, 0, tzinfo=UTC)
     last_runs = {
         "market_prices": now - timedelta(seconds=599),
@@ -140,8 +140,12 @@ def test_due_pipelines_respects_intervals_and_market_hours() -> None:
     assert _due_pipelines(settings, last_runs, now) == ["breaking_resources"]
 
 
-def test_due_pipelines_adds_prices_only_when_market_is_open() -> None:
-    settings = Settings(openai_api_key="")
+def test_price_sampling_requires_explicit_interval_and_open_market() -> None:
+    settings = Settings(_env_file=None)
+    assert "market_prices" not in _due_pipelines(
+        settings, {}, datetime(2026, 5, 29, 14, 0, tzinfo=UTC)
+    )
+    settings = Settings(_env_file=None, market_price_pipeline_interval_seconds=600)
 
     assert "market_prices" in _due_pipelines(
         settings,
@@ -215,21 +219,20 @@ async def test_run_scheduler_tick_triggers_due_tiered_pipelines(monkeypatch, inj
     )
 
     result = await run_scheduler_tick(
-        Settings(openai_api_key=""),
+        Settings(_env_file=None),
         {},
         session_factory=Mock(),
         now=tick_time if injected_now else None,
     )
 
     assert calls == [
-        "market_prices",
         "breaking_resources",
         "daily_resources",
         "memory",
         "report",
         "cleanup",
     ]
-    assert set(result) == {"market_prices", "breaking_resources", "daily_resources"}
+    assert set(result) == {"breaking_resources", "daily_resources"}
 
 
 @pytest.mark.asyncio

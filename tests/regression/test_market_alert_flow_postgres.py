@@ -35,6 +35,7 @@ async def flow(sessions):  # noqa: F811 - imported shared pytest fixture
         _env_file=None,
         openrouter_api_key="fictional-test-key",
         telegram_bot_token="000:fake-token",
+        market_alert_strict_sources=False,  # Synthetic global RSS, outside the official list.
         market_alerts_enabled=True,
         market_alert_shadow_mode=False,
         market_alert_chat_id=123,
@@ -210,6 +211,62 @@ async def test_mirror_keeps_both_audit_rows_without_new_revision_payment_or_aler
         async with flow.sessions.begin() as session:
             await session.execute(delete(Article).where(Article.source_id == mirror_id))
             await session.execute(delete(Source).where(Source.id == mirror_id))
+
+
+@pytest.mark.parametrize("sent", [False, True])
+async def test_timestamp_only_revisions_do_not_buy_decisions_or_renew_alerts(flow, sent):
+    assert (await flow.service.process_once())["queued"] == 1
+    if sent:
+        assert await flow.dispatcher.dispatch_once() == 1
+    async with flow.sessions.begin() as session:
+        first = (await session.scalars(select(MarketAlertDecision))).one()
+        first.input_digest = "previous-release-metadata-digest"
+        original_input = first.input_payload
+
+    for seconds in (1, 2, 3):
+        async with flow.sessions.begin() as session:
+            article = await session.scalar(select(Article).where(
+                Article.url == flow.url + "/story"
+            ))
+            _, changed = await ArticleRepository(session).upsert_article(
+                source_id=article.source_id, url=article.url, title=article.title,
+                content_hash=article.content_hash, extracted_text=article.extracted_text,
+                category=article.category, related_tickers=article.related_tickers,
+                published_at=flow.now - timedelta(seconds=seconds),
+            )
+            assert changed and article.revision == seconds + 1
+        await flow.service.process_once()
+        assert flow.client.assess.await_count == 1
+        if sent:
+            assert await flow.dispatcher.dispatch_once() == 0
+
+    async with flow.sessions() as session:
+        decisions = (await session.scalars(select(MarketAlertDecision))).all()
+        assert len(decisions) == 1 and decisions[0].input_payload == original_input
+        delivery = (await session.scalars(select(MarketAlertDelivery))).one()
+        assert delivery.status == ("delivered" if sent else "pending")
+        assert delivery.expires_at == flow.now + timedelta(
+            minutes=flow.settings.market_alert_max_age_minutes
+        )
+    if not sent:
+        assert await flow.dispatcher.dispatch_once() == 1
+
+    async with flow.sessions.begin() as session:
+        article = await session.scalar(select(Article).where(
+            Article.url == flow.url + "/story"
+        ))
+        _, changed = await ArticleRepository(session).upsert_article(
+            source_id=article.source_id, url=article.url, title=article.title,
+            content_hash="substantive-correction",
+            extracted_text="The issuer corrects its forecast reduction from 20% to 80%.",
+            category=article.category, related_tickers=article.related_tickers,
+            published_at=article.published_at,
+        )
+        assert changed
+    assert (await flow.service.process_once())["queued"] == 1
+    assert flow.client.assess.await_count == 2
+    assert await flow.dispatcher.dispatch_once() == 1
+    assert len(flow.sent) == 2
 
 
 @pytest.mark.parametrize("private_first", [False, True])

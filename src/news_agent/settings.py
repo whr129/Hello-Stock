@@ -77,7 +77,7 @@ class Settings(BaseSettings):
     research_request_reserve_usd: float = Field(
         default=0.05, gt=0, allow_inf_nan=False, alias="RESEARCH_REQUEST_RESERVE_USD"
     )
-    market_alert_strict_sources: bool = Field(default=False, alias="MARKET_ALERT_STRICT_SOURCES")
+    market_alert_strict_sources: bool = Field(default=True, alias="MARKET_ALERT_STRICT_SOURCES")
     market_alerts_enabled: bool = Field(default=False, alias="MARKET_ALERTS_ENABLED")
     market_alert_shadow_mode: bool = Field(default=True, alias="MARKET_ALERT_SHADOW_MODE")
     market_alert_decision_provider: Literal["jev", "openai"] = Field(
@@ -202,7 +202,7 @@ class Settings(BaseSettings):
     )
     scheduler_tick_seconds: int = Field(default=60, alias="SCHEDULER_TICK_SECONDS")
     market_price_pipeline_interval_seconds: int = Field(
-        default=600,
+        default=0, ge=0,
         alias="MARKET_PRICE_PIPELINE_INTERVAL_SECONDS",
     )
     breaking_resources_pipeline_interval_seconds: int = Field(

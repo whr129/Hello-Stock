@@ -142,7 +142,9 @@ class RuntimeSubagent:
                 repository = AlertRepository(session)
                 since = datetime.now(UTC) - timedelta(hours=24)
                 market = await repository.list_recent_deliveries(since=since, limit=10)
-                decisions = await repository.list_recent_decisions(since=since, limit=5)
+                decisions = await repository.list_recent_decisions(
+                    since=since, limit=5, alerts_only=True
+                )
         if not alerts and not market and not decisions:
             return {
                 "response": "No runtime alerts recorded yet.",

@@ -14,9 +14,9 @@ VPS-local MCP service read those results. Research is informational.
 
 ## V2 deployment
 
-The pilot collects headline leads for **100 US companies**. Six companies with
-direct release feeds form the separate test group. The collection list includes
-all nine direct feed owners. [See the size comparison](reports/hello-stock-architecture.html#evaluation).
+The six-company pilot tests ranking. All **nine official issuer feeds** can
+qualify for alerts independently. The 100-company discovery pool stores leads
+for future source review. [See coverage and tradeoffs](reports/hello-stock-architecture.html#evaluation).
 
 Keep daily delivery and paid research disabled until the roster and pilot pass
 review. The alert pipeline is independent. A completed snapshot requires an
@@ -91,18 +91,26 @@ This command can check links over the network and save their status.
 | Memory | `/memory`, `/forget <memory-id>`, `/resetmemory` |
 | Help | `/start`, `/help`, `/skills`, `/resources` |
 
+`/refresh all` refreshes research without requesting market prices. For evaluation,
+use `/refresh prices` or set a positive `MARKET_PRICE_PIPELINE_INTERVAL_SECONDS`
+for market-hours sampling. Zero disables sampling. MCP and alerts need no prices.
+
 ## Daily research report
 
 Delivery defaults off. The schedule defaults to 18:00 America/Toronto. Configure a positive private
 `DAILY_RESEARCH_REPORT_CHAT_ID` before enabling delivery. The renderer switch
 `V2_REPORTS_ENABLED` is independent of `DAILY_RESEARCH_REPORT_ENABLED`.
-Keep the latter off during evaluation. See [delivery rules](docs/v2-telegram.md).
+Keep the latter off during evaluation. The V2 summary omits inline citations.
+Reply to the message with “source” and the ticker to see its original evidence.
+See [delivery rules](docs/v2-telegram.md).
 
 ## Market news and sentiment alerts
 
 Market alerts start **disabled**. Shadow mode records decisions and can spend money
 without sending immediate alerts. Jev via OpenRouter is the default decision provider.
 OpenAI Decisions is an explicit alternative. Neither provider automatically replaces the other.
+On upgrade, set `MARKET_ALERT_STRICT_SOURCES=true` explicitly if an older
+environment overrides the default. Only immediate decisions can send an alert.
 
 Read the [alert runbook](docs/market-research/alerts.md) for setup, budgets, destination
 selection, and recovery. `/alerts` shows operational alerts and, when enabled, market

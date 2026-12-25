@@ -269,3 +269,42 @@ async def test_missing_claim_cannot_change_alert_state(kind):
     assert session.execute.await_count == 1
     assert "FOR UPDATE" in sql(session.execute.call_args.args[0])
     session.flush.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_metadata_revision_preserves_age_but_correction_or_trust_change_invalidates():
+    from news_agent.alerts.evidence import ArticleEvidence
+    from news_agent.storage.models import Article, Source
+
+    source = Source(
+        id=1, name="Issuer", url="https://issuer.example/feed", provider="rss",
+        enabled=True, owner_user_id=None, trust_score=0.95, config={"primary_source": True},
+    )
+    article = Article(
+        id=2, source_id=1, source_verified=True, revision=2,
+        url="https://issuer.example/story?tracking=value", title="Guidance cut",
+        extracted_text="Revenue forecast cut by 20 percent", content_hash="original",
+        category="markets", published_at=NOW, provider_metadata={},
+    )
+    original = ArticleEvidence(
+        article_id="2", revision=1, url=article.url, title=article.title,
+        text=article.extracted_text, content_hash=article.content_hash, category=article.category,
+        published_at=NOW - timedelta(minutes=30), first_seen_at=NOW - timedelta(minutes=29),
+        source_name=source.name, provider=source.provider, trust_score=source.trust_score,
+        primary_source=True,
+    )
+    session = session_for()
+    session.execute = AsyncMock(return_value=Mock(all=Mock(return_value=[(article, source)])))
+    repo = AlertRepository(session)
+    checked = (await repo.current_evidence([original]))[0]
+    assert checked.revision == 2
+    assert checked.published_at == original.published_at
+    assert checked.first_seen_at == original.first_seen_at
+    article.published_at = NOW - timedelta(hours=3)
+    assert (await repo.current_evidence([original]))[0].published_at == article.published_at
+    article.extracted_text = "Correction: forecast cut by 80 percent"
+    assert await repo.current_evidence([original]) == []
+    article.extracted_text = original.text
+    article.revision = original.revision
+    source.trust_score = 0.5
+    assert await repo.current_evidence([original]) == []

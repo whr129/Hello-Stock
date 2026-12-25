@@ -13,6 +13,24 @@ A verified primary source takes priority when selecting a citation for identical
 text. The alert audit retains the source rows. Independent reporting can still
 corroborate the event under the normal trust and freshness rules.
 
+## What reaches Telegram
+
+| Decision | Action |
+| --- | --- |
+| `immediate_alert` | Check confidence, trusted corroboration, freshness and delivery limits. Recheck evidence before sending. |
+| `daily_report` | Retain for audit and sentiment history. No notification or separate daily queue. |
+| `ignore` | Record the assessment without delivery. |
+
+The optional [daily summary](../v2-telegram.md#delivery-and-recovery) reads
+ranked research independently. A routine classification never guarantees inclusion.
+`/alerts` shows delivery activity, immediate decisions and unfinished or failed
+assessments. Routine and ignored results remain available to evaluation.
+
+Group by event to keep copies from generating multiple interruptions or votes.
+Matching considers the company, event type, release identifiers, URL and headline.
+A revision counter or timestamp edit alone keeps the original judgment and
+expiry. A corrected claim or new independent evidence can warrant reassessment.
+
 ## Start in shadow mode
 
 1. Apply `alembic upgrade head` before starting the scheduler. Migration
@@ -33,6 +51,7 @@ Leave `MARKET_ALERTS_ENABLED=false` to keep the alert tasks off.
 
 ```dotenv
 MARKET_ALERT_DECISION_PROVIDER=openai
+MARKET_ALERT_STRICT_SOURCES=true
 MARKET_ALERTS_ENABLED=true
 MARKET_ALERT_SHADOW_MODE=true
 MARKET_ALERT_CHAT_ID=0
@@ -74,12 +93,21 @@ scheduled polling. Removing a default alone leaves stored sources active.
 
 | Control | Default | Effect |
 | --- | --- | --- |
+| `MARKET_ALERT_STRICT_SOURCES` | `true` | Require approved, verified releases before assessment and again before delivery |
 | `MARKET_ALERT_POLL_SECONDS` | 60 | Interval for checking due global sources |
 | `MARKET_ALERT_DISPATCH_SECONDS` | 5 | Interval for the separate assessment and delivery tasks |
 | `MARKET_ALERT_MAX_AGE_MINUTES` | 30 | Freshness limit for urgent evidence |
 | `MARKET_ALERT_MIN_CONFIDENCE` | 0.70 | Confidence threshold for delivery |
 | `MARKET_ALERT_COOLDOWN_MINUTES` | 60 | Cooldown between related alerts |
 | `MARKET_ALERT_MAX_PER_HOUR` | 5 | Delivery cap per hour |
+
+On upgrade, replace any explicit `MARKET_ALERT_STRICT_SOURCES=false` in the
+runtime environment. False permits broader public articles to reach paid review.
+The configured official set covers the monetary policy, CPI and employment
+releases plus [nine issuer sources](../v2-data.md#direct-issuer-collection).
+Issuer alerts require the feed's own company, independently of pilot membership.
+One verified primary source with trust of at least 0.85 suffices. Otherwise,
+require two independent publisher domains with trust of at least 0.70 each.
 
 Globally owned breaking sources qualify for fast polling by default. Source settings
 `alert_enabled`, `alert_poll_seconds`, and `provider_min_interval_seconds` control

@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 from test_alert_storage_postgres import URL, sessions  # noqa: F401
+from test_market_alert_flow_postgres import flow  # noqa: F401
 
 from news_agent.v2 import issuer_feeds
 from news_agent.v2.eligibility import review_eligibility
@@ -157,7 +158,7 @@ async def test_issuer_collection_idempotency_owner_history_and_source_health(ses
             )
         )
         assert len(observations) == 1
-        assert observations[0].article_id is None and observations[0].embedding is None
+        assert observations[0].article_id is not None and observations[0].embedding is None
         links = list(
             await session.scalars(
                 select(EventIssuer).where(
@@ -189,6 +190,7 @@ async def test_issuer_collection_idempotency_owner_history_and_source_health(ses
             )
         )
         assert old.metadata_json["historical_partial"] is True
+        assert old.article_id is None
         assert not list(
             await session.scalars(
                 select(EventEvidence).where(
@@ -234,3 +236,96 @@ async def test_pre_roster_release_cannot_gain_attribution_after_activation(sessi
             )
         )
         await session.rollback()
+
+
+@pytest.mark.parametrize("revocation", [None, "source", "correction"])
+async def test_non_pilot_issuer_strict_decision_and_dispatch(
+    flow, monkeypatch, revocation,  # noqa: F811
+):
+    """A verified INTU release reaches Telegram without any evaluation roster."""
+    from sqlalchemy import delete
+
+    from news_agent.alerts.storage import MarketAlertDecision, MarketAlertDelivery
+    from news_agent.storage.models import Article, Source
+
+    async def no_members(session, cutoff):
+        return []
+
+    monkeypatch.setattr("news_agent.v2.universe.members_as_of", no_members)
+    feed, path, issuer_id = ISSUER_FEEDS["INTU"]
+    item = {
+        "url": "/".join(feed.split("/")[:3]) + path + "111/" + uuid4().hex,
+        "title": "Intuit cuts annual revenue guidance after factory closure",
+        "text": "INTU reduced its revenue forecast by forty percent after a factory closure.",
+        "published_at": flow.now,
+    }
+    batch = {"items": [item], "sampled_pages": 0, "page_errors": 0}
+    monkeypatch.setattr(issuer_feeds, "fetch_releases", lambda *a, **k: batch)
+    flow.settings.market_alert_strict_sources = True
+    flow.service.settings.market_alert_strict_sources = True
+    # Even a high-trust publisher outside the official set must not buy an assessment.
+    await flow.service.process_once()
+    flow.client.assess.assert_not_awaited()
+    flow.client.assess.return_value = flow.judgment.model_copy(
+        update={"sentiments": {"INTU": "negative"}}
+    )
+    async with flow.sessions.begin() as session:
+        source = await session.scalar(select(Source).where(Source.url == flow.url))
+        await session.execute(delete(Article).where(Article.source_id == source.id))
+        source.url = source.external_account = feed
+        source.provider = "issuer_rss"
+        source.trust_score = 1.0
+        source.config = {
+            "research_enabled": True, "research_review_kind": "issuer_release",
+            "issuer_ticker": "INTU", "issuer_id": issuer_id,
+            "pipeline_tier": "v2_issuer", "alert_enabled": False,
+        }
+        await session.flush()
+        await issuer_feeds.collect_issuer_feeds(session, tickers=["INTU"], now=flow.now)
+        article = await session.scalar(select(Article).where(Article.url == item["url"]))
+        observation = await session.get(
+            MarketObservation, article.provider_metadata["observation_id"],
+        )
+        assert observation.article_id == article.id
+        assert observation.article_revision == article.revision == 1
+        assert not list(await session.scalars(
+            select(EventIssuer).where(EventIssuer.observation_id == observation.id)
+        ))
+        # Repeated polls do not change captured evidence or article versions.
+        await issuer_feeds.collect_issuer_feeds(session, tickers=["INTU"], now=flow.now)
+        assert article.revision == 1 and observation.article_revision == 1
+        check_time = max(datetime.now(UTC), article.created_at, article.updated_at)
+    assert (await flow.service.process_once(now=check_time))["queued"] == 1
+    assert flow.client.assess.await_count == 1
+    await flow.service.process_once(now=check_time)
+    assert flow.client.assess.await_count == 1
+    if revocation:
+        async with flow.sessions.begin() as session:
+            source = await session.scalar(select(Source).where(Source.url == feed))
+            if revocation == "source":
+                source.config = source.config | {"research_enabled": False}
+            else:
+                item["title"] = "Withdrawn: Intuit cuts annual revenue guidance"
+                await issuer_feeds.collect_issuer_feeds(
+                    session, tickers=["INTU"], now=check_time,
+                )
+                article = await session.scalar(select(Article).where(Article.url == item["url"]))
+                assert article.source_verified is False
+                status = await session.scalar(
+                    select(EventRevision.status)
+                    .join(EventEvidence)
+                    .join(MarketObservation)
+                    .where(MarketObservation.url == item["url"], MarketObservation.revision == 2)
+                )
+                assert status == "withdrawn"
+    assert await flow.dispatcher.dispatch_once() == (0 if revocation else 1)
+    assert len(flow.sent) == (0 if revocation else 1)
+    if not revocation:
+        assert item["url"] in flow.sent[0]["text"]
+        assert "INTU" in flow.sent[0]["text"]
+    async with flow.sessions() as session:
+        decisions = list(await session.scalars(select(MarketAlertDecision)))
+        deliveries = list(await session.scalars(select(MarketAlertDelivery)))
+        assert len(decisions) == len(deliveries) == 1
+        assert decisions[0].status == "completed"
+        assert deliveries[0].status == ("expired" if revocation else "delivered")
