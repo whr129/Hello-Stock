@@ -12,7 +12,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from news_agent.alerts.evidence import ArticleEvidence, event_identity, same_event
+from news_agent.alerts.evidence import ArticleEvidence, event_identity, latest_evidence, same_event
 from news_agent.ingestion.dedupe import exact_content_key
 
 DEFAULT_CASES = Path(__file__).resolve().parents[1] / "tests/evaluation/story_dedupe.json"
@@ -79,14 +79,14 @@ def exact(case: dict) -> bool:
     return key is not None and key == exact_content_key(right["title"], right["text"])
 
 
-def grouped(case: dict) -> bool:
+def articles(case: dict, *, same_publisher: bool = False) -> list[ArticleEvidence]:
     evidence = []
     for index, item in enumerate((case["left"], case["right"])):
         stamp = NOW + timedelta(hours=index * case["hours_apart"])
         evidence.append(
             ArticleEvidence(
                 article_id=str(index),
-                url=f"https://publisher{index}.example/{case['id']}",
+                url=f"https://p{0 if same_publisher else index}.example/{case['id']}/{index}",
                 title=item["title"],
                 text=item["text"],
                 tickers=item["tickers"],
@@ -97,7 +97,18 @@ def grouped(case: dict) -> bool:
                 else {},
             )
         )
-    return same_event(*(event_identity(item) for item in evidence))
+    return evidence
+
+
+def grouped(case: dict) -> bool:
+    return same_event(*(event_identity(item) for item in articles(case)))
+
+
+def guarded_rewrite(case: dict) -> bool:
+    # Simulate one publisher. Hold the guarded exact-copy baseline constant.
+    if exact(case):
+        return compatible(case)
+    return len(latest_evidence(articles(case, same_publisher=True))) == 1
 
 
 def metrics(cases: list[dict], predict) -> dict:
@@ -153,6 +164,7 @@ def benchmark(path: Path) -> dict:
     methods = {
         "exact_content_key": exact,
         "guarded_exact": lambda case: compatible(case) and exact(case),
+        "same_publisher_rewrite": guarded_rewrite,
         "current_event_grouping": grouped,
         "normalized_jaccard_0.8": lambda case: similarity(case) >= 0.8,
         "minilm_0.8": lambda case: case["cosine"] >= 0.8,

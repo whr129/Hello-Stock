@@ -27,6 +27,7 @@ from news_agent.alerts.evidence import (
     ASSESSMENT_TITLE_LIMIT,
     EVENT_TEXT_LIMIT,
     ArticleEvidence,
+    alert_rewrite_key,
     event_identity,
     latest_evidence,
     provider_observations,
@@ -65,7 +66,7 @@ from news_agent.harness.config import load_harness_config
 from news_agent.harness.contracts import CapabilitySpec, ToolCall
 from news_agent.harness.executor import Executor
 from news_agent.harness.registry import CapabilityRegistry
-from news_agent.ingestion.dedupe import exact_content_key
+from news_agent.ingestion.dedupe import REWRITE_WINDOW, exact_content_key
 from news_agent.research.extraction import MentionExtractor
 from news_agent.research.source_health import is_primary_article
 from news_agent.settings import Settings
@@ -354,21 +355,51 @@ class MarketAlertService:
                 )
             )
         ).all()
+        candidates = [event for event in candidates if "key" in event.payload]
+        # A correction to a paraphrased alias may have no headline tokens in
+        # common with the original. Keep the same outbox and revision history.
         existing = next(
             (
-                event
-                for event in candidates
-                if "key" in event.payload and same_event(event.payload, identity)
+                event for event in candidates
+                if len(event.evidence) > 1 and any(
+                    row.get("article_id") == evidence.article_id and row.get("url") == evidence.url
+                    for row in event.evidence
+                )
             ),
             None,
         )
+        if existing is None:
+            existing = next(
+                (event for event in candidates if same_event(event.payload, identity)), None
+            )
         revision_key = identity.revision_key
+        rewrite = alert_rewrite_key(evidence)
+        if rewrite:
+            # Compare with the original, never chain a series of increasingly late reposts.
+            for candidate in [existing] if existing else candidates:
+                if (
+                    candidate.revision != 1 or candidate.event_type != identity.event_type
+                    or not candidate.evidence
+                ):
+                    continue
+                original = ArticleEvidence.model_validate(candidate.evidence[0])
+                if (
+                    original.article_id != evidence.article_id
+                    and abs(original.published_at - evidence.published_at) <= REWRITE_WINDOW
+                    and alert_rewrite_key(original) == rewrite
+                ):
+                    existing = candidate
+                    revision_key = candidate.revision_key
+                    break
         if existing and evidence.copy_key and revision_key not in existing.revision_history:
-            # Older revisions included the URL in their hash. A repost after upgrade
-            # must not reopen a completed alert or supersede an in-flight delivery.
+            # A previously retained alias has no separate revision key. Replaying it
+            # after a correction must not reopen the original claim. Older audits
+            # also used a URL-specific digest instead of the content key.
             if any(
-                "copy_key" not in row
-                and ArticleEvidence.model_validate(row).copy_key == evidence.copy_key
+                row.get("copy_key") == evidence.copy_key or (
+                    "copy_key" not in row
+                    and ArticleEvidence.model_validate(row).copy_key == evidence.copy_key
+                )
                 for row in existing.evidence
             ):
                 revision_key = existing.revision_key

@@ -180,6 +180,38 @@ def test_cross_host_copies_have_one_vote_and_one_attributed_citation(reverse):
     assert len(rows) == 3
 
 
+def test_financial_rewrites_keep_order_provenance_and_corrections():
+    original = article(
+        title="Acme cuts annual guidance",
+        text="Acme cuts revenue guidance to $8 billion and profit to $2 billion.",
+        provider_metadata={"fiscal_period": "2026"},
+    )
+    rewrite = article(
+        article_id="2", url="https://example.com/second",
+        title="Acme lowers annual outlook",
+        text="Acme reduces revenue forecast to $8 billion and profit to $2 billion.",
+        provider_metadata={"fiscal_period": "2026"}, first_seen_at=NOW + timedelta(minutes=1),
+    )
+    assert latest_evidence([rewrite, original]) == [original]
+    assert build_evidence_state([original, rewrite]) == build_evidence_state([original])
+    for change in (
+        {"text": "Acme reduces revenue forecast to $2 billion and profit to $8 billion."},
+        {"text": rewrite.text + " The CEO resigned."},
+        {"text": rewrite.text.replace("$8", "-$8")},
+        {"text": rewrite.text.replace("reduces", "does not reduce")},
+        {"text": rewrite.text.replace("billion", "million")},
+        {"title": "Correction " + rewrite.title},
+        {"provider_metadata": {"fiscal_period": "2027"}},
+        {"provider_metadata": {"fiscal_period": "2026", "release_id": "other"}},
+        {"revision": 2},
+        {"tickers": []}, {"tickers": ["OTHER"]}, {"tickers": ["ACME", "OTHER"]},
+        {"published_at": original.published_at + timedelta(hours=37)},
+        {"url": "https://independent.example/report"},
+    ):
+        changed = ArticleEvidence.model_validate(rewrite.model_dump() | change)
+        assert len(latest_evidence([original, changed])) == 2, change
+
+
 def test_identical_prompt_excerpts_do_not_hide_distinct_full_articles():
     prefix = "company reported results " * 210
     first = article(text=prefix + "revenue fell 10%", primary_source=False)

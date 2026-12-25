@@ -238,14 +238,14 @@ async def test_pre_roster_release_cannot_gain_attribution_after_activation(sessi
         await session.rollback()
 
 
-@pytest.mark.parametrize("revocation", [None, "source", "correction"])
+@pytest.mark.parametrize("revocation", [None, "source", "correction", "rewrite_correction"])
 async def test_non_pilot_issuer_strict_decision_and_dispatch(
     flow, monkeypatch, revocation,  # noqa: F811
 ):
     """A verified INTU release reaches Telegram without any evaluation roster."""
     from sqlalchemy import delete
 
-    from news_agent.alerts.storage import MarketAlertDecision, MarketAlertDelivery
+    from news_agent.alerts.storage import MarketAlertDecision, MarketAlertDelivery, MarketAlertEvent
     from news_agent.storage.models import Article, Source
 
     async def no_members(session, cutoff):
@@ -256,7 +256,7 @@ async def test_non_pilot_issuer_strict_decision_and_dispatch(
     item = {
         "url": "/".join(feed.split("/")[:3]) + path + "111/" + uuid4().hex,
         "title": "Intuit cuts annual revenue guidance after factory closure",
-        "text": "INTU reduced its revenue forecast by forty percent after a factory closure.",
+        "text": "INTU cuts its revenue forecast by 40% after a factory closure.",
         "published_at": flow.now,
     }
     batch = {"items": [item], "sampled_pages": 0, "page_errors": 0}
@@ -299,6 +299,42 @@ async def test_non_pilot_issuer_strict_decision_and_dispatch(
     assert flow.client.assess.await_count == 1
     await flow.service.process_once(now=check_time)
     assert flow.client.assess.await_count == 1
+    if revocation in (None, "rewrite_correction"):
+        # A differently worded release should keep both URLs but use one assessment.
+        second = {
+            **item, "url": item["url"] + "-second",
+            "title": "Intuit lowers annual revenue outlook after factory closure",
+            "text": "INTU reduces its revenue guidance by 40% after a factory closure.",
+        }
+        batch["items"] = [second]
+        async with flow.sessions.begin() as session:
+            await issuer_feeds.collect_issuer_feeds(session, tickers=["INTU"], now=check_time)
+            other = await session.scalar(select(Article).where(Article.url == second["url"]))
+            flow.service.started_at = other.updated_at
+            check_time = max(check_time, other.updated_at)
+        await flow.service.process_once(now=check_time)
+        assert flow.client.assess.await_count == 1
+        async with flow.sessions() as session:
+            event = (await session.scalars(select(MarketAlertEvent))).one()
+            assert event.revision == 1
+            assert {e["url"] for e in event.evidence} == {item["url"], second["url"]}
+        if revocation == "rewrite_correction":
+            second["text"] = second["text"].replace("40%", "15%")
+            async with flow.sessions.begin() as session:
+                await issuer_feeds.collect_issuer_feeds(session, tickers=["INTU"], now=check_time)
+            flow.client.assess.return_value = flow.judgment.model_copy(
+                update={"delivery": "ignore", "reason_code": "routine_update"}
+            )
+            await flow.service.process_once(now=max(datetime.now(UTC), check_time))
+            assert flow.client.assess.await_count == 2
+            state = flow.client.assess.call_args.args[0]
+            assert state["event_revision"] == 2
+            assert [row["text"] for row in state["evidence"]] == [second["text"]]
+            assert await flow.dispatcher.dispatch_once() == 0
+            async with flow.sessions() as session:
+                delivery = (await session.scalars(select(MarketAlertDelivery))).one()
+                assert delivery.status == "expired"
+            return
     if revocation:
         async with flow.sessions.begin() as session:
             source = await session.scalar(select(Source).where(Source.url == feed))
