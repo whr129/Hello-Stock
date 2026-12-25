@@ -182,32 +182,6 @@
     }
   },
   {
-    "name": "CFTC - General Press Releases",
-    "provider": "rss",
-    "feed_url": "https://www.cftc.gov/RSS/RSSGP/rssgp.xml",
-    "category": "regulatory",
-    "trust_score": 0.95,
-    "config": {
-      "max_items": 25,
-      "max_item_age_hours": 168,
-      "fetch_interval_seconds": 3600,
-      "pipeline_tier": "breaking_resources"
-    }
-  },
-  {
-    "name": "CFTC - Enforcement Press Releases",
-    "provider": "rss",
-    "feed_url": "https://www.cftc.gov/RSS/RSSENF/rssenf.xml",
-    "category": "regulatory",
-    "trust_score": 0.95,
-    "config": {
-      "max_items": 25,
-      "max_item_age_hours": 168,
-      "fetch_interval_seconds": 3600,
-      "pipeline_tier": "breaking_resources"
-    }
-  },
-  {
     "name": "OCC - News Releases",
     "provider": "rss",
     "feed_url": "https://www.occ.gov/rss/occ_news.xml",

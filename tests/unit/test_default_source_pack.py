@@ -49,7 +49,9 @@ def test_default_source_pack_parses_and_has_required_fields() -> None:
         "market_news",
     }.issubset(categories)
 
-    assert all("sec.gov" not in row.get("feed_url", "") for row in sources)
+    for row in sources:
+        assert "sec.gov" not in row.get("feed_url", "")
+        assert "www.cftc.gov/RSS/" not in row.get("feed_url", "")
     assert any(row["config"]["pipeline_tier"] == "breaking_resources" for row in sources)
     assert any(
         (source.get("config") or {}).get("pipeline_tier") == "daily_resources"
