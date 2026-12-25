@@ -4,6 +4,14 @@ The benchmark has separate tests for answer quality, alert policy and event mate
 
 [Results](../reports/eval/v2-evaluation-20261224.md) · [Decision log](../reports/eval/v2-tradeoffs-20261224.md)
 
+## Offline checks before live work
+
+Run `PYTHONPATH=src python tests/evaluation/selection_probe.py` to check which
+unscored releases get displayed. Run `PYTHONPATH=src python -m news_agent.evaluation.ranking_proxy`
+to recheck the archived synthetic decisions. The [results and limitations](../reports/eval/selection-20261225.md)
+separate selection behavior from alert-label proxies. Use the
+[scheduled audit](v2-replay.md#prospective-audit) for actual reader feedback.
+
 ## Historical study design
 
 Freeze these decisions before opening the price join.
@@ -71,7 +79,7 @@ Test spend and scheduled budgets are separate. Track cumulative reservations and
 | Question | Measure and decision |
 | --- | --- |
 | Was anything missed? | Compare all six issuer archives with captured eligible releases each day. Record poll gaps, delayed observations, revisions and missed critical events. An empty day needs a coverage check |
-| Did rankings help? | Show reviewers randomized, blinded lists. Compare useful items among the first ten available, duplicates, unsupported claims and cost per useful item. Record the actual denominator and abstentions |
+| Did rankings help? | Show reviewers randomized, blinded lists. Compare first and second company slots per industry, rank-sensitive gain, duplicates, unsupported claims and cost per useful item. Record the actual denominator and abstentions |
 | Did prices corroborate importance? | Compare expected level, upper-level probability and the simple earnings baseline on the same dated observations. Require a stable one-day paired improvement, inspect within-type results and keep five-day outcomes separate |
 | Can delivery resume? | Require zero unresolved critical misses, unauthorized disclosures, unsupported citations or ambiguous sends in the reviewed cycles. Confirm the roster, feed coverage and budget. Keep policy changes manual |
 

@@ -310,3 +310,58 @@ async def test_versioned_theme_requires_live_evidence_and_separates_exposure(ses
         assert theme["current_events"] == 1 and theme["growth"] is None
         assert theme["inferred_exposure"][0]["issuer_id"] == issuer
         assert all(c["materiality"] is None for c in run.payload["companies"])
+
+
+async def test_publication_rechecks_scored_inputs_when_source_loses_approval(sessions):  # noqa: F811
+    ids, started, _ = await seed(sessions)
+    fake = FakeClient()
+    assert await service(sessions, fake).assess(ids[0], now=started) == "completed"
+    earlier = await publish_projection(sessions, cutoff=datetime.now(UTC))
+    async with sessions.begin() as session:
+        observation_id = await session.scalar(
+            select(EventEvidence.observation_id).where(EventEvidence.event_revision_id == ids[0])
+        )
+        observation = await session.get(MarketObservation, observation_id)
+        source = await session.get(Source, observation.source_id)
+        source.config = {"research_enabled": False}
+    later = await publish_projection(sessions, cutoff=datetime.now(UTC))
+    async with sessions() as session:
+        for run_id, expected in [(earlier, 2.5), (later, None)]:
+            run = await session.get(ProjectionRun, run_id)
+            event = next(e for e in run.payload["events"] if e["event_id"] == ids[0])
+            assert event["materiality"] == expected
+            assert event["review_eligible"] == (expected is not None)
+            assert bool(event["assessment_id"]) == (expected is not None)
+    assert fake.calls == 1
+
+
+async def test_withdrawal_round_trip_preserves_previous_window(sessions):  # noqa: F811
+    from news_agent.v2.capture import capture_item
+    from news_agent.v2.replay import replay
+    from news_agent.v2.replay_export import export_replay
+
+    ids, published, key = await seed(sessions)
+    cutoffs, run_id = [], None
+    for withdrawn in [False, True]:
+        async with sessions.begin() as db:
+            observation_id = await db.scalar(
+                select(EventEvidence.observation_id).where(
+                    EventEvidence.event_revision_id == ids[0]
+                )
+            )
+            observation = await db.get(MarketObservation, observation_id)
+            source = await db.get(Source, observation.source_id)
+            await capture_item(
+                db, source, url=f"https://www.sec.gov/Archives/edgar/data/1/{key}/test.htm",
+                title="Synthetic restatement", text="Synthetic test release " + key,
+                published_at=published, metadata={"withdrawn": withdrawn, "release_id": key},
+            )
+        cutoffs.append(datetime.now(UTC))
+        run_id = await publish_projection(sessions, cutoff=cutoffs[-1], previous_run_id=run_id)
+    data = await export_replay(sessions, start=cutoffs[0], end=cutoffs[1])
+    first, second = replay(data, strategies=("published",))["days"]
+    assert first["corrections"] == []
+    assert second["run_id"] == run_id
+    assert second["window_start"] == first["cutoff"]
+    assert second["corrections"][0]["status"] == "withdrawn"
+    assert not second["rankings"]["published"]["items"]

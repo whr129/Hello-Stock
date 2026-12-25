@@ -4,6 +4,15 @@
 
 [Offline technical guide](../reports/hello-stock-architecture.html) · [Deployment](ci-cd.md) · [V1 archive](v1-archive.md)
 
+## How an event reaches a report
+
+[Scoring](../src/news_agent/v2/scoring.py) constructs one set of qualifying
+observations for the paid request and the frozen projection. [Ranking](../src/news_agent/v2/ranking.py)
+orders company events independently of labels or prices. Publication saves the
+result and its evidence. Telegram uses the same display limits as the
+[offline audit](v2-replay.md#prospective-audit). The audit reads stored inputs
+and joins reviewer judgments after selection. A missing score stays unknown.
+
 ## Ownership
 
 ```mermaid

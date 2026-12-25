@@ -9,6 +9,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from news_agent.storage.database import create_session_factory
+from news_agent.storage.queries import distinct_on
 from news_agent.v2.capture import _lock
 from news_agent.v2.discovery import evidence_query, hybrid_search
 from news_agent.v2.models import (
@@ -91,9 +92,8 @@ async def review(
     if len(rows) != len(observations):
         raise ValueError("Only current, dated, public, live evidence can support a theme")
     latest = (
-        select(EventRevision.id)
+        distinct_on(select(EventRevision.id), EventRevision.event_key)
         .where(EventRevision.known_at <= now)
-        .distinct(EventRevision.event_key)
         .order_by(EventRevision.event_key, EventRevision.revision.desc())
     )
     links = (
@@ -180,7 +180,7 @@ async def run(args: argparse.Namespace):
             await session.execute(text("SET TRANSACTION READ ONLY"))
             if args.command == "search":
                 return await search(session, args.query, args.seed, now)
-            latest = select(Theme).distinct(Theme.id).order_by(Theme.id, Theme.version.desc())
+            latest = distinct_on(select(Theme), Theme.id).order_by(Theme.id, Theme.version.desc())
             return [
                 {"id": t.id, "version": t.version, "status": t.status, "name": t.name}
                 for t in await session.scalars(latest)

@@ -241,3 +241,25 @@ def test_theme_growth_requires_two_complete_windows_and_nonzero_baseline():
     assert theme_growth(3,2,times,now) == (0.5,None)
     assert theme_growth(3,0,times,now) == (None,"no_prior_events")
     assert theme_growth(3,2,times[2:],now)[0] is None
+
+
+def test_qualified_support_precedes_unreviewed_mentions_without_imputing_scores():
+    members = [{"issuer_id": str(i), "industry": "chips"} for i in range(3)]
+    event = {
+        "event_id": 1, "issuer_ids": ["0", "1"], "review_eligible": True,
+        "eligible_issuer_ids": ["1"], "issuer_support": {"1": 1},
+        "status": "active", "independent_sources": 20, "known_timestamp": 20,
+        "materiality": None,
+    }
+    second = event | {
+        "event_id": 2, "issuer_ids": ["2"], "eligible_issuer_ids": ["2"],
+        "issuer_support": {"2": 2}, "known_timestamp": 1, "independent_sources": 2,
+    }
+    third = event | {
+        "event_id": 3, "issuer_ids": ["1"], "review_eligible": False, "materiality": 3,
+    }
+    companies, industries = aggregate_companies(members, [third, event, second], checked_ids=set())
+    assert [c["issuer_id"] for c in industries[0]["companies"]] == ["2", "1", "0"]
+    assert companies[1]["event_ids"] == [1, 3]
+    assert all(c["materiality"] is None for c in companies)
+    assert industries[0]["breadth"] is None

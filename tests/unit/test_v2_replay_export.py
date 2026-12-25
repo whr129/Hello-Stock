@@ -114,3 +114,21 @@ async def test_export_pins_membership_eligibility_and_assessment_for_each_cutoff
     assert "snapshot_unavailable" in days[4]["gaps"]
     assert days[5]["corrections"][0]["status"] == "withdrawn"
     assert data["snapshots"][1]["references"][0]["assessment_id"] == 42
+
+
+async def test_published_audit_honors_frozen_display_and_scoring_inputs(monkeypatch):
+    run = snapshot()
+    event = run.payload["events"][0]
+    event.update(event_id=7, score_drivers={"probabilities": [0, 0, 0.5, 0.5]})
+    run.payload["events"].append(event | {"event_id": 8, "event_key": "other", "materiality": None})
+    run.payload["industries"] = [
+        {"industry": "Chips", "companies": [{"issuer_id": "issuer", "event_ids": [8, 7]}]}
+    ]
+    factory, _ = factory_for([run])
+    monkeypatch.setattr(replay_export, "_permitted", AsyncMock(return_value=True))
+    data = await replay_export.export_replay(factory, start=run.cutoff, end=run.cutoff)
+    result = replay(data, strategies=("published", "upper_probability"))
+    rows = result["days"][0]["rankings"]
+    assert rows["published"]["items"][0]["event_keys"] == ["other"]
+    assert rows["upper_probability"]["items"][0]["event_keys"] == ["earnings"]
+    assert "incomplete_recorded_probabilities" in result["days"][0]["gaps"]

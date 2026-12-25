@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 640" width="1000" height="640" role="img" aria-labelledby="title desc">
+<title id="title">Hello Stock ranking evaluation</title>
+<desc id="desc">Qualifying slots increased from ten of thirty to thirty of thirty. On synthetic alert proxies, expected materiality had the highest mean top-two precision over all six-case subsets of the holdout.</desc>
+<rect width="1000" height="640" fill="#f8fafc"/><g font-family="DejaVu Sans, sans-serif" fill="#132f45">
+<text x="40" y="43" font-size="15" font-weight="700" text-anchor="start" fill="#33657a">HELLO STOCK    /    OFFLINE EVALUATION</text>
+<text x="40" y="88" font-size="32" font-weight="700" text-anchor="start" fill="#132f45">Which events reach the first two slots?</text>
+<text x="40" y="139" font-size="22" font-weight="700" text-anchor="start" fill="#132f45">Qualifying releases selected without model scores</text>
+<text x="40" y="169" font-size="16" font-weight="400" text-anchor="start" fill="#465e72">All 15 arrangements of two eligible items among six. Each arrangement contributes two slots.</text>
+<text x="40" y="219" font-size="18" font-weight="500" text-anchor="start" fill="#132f45">Before · v2</text>
+<rect x="292" y="201" width="520.00" height="24" rx="4" fill="#dce7ec"/>
+<rect x="292" y="201" width="173.33" height="24" rx="4" fill="#556b82"/>
+<text x="958" y="219" font-size="19" font-weight="700" text-anchor="end" fill="#556b82">10 / 30</text>
+<text x="40" y="267" font-size="18" font-weight="500" text-anchor="start" fill="#132f45">After · v3</text>
+<rect x="292" y="249" width="520.00" height="24" rx="4" fill="#dce7ec"/>
+<rect x="292" y="249" width="520.00" height="24" rx="4" fill="#00756d"/>
+<text x="958" y="267" font-size="19" font-weight="700" text-anchor="end" fill="#00756d">30 / 30</text>
+<path d="M40 301H960" stroke="#c5d4dd" stroke-width="2"/>
+<text x="40" y="343" font-size="22" font-weight="700" text-anchor="start" fill="#132f45">Top-two precision on the 24-case synthetic holdout</text>
+<text x="40" y="373" font-size="16" font-weight="400" text-anchor="start" fill="#465e72">Mean over all 134,596 six-case subsets, with ties averaged. The subsets reuse the same 24 cases.</text>
+<text x="40" y="424" font-size="18" font-weight="500" text-anchor="start" fill="#132f45">Expected materiality</text>
+<rect x="292" y="406" width="520.00" height="24" rx="4" fill="#dce7ec"/>
+<rect x="292" y="406" width="515.63" height="24" rx="4" fill="#00756d"/>
+<text x="958" y="424" font-size="19" font-weight="700" text-anchor="end" fill="#00756d">99.2%</text>
+<text x="40" y="470" font-size="18" font-weight="500" text-anchor="start" fill="#132f45">P(level 2 or 3)</text>
+<rect x="292" y="452" width="520.00" height="24" rx="4" fill="#dce7ec"/>
+<rect x="292" y="452" width="467.40" height="24" rx="4" fill="#3b6089"/>
+<text x="958" y="470" font-size="19" font-weight="700" text-anchor="end" fill="#3b6089">89.9%</text>
+<text x="40" y="516" font-size="18" font-weight="500" text-anchor="start" fill="#132f45">Primary source flag</text>
+<rect x="292" y="498" width="520.00" height="24" rx="4" fill="#dce7ec"/>
+<rect x="292" y="498" width="416.00" height="24" rx="4" fill="#3b6089"/>
+<text x="958" y="516" font-size="19" font-weight="700" text-anchor="end" fill="#3b6089">80.0%</text>
+<text x="40" y="562" font-size="18" font-weight="500" text-anchor="start" fill="#132f45">Earnings title flag</text>
+<rect x="292" y="544" width="520.00" height="24" rx="4" fill="#dce7ec"/>
+<rect x="292" y="544" width="346.67" height="24" rx="4" fill="#3b6089"/>
+<text x="958" y="562" font-size="19" font-weight="700" text-anchor="end" fill="#3b6089">66.7%</text>
+<text x="40" y="605" font-size="16" font-weight="400" text-anchor="start" fill="#465e72">Alert labels approximate usefulness. No holdout title matched the earnings rule.</text>
+</g></svg>

@@ -11,7 +11,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.storage.models import Source
-from news_agent.v2.eligibility import PILOT_FEEDS, approved_source, review_eligibility
+from news_agent.storage.queries import distinct_on
+from news_agent.v2.eligibility import PILOT_FEEDS, approved_source
 from news_agent.v2.models import (
     EventAssessment,
     EventEvidence,
@@ -28,9 +29,15 @@ from news_agent.v2.models import (
     UniverseVersion,
 )
 from news_agent.v2.pilot_sources import issuer_source_ticker, roster_feeds
-from news_agent.v2.scoring import PROMPT_VERSION
+from news_agent.v2.ranking import priority, ranked_companies
+from news_agent.v2.scoring import (
+    OPENAI_DECISION_MODEL,
+    PROMPT_VERSION,
+    input_digest,
+    research_inputs,
+)
 
-SCORE_VERSION = "materiality-v2"
+SCORE_VERSION = "materiality-v3"
 
 
 class ProjectionPayload(TypedDict):
@@ -53,50 +60,15 @@ def aggregate_companies(
     checked_ids: set[str],
 ) -> tuple[list[dict], list[dict]]:
     """One maximum per directly affected issuer; incomplete industries remain unranked."""
-    by_issuer: dict[str, list[dict]] = defaultdict(list)
-    for event in events:
-        if event["status"] != "active":
-            continue
-        for issuer_id in set(event["issuer_ids"]):
-            by_issuer[issuer_id].append(event)
-    companies, groups = [], defaultdict(list)
-    for member in members:
-        changes = by_issuer.get(member["issuer_id"], [])
-        best = sorted(
-            changes,
-            key=lambda e: (
-                e["materiality"] is None,
-                -(e["materiality"] or 0),
-                -e["independent_sources"],
-                -e["known_timestamp"],
-                e["event_id"],
-            ),
-        )
-        company = {
-            **member,
-            "checked": member["issuer_id"] in checked_ids
-            and all(event["materiality"] is not None for event in changes),
-            "materiality": best[0]["materiality"] if best else None,
-            "event_ids": [e["event_id"] for e in best],
-            "independent_sources": best[0]["independent_sources"] if best else 0,
-            "known_timestamp": best[0]["known_timestamp"] if best else 0,
-        }
-        companies.append(company)
-        groups[member["industry"]].append(company)
+    companies = ranked_companies(members, events, checked_ids=checked_ids)
+    groups = defaultdict(list)
+    for company in companies:
+        groups[company["industry"]].append(company)
     industries = []
     for industry, group in groups.items():
         checked = [c for c in group if c["checked"]]
         affected = [c for c in checked if c["materiality"] is not None and c["materiality"] >= 2]
-        ranked = sorted(
-            [c for c in group if c["event_ids"]],
-            key=lambda c: (
-                c["materiality"] is None,
-                -(c["materiality"] or 0),
-                -c["independent_sources"],
-                -c["known_timestamp"],
-                c["issuer_id"],
-            ),
-        )
+        ranked = sorted((c for c in group if c["event_ids"]), key=priority)
         comparable = len(checked) == len(group) and len(checked) >= 5
         industries.append(
             {
@@ -244,14 +216,13 @@ async def _publish_projection(
         boundary = previous.cutoff if previous else cutoff - timedelta(days=1)
         rows = list(
             await session.scalars(
-                select(EventRevision)
+                distinct_on(select(EventRevision), EventRevision.event_key)
                 .where(
                     EventRevision.known_at <= cutoff,
                     EventRevision.known_at >= universe.activated_at,
                     EventRevision.known_at > boundary,
                     EventRevision.payload["historical_partial"].as_boolean().is_not(True),
                 )
-                .distinct(EventRevision.event_key)
                 .order_by(
                     EventRevision.event_key,
                     EventRevision.revision.desc(),
@@ -302,37 +273,30 @@ async def _publish_projection(
             issuers = {issuer for ids in direct.values() for issuer in ids}
             if not issuers and not any(approved_source(s) in PILOT_FEEDS for _, s in linked):
                 continue
-            assessment = await session.scalar(
-                select(EventAssessment)
-                .where(
-                    EventAssessment.event_revision_id == event.id,
-                    EventAssessment.status == "completed",
-                    EventAssessment.assessed_at <= cutoff,
-                    EventAssessment.provider == "openai",
-                    EventAssessment.prompt_version == PROMPT_VERSION,
+            inputs = research_inputs(event.event_type, linked, direct, member_ids, cutoff)
+            qualifies = inputs is not None and event.status == "active"
+            assessment = None
+            if qualifies:
+                # A public observation can still lose research eligibility. Match the
+                # exact inputs used by the scorer, including issuer attribution.
+                assessment = await session.scalar(
+                    select(EventAssessment)
+                    .where(
+                        EventAssessment.event_revision_id == event.id,
+                        EventAssessment.status == "completed",
+                        EventAssessment.assessed_at <= cutoff,
+                        EventAssessment.provider == "openai",
+                        EventAssessment.model == OPENAI_DECISION_MODEL,
+                        EventAssessment.prompt_version == PROMPT_VERSION,
+                        EventAssessment.input_digest == input_digest(inputs.payload),
+                    )
+                    .order_by(EventAssessment.assessed_at.desc(), EventAssessment.id.desc())
+                    .limit(1)
                 )
-                .order_by(EventAssessment.assessed_at.desc(), EventAssessment.id.desc())
-                .limit(1)
-            )
-            # Revoked evidence cannot leave a public score attached to the remaining sources.
-            if assessment and not {
-                e["id"] for e in assessment.input_payload.get("evidence", [])
-            }.issubset(evidence_ids):
-                assessment = None
-            if event.status != "active":
-                assessment = None
+                # The first citations should support the recorded assessment.
+                linked = sorted(linked, key=lambda pair: pair[0].id not in inputs.qualified_ids)
             if assessment is not None:
-                issuers &= set(assessment.input_payload.get("issuer_ids", []))
-            qualifies = any(
-                review_eligibility(
-                    source,
-                    o,
-                    member_issuer_ids=member_ids,
-                    direct_issuer_ids=direct[o.id],
-                    now=cutoff,
-                ).eligible
-                for o, source in linked
-            )
+                issuers &= set(inputs.payload["issuer_ids"])
             if assessment is None and event.status == "active":
                 unchecked.update(issuers)
                 if qualifies and not issuers:
@@ -364,6 +328,9 @@ async def _publish_projection(
                 if assessment and assessment.materiality is not None
                 else None,
                 "review_eligible": qualifies,
+                "issuer_support": inputs.issuer_support if qualifies else {},
+                "eligible_issuer_ids": sorted(issuers & inputs.issuer_support.keys())
+                if qualifies else [],
                 "assessment_known_at": assessment.assessed_at.isoformat() if assessment else None,
                 "assessment_cost_usd": float(assessment.cost_usd) if assessment else None,
                 "assessment_id": assessment.id if assessment else None,
@@ -459,11 +426,10 @@ def theme_growth(current: int, prior: int, cutoffs: list[datetime], cutoff: date
 async def _theme_snapshots(session: Any, run: ProjectionRun, cutoff: datetime) -> list[dict]:
     themes = list(
         await session.scalars(
-            select(Theme)
+            distinct_on(select(Theme), Theme.id)
             .where(
                 Theme.known_at <= cutoff,
             )
-            .distinct(Theme.id)
             .order_by(Theme.id, Theme.version.desc())
         )
     )
@@ -472,12 +438,11 @@ async def _theme_snapshots(session: Any, run: ProjectionRun, cutoff: datetime) -
         if theme.status not in {"emerging", "active", "cooling"}:
             continue
         latest = (
-            select(EventRevision.id)
+            distinct_on(select(EventRevision.id), EventRevision.event_key)
             .where(
                 EventRevision.known_at <= cutoff,
                 EventRevision.payload["historical_partial"].as_boolean().is_not(True),
             )
-            .distinct(EventRevision.event_key)
             .order_by(EventRevision.event_key, EventRevision.revision.desc())
         )
         rows = (

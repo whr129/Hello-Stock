@@ -66,6 +66,7 @@ from news_agent.harness.registry import CapabilityRegistry
 from news_agent.research.extraction import MentionExtractor
 from news_agent.settings import Settings
 from news_agent.storage.models import Article, Source
+from news_agent.storage.queries import distinct_on
 
 
 class AssessmentInput(BaseModel):
@@ -955,7 +956,8 @@ class MarketAlertService:
                 statement = statement.where(MarketSentimentSnapshot.ticker == ticker)
             snapshots = (
                 await session.scalars(
-                    statement.distinct(
+                    distinct_on(
+                        statement,
                         MarketSentimentSnapshot.ticker,
                         MarketSentimentSnapshot.provider,
                         MarketSentimentSnapshot.model_revision,

@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 
 from news_agent.ingestion.dedupe import content_hash
 from news_agent.storage.models import Article, ArticleEmbedding, Source
+from news_agent.storage.queries import distinct_on
 from news_agent.v2.event_status import EventStatus
 from news_agent.v2.models import (
     EventEvidence,
@@ -371,12 +372,11 @@ async def backfill_batch(session, *, limit: int = 250, embedding_model: str | No
 
         revisions = {article.id: article.revision for article in articles}
         embeddings = await session.scalars(
-            select(ArticleEmbedding)
+            distinct_on(select(ArticleEmbedding), ArticleEmbedding.article_id)
             .where(
                 ArticleEmbedding.article_id.in_(revisions),
                 ArticleEmbedding.embedding_model == embedding_model,
             )
-            .distinct(ArticleEmbedding.article_id)
             .order_by(ArticleEmbedding.article_id, ArticleEmbedding.id.desc())
         )
         for row in embeddings:

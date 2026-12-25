@@ -82,9 +82,53 @@ recorded materiality on common cutoffs and dated membership. Later corrections
 cannot enter an earlier ranking. Private records and partial backfill are excluded.
 Outcome prices and independent labels are joined after selection.
 
-Useful items in the first ten, repeated events, critical misses, observed cost and
-paired daily usefulness differences support review. Blinded exports omit strategy
-names, numeric scores, outcomes and labels. Keep their key hidden until review ends.
+The default depth is two companies in each of up to five featured industries.
+Each company earns credit only for its first displayed event. A repeated event
+uses a slot and earns no second usefulness credit. Extra market updates, withdrawal
+notices and delivery receipts have separate audits. The `published` method reads
+the frozen company slots. It does not prove delivery. Other strategies compare
+eligible alternatives within those industries. Legacy data without a display
+uses alphabetical industry order. Blinded lists omit strategy names, numeric
+scores, outcomes and labels. Keep the key hidden until review ends.
+
+## Prospective audit
+
+Use a private directory with `umask 077`. Supply a frozen schedule as a JSON
+object containing a `cutoffs` array of timezone-aware timestamps. Choose exactly
+one scheduled snapshot per expected market session before inspecting outcomes.
+Missing timestamps stay visible. Do not round to the nearest successful snapshot.
+
+~~~bash
+python -m news_agent.v2.replay research-export.json replay-result.json \
+  --schedule schedule.json --strategies published evidence distinct_events \
+  --audit blind.json --audit-key private-key.json --review-pool all-active.json
+~~~
+
+| Method | Ranking input |
+| --- | --- |
+| `published` | Frozen primary event per company, including unassessed fallbacks |
+| `evidence` | Independent qualifying origins for that issuer, then recency |
+| `distinct_events` | Count of distinct eligible events with the best supported event displayed |
+| `attention` | Dated legacy attention from a companion file |
+| `recorded_materiality` | Maximum eligible recorded expected level |
+| `upper_probability` | Maximum P(2) + P(3) from the same stored distributions |
+
+The original three-method comparison remains the default. Choose the methods
+explicitly for a free audit. Missing paid or attention records block only
+comparisons that require them. The audit pool includes active changes outside all
+lists. Label those independently by event key, revision and cutoff. Only reviewed
+booleans belong in the companion. Re-run on the identical export and schedule.
+
+Schema 3 reports precision at one, precision for full pairs and binary normalized
+discounted cumulative gain at two. This last measure discounts the second slot
+by 1/log2(3). It requires competing issuers, two displayed slots, complete
+usefulness labels in the eligible pool and at least one relevant item. Its ideal
+list allows one credit per distinct issuer and event. Check the denominators
+alongside the means. `paired_summary` uses common cutoffs. Historic field names
+ending in `days` count cutoffs, so only a daily schedule represents days.
+`all_cutoffs` includes abstentions, missing sessions and observed critical misses
+even when an alternative had no ranking. Missing labels leave full miss counts
+unknown. Incomplete source coverage excludes a cutoff from the paired comparison.
 
 Returns use the first regular-session open strictly after the cutoff and the close
 of session one or five, less the benchmark return over the same window. Missing

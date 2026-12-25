@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from news_agent.storage.database import create_session_factory
 from news_agent.v2.models import ProjectionRun, UniverseVersion
+from news_agent.v2.ranking import REPORT_COMPANIES, REPORT_INDUSTRIES
 from news_agent.v2.reads import _evidence, _permitted
 from news_agent.v2.replay import MAX_FILE_BYTES, _validate, load_dataset, timestamp
 
@@ -66,6 +67,8 @@ def add_events(data: dict, run, events: dict, assessments: dict) -> list[dict]:
             "event_key": identity[0],
             "revision": identity[1],
             "review_eligible": item["review_eligible"],
+            "eligible_issuer_ids": item.get("eligible_issuer_ids", item["issuer_ids"]),
+            "issuer_support": item.get("issuer_support", {}),
             "assessed_at": None,
             "assessment_id": None,
         }
@@ -83,6 +86,7 @@ def add_events(data: dict, run, events: dict, assessments: dict) -> list[dict]:
         assessment = {
             "event_key": identity[0],
             "revision": identity[1],
+            "probabilities": (item.get("score_drivers") or {}).get("probabilities"),
             "assessment_id": item.get("assessment_id"),
             "assessed_at": assessed.isoformat(),
             "materiality": item["materiality"],
@@ -182,12 +186,26 @@ async def export_replay(factory, *, start: datetime, end: datetime, companion=No
             )
             gap_count = len(data["export_gaps"])
             references = add_events(data, run, events, assessments)
-            coverage = run.payload.get("coverage", {})
+            coverage = dict(run.payload.get("coverage", {}))
+            if "gaps" in coverage:
+                coverage["gaps"] = sorted({gap.split(":", 1)[0] for gap in coverage["gaps"]})
+            featured = [i for i in run.payload.get("industries", []) if i.get("companies")]
+            display = [
+                {
+                    "industry": industry["industry"],
+                    "issuer_id": company["issuer_id"],
+                    "event_id": company["event_ids"][0],
+                }
+                for industry in featured[:REPORT_INDUSTRIES]
+                for company in industry["companies"][:REPORT_COMPANIES]
+                if company.get("event_ids")
+            ]
             data["snapshots"].append(
                 {
                     "cutoff": cutoff,
                     "run_id": run.id,
                     "window_start": start_at,
+                    "display": display,
                     "list_version": run.list_version,
                     "score_version": run.payload.get("score_version"),
                     "coverage": {

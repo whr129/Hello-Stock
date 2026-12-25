@@ -2,6 +2,8 @@
 
 from urllib.parse import urlsplit
 
+from news_agent.v2.ranking import REPORT_COMPANIES, REPORT_INDUSTRIES
+
 RENDERER_VERSION = "industry-v2.1"
 COMMANDS = {"/changes", "/timeline", "/themes"}
 
@@ -142,17 +144,21 @@ def render_changes(envelope: dict, *, baseline: dict | None = None) -> dict:
     prior = {item.get("event_key"): item for item in (baseline or {}).get("events", [])}
     shown = set()
     featured = [row for row in envelope.get("items", []) if row.get("companies")]
-    if envelope.get("events_truncated") or envelope.get("next_offset") or len(featured) > 5:
+    if (
+        envelope.get("events_truncated")
+        or envelope.get("next_offset")
+        or len(featured) > REPORT_INDUSTRIES
+    ):
         header += "\nShowing selected industries. Use /timeline for a specific ticker."
     chunks = []
     _append_block(chunks, header)
-    for industry in featured[:5]:
+    for industry in featured[:REPORT_INDUSTRIES]:
         _append_block(
             chunks,
             f"{industry.get('industry', 'Industry unavailable')}\n"
             f"Coverage: {industry.get('checked', 0)}/{industry.get('eligible', '?')} checked",
         )
-        for company in industry.get("companies", [])[:2]:
+        for company in industry.get("companies", [])[:REPORT_COMPANIES]:
             lines = [f"{company.get('ticker', '?')} · {company.get('name', '')}"]
             event_id = next(iter(company.get("event_ids", [])), None)
             event = events.get(event_id)
