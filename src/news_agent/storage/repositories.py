@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from news_agent.ingestion.polling import record_poll
 from news_agent.research.analysis import MentionRow, independent_mentions
 from news_agent.research.source_health import update_source_health_metrics
 from news_agent.settings import Settings
@@ -209,8 +210,11 @@ class SourceRepository:
         result = await self.session.execute(select(Source).order_by(Source.name))
         return list(result.scalars())
 
-    async def get_by_id(self, source_id: int) -> Source | None:
-        result = await self.session.execute(select(Source).where(Source.id == source_id))
+    async def get_by_id(self, source_id: int, *, lock: bool = False) -> Source | None:
+        query = select(Source).where(Source.id == source_id)
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        result = await self.session.execute(query)
         return result.scalar_one_or_none()
 
     async def add_source(
@@ -310,9 +314,20 @@ class SourceRepository:
         error: str | None = None,
         http_status: int | None = None,
         disable_unauthorized: bool = False,
+        duration_ms: int = 0,
+        retry_at: datetime | None = None,
     ) -> None:
-        source = await self.get_by_id(source_id)
+        source = await self.get_by_id(source_id, lock=True)
         if source is None:
+            return
+        if http_status is not None:
+            error = f"http_{http_status}"
+        elif error not in {"network", "timeout", "invalid_feed", "provider_failed"}:
+            error = "provider_failed"
+        if not record_poll(
+            source, "bulk", fetched_at, duration_ms=duration_ms,
+            error=None if success else error, retry_at=retry_at,
+        ):
             return
         source.last_fetched_at = fetched_at
         if success:
@@ -350,7 +365,7 @@ class SourceRepository:
         link_checked: int = 0,
         link_available: int = 0,
     ) -> None:
-        source = await self.get_by_id(source_id)
+        source = await self.get_by_id(source_id, lock=True)
         if source is None:
             return
         source.config = update_source_health_metrics(

@@ -1,10 +1,11 @@
 """Fast, leased news collection. Assessment and enrichment run separately."""
 
 import asyncio
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from time import perf_counter
 from typing import Any
-from urllib.error import HTTPError
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -18,11 +19,15 @@ from news_agent.graph.nodes import (
     _source_in_pipeline,
 )
 from news_agent.ingestion.dedupe import content_hash
+from news_agent.ingestion.errors import error_code, retry_after
 from news_agent.ingestion.market_impact import MarketImpactClassifier
-from news_agent.ingestion.providers import IngestProviderRegistry
+from news_agent.ingestion.polling import poll_paused, record_poll
+from news_agent.ingestion.providers import IngestProviderRegistry, NormalizedIngestItem
 from news_agent.settings import Settings
 from news_agent.storage.models import Source
 from news_agent.storage.repositories import ArticleRepository, SourceRepository
+
+logger = logging.getLogger(__name__)
 
 
 def _timestamp(value: object) -> datetime | None:
@@ -53,7 +58,6 @@ class FastNewsCollector:
         self.classifier = MarketImpactClassifier(settings)
 
     async def collect_once(self, now: datetime | None = None) -> dict[str, int]:
-        now = now or datetime.now(UTC)
         counts = dict.fromkeys(
             ("sources", "fetched", "saved", "duplicates", "rejected", "failed", "quarantined"), 0
         )
@@ -76,9 +80,10 @@ class FastNewsCollector:
         async def run(source_id):
             async with semaphore:
                 try:
-                    result = await self._collect_source(source_id, now)
+                    result = await self._collect_source(source_id, now or datetime.now(UTC))
                 except Exception:
-                    # Never include provider exception strings (URLs may contain credentials).
+                    # Even a database outage should leave a source ID in the process log.
+                    logger.error("Could not complete fast poll for source_id=%s", source_id)
                     result = {"failed": 1}
                 for key, value in result.items():
                     counts[key] += value
@@ -94,6 +99,8 @@ class FastNewsCollector:
                 )
             ).scalar_one_or_none()
             if source is None or not source.enabled or source.owner_user_id is not None:
+                return None
+            if poll_paused(source, now):
                 return None
             config = dict(source.config or {})
             if config.get("alert_enabled") is False or config.get("quarantined_http_status") == 401:
@@ -152,18 +159,7 @@ class FastNewsCollector:
         if claim is None:
             return {}
         source, token = claim
-        counts = {
-            "sources": 1,
-            "fetched": 0,
-            "saved": 0,
-            "duplicates": 0,
-            "rejected": 0,
-            "failed": 0,
-            "quarantined": 0,
-        }
-        error = None
-        status = None
-        items = []
+        started = perf_counter()
         try:
             if getattr(self.settings, "change_capture_enabled", False):
                 from news_agent.ingestion.pacing import reserve_host
@@ -173,14 +169,31 @@ class FastNewsCollector:
             items = await asyncio.to_thread(
                 provider.fetch_items, source, self.settings.rss_fetch_timeout_seconds
             )
-        except HTTPError as exc:
-            status, error = exc.code, f"http_{exc.code}"
+        except Exception as exc:
+            received = now + timedelta(seconds=perf_counter() - started)
+            return await self._finish(
+                source, token, received, started, [], error_code(exc), retry_after(exc, received)
+            )
+        received = now + timedelta(seconds=perf_counter() - started)
+        try:
+            return await self._finish(source, token, received, started, items)
         except Exception:
-            error = "provider_failed"
+            # The failed capture rolled back. Close only our own lease in a fresh transaction.
+            return await self._finish(source, token, received, started, [], "capture_failed")
+
+    async def _finish(
+        self, source: Source, token: str, now: datetime, started: float,
+        items: list[NormalizedIngestItem], error: str | None = None,
+        retry_at: datetime | None = None,
+    ) -> dict[str, int]:
+        counts = dict.fromkeys(
+            ("fetched", "saved", "duplicates", "rejected", "failed", "quarantined"), 0
+        )
+        counts["sources"] = 1
         async with self.factory() as session:
             current = (
                 await session.execute(
-                    select(Source).where(Source.id == source_id).with_for_update()
+                    select(Source).where(Source.id == source.id).with_for_update()
                 )
             ).scalar_one_or_none()
             if current is None or (current.config or {}).get("alert_lease_token") != token:
@@ -188,10 +201,18 @@ class FastNewsCollector:
             config = dict(current.config or {})
             config.pop("alert_lease_token", None)
             config.pop("alert_lease_until", None)
+            if not record_poll(
+                current, "fast", now, duration_ms=int((perf_counter() - started) * 1000),
+                error=error, retry_at=retry_at,
+            ):
+                current.config = config
+                await session.commit()
+                counts["failed"] = int(bool(error))
+                return counts
             config["alert_last_error"] = error
             if error:
                 counts["failed"] = 1
-                if status == 401:
+                if error == "http_401":
                     config["unauthorized_failures"] = (
                         int(config.get("unauthorized_failures", 0)) + 1
                     )

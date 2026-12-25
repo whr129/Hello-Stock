@@ -486,6 +486,9 @@ def test_sentiment_health_uses_fast_collector_state_and_fails_closed(setup):
         config={"alert_last_success_at": NOW.isoformat(), "alert_last_error": None},
     )
     assert service._source_healthy(source, NOW)
+    source.poll_health = {"error": "http_429"}
+    assert not service._source_healthy(source, NOW)
+    source.poll_health = None
     source.config["alert_last_error"] = "http_401"
     assert not service._source_healthy(source, NOW)
     source.config = {"alert_last_success_at": "invalid"}

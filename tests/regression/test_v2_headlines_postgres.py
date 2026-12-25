@@ -27,7 +27,7 @@ async def test_discovery_capture_retries_and_ownership(sessions, monkeypatch):  
     scope = {
         "members": [
             {
-                "issuer_id": "test-discovery",
+                "issuer_id": "test-discovery-" + uuid4().hex,
                 "ticker": "TEST",
                 "name": "Synthetic Corporation",
                 "aliases": [],
@@ -97,6 +97,16 @@ async def test_discovery_capture_retries_and_ownership(sessions, monkeypatch):  
     ] == 1
     async with sessions.begin() as session:
         source = await session.scalar(select(Source).where(Source.url == headlines.GAL))
+        assert source.poll_health["error"] == "http_403"
+        assert "private" not in str(source.poll_health)
+        assert health["collection_current"]["cooldown_sources"] >= 1
+    stamp = now + timedelta(hours=25)
+    monkeypatch.setattr(headlines, "fetch_headlines", fetch)
+    assert (await headlines.collect_headlines(sessions, now=stamp))["failed"] == 0
+    async with sessions.begin() as session:
+        source = await session.scalar(select(Source).where(Source.url == headlines.GAL))
+        assert source.poll_health["events"][-1]["error"] is None
+        assert source.last_error is None
         source.enabled = False
     async with sessions.begin() as session:
         with pytest.raises(ValueError, match="disabled"):
@@ -106,3 +116,4 @@ async def test_discovery_capture_retries_and_ownership(sessions, monkeypatch):  
     async with sessions.begin() as session:
         source = await session.scalar(select(Source).where(Source.url == headlines.GAL))
         source.enabled = True
+        source.poll_health = None

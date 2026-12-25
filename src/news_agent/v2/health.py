@@ -9,6 +9,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.alerts.config import resolve_alert_settings
+from news_agent.ingestion.polling import poll_interrupted, poll_paused, poll_time
 from news_agent.settings import Settings, get_settings
 from news_agent.storage.database import create_session_factory
 from news_agent.storage.models import Source
@@ -28,8 +29,41 @@ def feed_health(sources: list[Source], now: datetime) -> dict[str, dict[str, int
         result[kind]["approved"] += 1
         if source.last_success_at and now - timedelta(hours=2) <= source.last_success_at <= now:
             result[kind]["fresh"] += 1
-        if source.last_error:
+        if poll_interrupted(source):
             result[kind]["errors"] += 1
+    return result
+
+
+def source_collection_health(sources: list[Source], now: datetime) -> dict[str, int]:
+    result = dict.fromkeys(
+        (
+            "active_sources", "current_errors", "cooldown_sources", "review_required",
+            "overdue_issuer_sources", "retained_failure_events_24h", "retained_recoveries_24h",
+        ),
+        0,
+    )
+    for source in sources:
+        if not source.enabled or source.owner_user_id is not None:
+            continue
+        result["active_sources"] += 1
+        state = source.poll_health or {}
+        if poll_interrupted(source):
+            result["current_errors"] += 1
+            result["cooldown_sources"] += poll_paused(source, now)
+            result["review_required"] += bool(state.get("review"))
+        if approved_source(source) == "issuer_release":
+            result["overdue_issuer_sources"] += not (
+                source.last_success_at
+                and now - timedelta(hours=2) <= source.last_success_at <= now
+            )
+        for event in state.get("events", []):
+            at = poll_time(event.get("at"))
+            if at is not None and now - timedelta(days=1) <= at <= now:
+                key = (
+                    "retained_failure_events_24h" if event.get("error")
+                    else "retained_recoveries_24h"
+                )
+                result[key] += 1
     return result
 
 
@@ -86,6 +120,7 @@ async def health_report(
             "issuer_feeds_matched": len(matched),
         }
         feeds = feed_health(sources, now)
+        collection = source_collection_health(sources, now)
         discovery = await row("""
             WITH scope AS (
               SELECT jsonb_array_length(cursor->'members') AS companies,
@@ -104,7 +139,12 @@ async def health_report(
         observations = await row("""
             SELECT count(*) AS public_live, count(*) FILTER (WHERE published_at IS NULL)
               AS missing_publication_time, count(*) FILTER (WHERE embedding IS NULL)
-              AS missing_embedding, count(*) FILTER (WHERE published_at>:now) AS future_dated
+              AS missing_embedding, count(*) FILTER (WHERE published_at>:now) AS future_dated,
+              count(*) FILTER (WHERE published_at IS NULL AND updated_at IS NOT NULL
+                AND o.metadata_json->>'publication_time_precision' IS DISTINCT FROM 'date')
+                AS update_only,
+              count(*) FILTER (WHERE published_at IS NULL
+                AND o.metadata_json->>'publication_time_precision'='date') AS date_only
             FROM market_observations o JOIN sources s ON s.id=o.source_id
             WHERE o.public AND s.enabled AND s.owner_user_id IS NULL
               AND s.provider <> 'gdelt_gal'
@@ -152,6 +192,38 @@ async def health_report(
                 AS running_over_15_minutes
             FROM runtime_runs WHERE trigger='scheduler' AND started_at BETWEEN :since AND :now
         """)
+        scheduler_current = await row("""
+            WITH latest AS (
+              SELECT DISTINCT ON (workflow) workflow, status
+              FROM runtime_runs WHERE trigger='scheduler'
+                AND started_at BETWEEN :since AND :now AND status<>'running'
+              ORDER BY workflow, started_at DESC, id DESC
+            )
+            SELECT count(*) FILTER (WHERE status='failed') AS failed_workflows,
+              count(*) FILTER (WHERE status='completed_with_errors') AS partial_workflows,
+              (SELECT count(*) FROM runtime_runs WHERE trigger='scheduler' AND status='running'
+               AND started_at<:long_running) AS running_over_15_minutes
+            FROM latest
+        """)
+        fast_polls = await row("""
+            WITH polls AS (
+              SELECT status, completed_at,
+                (regexp_match(summary, '''sources'': ([0-9]{1,9})[,}]'))[1]::bigint AS sources,
+                (regexp_match(summary, '''failed'': ([0-9]{1,9})[,}]'))[1]::bigint AS failed
+              FROM runtime_runs WHERE workflow='market_alert_collect' AND trigger='scheduler'
+                AND started_at BETWEEN :since AND :now
+            )
+            SELECT count(*) AS cycles,
+              count(*) FILTER (WHERE sources>0) AS cycles_with_sources,
+              count(*) FILTER (WHERE sources IS NULL OR failed IS NULL)
+                AS cycles_missing_attempt_counts,
+              count(*) FILTER (WHERE status='completed_with_errors') AS partial_cycles,
+              coalesce(sum(sources),0) AS reported_source_attempts,
+              coalesce(sum(failed),0) AS reported_source_failures,
+              max(completed_at) FILTER (WHERE sources>0 AND failed=0
+                AND status='completed' AND completed_at<=:now) AS last_successful_poll
+            FROM polls
+        """)
         themes = await row("""
             SELECT count(*) AS versions,
               count(*) FILTER (WHERE status='candidate') AS candidates,
@@ -177,6 +249,7 @@ async def health_report(
     flags["market_alerts_enabled"] = alert_settings.market_alerts_enabled
     flags["market_alert_strict_sources"] = alert_settings.market_alert_strict_sources
     gaps = []
+    history_warnings = []
     issuer_feeds = feeds.get("issuer_release")
     if not issuer_feeds:
         gaps.append("company_feed_unavailable")
@@ -196,8 +269,11 @@ async def health_report(
         for key, value in feeds.items()
         if value["approved"] and not value["fresh"]
     )
-    if observations["missing_publication_time"] or observations["future_dated"]:
+    imprecise = observations["update_only"] + observations["date_only"]
+    if observations["future_dated"] or observations["missing_publication_time"] > imprecise:
         gaps.append("live_publication_time_gaps")
+    if observations["missing_publication_time"]:
+        history_warnings.append("publication_time_missing_24h")
     if delivery["unknown_alerts"] or delivery["unknown_reports"]:
         gaps.append("unresolved_telegram_delivery")
     latest = projections["latest_cutoff"]
@@ -205,14 +281,24 @@ async def health_report(
         gaps.append("completed_projection_missing_or_stale")
     if assessments["unknown"] or any(v["outstanding_reserved_usd"] for v in budgets.values()):
         gaps.append("assessment_reservations_require_review")
-    if scheduler["failed"] or scheduler["partial"] or scheduler["running_over_15_minutes"]:
+    if collection["current_errors"]:
+        gaps.append("source_collection_interrupted")
+    if collection["overdue_issuer_sources"]:
+        gaps.append("issuer_collection_overdue")
+    if (
+        scheduler_current["failed_workflows"] or scheduler_current["partial_workflows"]
+        or scheduler_current["running_over_15_minutes"]
+    ):
         gaps.append("scheduler_errors_or_long_running_work")
+    if scheduler["failed"] or scheduler["partial"]:
+        history_warnings.append("scheduler_errors_24h")
     return {
         "as_of": now,
         "window_hours": 24,
         "scope": "operator_aggregates",
         "quality_evaluation": "not_checked",
         "gaps": gaps,
+        "history_warnings": history_warnings,
         "flags": flags,
         "roster": roster,
         "headline_discovery": discovery,
@@ -223,6 +309,9 @@ async def health_report(
         "delivery": delivery,
         "projections": projections,
         "scheduler_24h": scheduler,
+        "scheduler_current": scheduler_current,
+        "collection_current": collection,
+        "fast_collection_24h": fast_polls,
         "themes": themes,
     }
 

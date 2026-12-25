@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 from news_agent.research import agents
@@ -7,6 +7,7 @@ from news_agent.research.reporting import (
     GUARDRAIL_TEXT,
     format_candidates,
     format_signal,
+    format_source_health,
 )
 from news_agent.research.schemas import (
     CandidateExplanation,
@@ -221,3 +222,31 @@ async def test_source_health_report_lists_status_and_score(monkeypatch) -> None:
     assert "Research source health" in text
     assert "Example Feed" in text
     assert "score" in text
+
+
+def test_source_health_explains_cooldown_recovery_without_provider_error_text():
+    retry = datetime.now(UTC) + timedelta(hours=1)
+
+    def source(name, state):
+        item = Source(
+            name=name, enabled=True, config={}, last_error="https://secret.invalid/token"
+        )
+        item.poll_health = state
+        return item
+
+    paused = source("Paused feed", {
+        "error": "http_403", "retry_at": retry.isoformat(), "review": True,
+    })
+    recovered = source("Recovered feed", {"events": [{"error": None}]})
+    legacy = source("Legacy feed", None)
+    disabled = source("Retired feed", None)
+    disabled.enabled = False
+    text = format_source_health([recovered, paused, legacy, disabled])
+    assert "Retired feed" not in text and "Disabled sources" in text
+    assert text.index("Paused feed") < text.index("Recovered feed")
+    assert text.count("Collection interrupted") == 2
+    assert "HTTP 403" in text
+    assert "Next collection attempt at or after " + retry.isoformat() in text
+    assert "Source review required" in text
+    assert "Collection recovered" in text
+    assert "secret" not in text

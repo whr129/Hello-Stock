@@ -66,6 +66,9 @@ evidence, so a future correction can still be traced to its publisher.
 Migration `0012_poll_retention` adds the `runtime_runs.started_at` BRIN index
 and the `runtime_poll_hours` counters. The [retention runbook](ci-cd.md#routine-poll-retention)
 describes compaction, exclusions and recovery.
+Migration `0013_source_poll_health` adds a nullable JSONB column to `sources`
+for [current cooldowns and up to 32 failure or recovery events](collection-reliability.md).
+It does not backfill incidents or modify published evidence.
 See the [upgrade and rollback limits](ci-cd.md#failure-and-application-only-rollback).
 The application preserves revisions and completed snapshots. SQL constraints enforce
 identity and references; the privileged application role can still modify records.
