@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from news_agent.harness.contracts import BudgetExceeded
 from news_agent.harness.runtime import current_runtime
-from news_agent.llm_contracts import ReflectionResponse, strict_response_format
+from news_agent.llm_contracts import ReflectionResponse, chat_options, strict_response_format
 from news_agent.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -73,12 +73,11 @@ class ReflectionService:
 
         try:
             arguments = dict(
-                model=self.settings.openai_model,
+                **chat_options(self.settings.chat_model),
                 messages=[
                     {"role": "system", "content": REFLECTION_PROMPT},
                     {"role": "user", "content": _reflection_payload(state)},
                 ],
-                temperature=0,
                 response_format=strict_response_format(
                     ReflectionResponse,
                     name="answer_reflection",

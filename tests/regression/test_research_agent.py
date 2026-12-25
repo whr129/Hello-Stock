@@ -139,7 +139,8 @@ async def test_research_agent_llm_loop_feeds_web_enrichment(signals) -> None:
         ],
     )
 
-    agent = ResearchSubagent(AsyncMock, Settings(openai_api_key="test", research_web_enabled=True))
+    settings = Settings(_env_file=None, openai_api_key="test", research_web_enabled=True)
+    agent = ResearchSubagent(AsyncMock, settings)
     agent.research_llm_client.chat.completions.create = completions
     agent.company_research.research_many = AsyncMock(return_value=[packet])
 
@@ -147,6 +148,9 @@ async def test_research_agent_llm_loop_feeds_web_enrichment(signals) -> None:
         {"command": "/candidates", "args": ["NVDA"], "message_text": "/candidates NVDA"}
     )
 
+    for call in completions.await_args_list:
+        assert call.kwargs["model"] == "gpt-6-luna"
+        assert call.kwargs["reasoning_effort"] == "none"
     tool_result = completions.await_args_list[1].kwargs["messages"][-1]
     assert tool_result["role"] == "tool"
     assert packet.overview in tool_result["content"]
