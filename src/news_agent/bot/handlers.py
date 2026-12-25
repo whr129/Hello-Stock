@@ -28,7 +28,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     if await handle_v2(update, context):
         return
-    if update.effective_user.id != settings.telegram_owner_user_id:
+    if update.effective_user.id != getattr(settings, "telegram_owner_user_id", 0):
         return
     graph = context.application.bot_data["chat_graph"]
     result = await graph.ainvoke(

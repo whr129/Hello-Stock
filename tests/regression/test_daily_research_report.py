@@ -111,6 +111,7 @@ async def test_daily_report_skips_without_delivery_prerequisites(delivery, reaso
 
 @pytest.mark.asyncio
 async def test_daily_report_configured_chat_and_durable_once_per_day(delivery):
+    delivery.settings.telegram_owner_user_id = 987
     delivery.settings.daily_research_report_chat_id = 987
     await delivery.new_service().deliver_if_due(NOW)
     await delivery.new_service().deliver_if_due(NOW + timedelta(minutes=10))
@@ -122,6 +123,18 @@ async def test_daily_report_configured_chat_and_durable_once_per_day(delivery):
     assert run.run_metadata["delivery_status"] == "delivered"
     await delivery.new_service().deliver_if_due(NOW + timedelta(days=1))
     assert delivery.bot.send_message.await_count == 2
+
+
+@pytest.mark.parametrize("owner,market,runtime", [(42, 123, 0), (0, 42, 0), (0, 0, 42)])
+async def test_daily_report_rejects_conflicting_private_destinations(
+    delivery, owner, market, runtime
+):
+    delivery.settings.telegram_owner_user_id = owner
+    delivery.settings.market_alert_chat_id = market
+    delivery.settings.runtime_alert_telegram_chat_id = runtime
+    await delivery.new_service().deliver_if_due(NOW)
+    delivery.factory.assert_not_called()
+    delivery.bot_factory.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -279,6 +292,7 @@ async def test_never_infer_report_target_from_history(delivery, v2, destination,
     monkeypatch.delenv("DAILY_RESEARCH_REPORT_ENABLED", raising=False)
     assert not Settings(_env_file=None).daily_research_report_enabled
     delivery.settings.v2_reports_enabled = v2
+    delivery.settings.telegram_owner_user_id = 42
     delivery.settings.daily_research_report_chat_id = destination
     service = delivery.new_service()
     await service.deliver_if_due(NOW)

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from telegram import Bot
 from telegram.error import BadRequest, Forbidden, RetryAfter
 
+from news_agent.bot.access import private_target_allowed
 from news_agent.bot.handlers import split_telegram_message
 from news_agent.harness.contracts import HarnessRequest
 from news_agent.settings import Settings
@@ -20,11 +21,10 @@ class DailyResearchReportService:
         self.settings = settings
 
     async def deliver_if_due(self, now: datetime) -> None:
-        if (
-            not self.settings.daily_research_report_enabled
-            or not self.settings.telegram_bot_token
-            or self.settings.daily_research_report_chat_id <= 0
-        ):
+        if not self.settings.daily_research_report_enabled or not self.settings.telegram_bot_token:
+            return
+        chat_id = self.settings.daily_research_report_chat_id
+        if not private_target_allowed(self.settings, chat_id):
             return
         if now.tzinfo is None:
             now = now.replace(tzinfo=UTC)
@@ -36,16 +36,15 @@ class DailyResearchReportService:
         try:
             async with self.session_factory() as lock_session:
                 if await RuntimeRunRepository(lock_session).lock_daily_research_report():
-                    await self._deliver(local_now.date().isoformat(), now)
+                    await self._deliver(local_now.date().isoformat(), now, chat_id)
         except Exception:
             # A report failure must not stop ingestion or memory processing.
             logger.exception("daily research report failed")
 
-    async def _deliver(self, report_date: str, now: datetime) -> None:
+    async def _deliver(self, report_date: str, now: datetime, chat_id: int) -> None:
         async with self.session_factory() as session:
             repository = RuntimeRunRepository(session)
             run = await repository.get_daily_research_report(report_date)
-            chat_id = self.settings.daily_research_report_chat_id
             if run is not None:
                 metadata = dict(run.run_metadata)
                 v2 = metadata.get("v2", bool(metadata.get("v2_context")))
