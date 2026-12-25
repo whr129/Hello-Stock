@@ -5,9 +5,10 @@ from datetime import UTC, datetime, timedelta
 from typing import SupportsFloat, SupportsIndex
 from uuid import UUID as PythonUUID
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import BigInteger, and_, case, cast, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from news_agent.research.analysis import MentionRow, independent_mentions
 from news_agent.research.source_health import update_source_health_metrics
@@ -28,6 +29,7 @@ from news_agent.storage.models import (
     MemoryType,
     RuntimeAlert,
     RuntimeError,
+    RuntimePollHour,
     RuntimeRun,
     RuntimeStep,
     ShortTermSession,
@@ -1028,6 +1030,29 @@ class JobRepository:
         return len(rows)
 
 
+def _poll_counter() -> ColumnElement[bool]:
+    return and_(
+        RuntimeRun.trigger == "scheduler",
+        RuntimeRun.status == "completed",
+        RuntimeRun.completed_at.is_not(None),
+        RuntimeRun.started_at <= RuntimeRun.completed_at,
+        RuntimeRun.chat_id.is_(None),
+        RuntimeRun.telegram_user_id.is_(None),
+        RuntimeRun.run_metadata == {},
+        or_(
+            and_(RuntimeRun.workflow == "market_alert_deliver", RuntimeRun.summary == "0"),
+            and_(
+                RuntimeRun.workflow == "market_alert_assess",
+                RuntimeRun.summary.op("~")(r"^\{'evidence': [0-9]{1,9}\}$"),
+            ),
+        ),
+        *[
+            ~select(model.id).where(model.run_id == RuntimeRun.id).exists()
+            for model in (RuntimeStep, RuntimeAlert, RuntimeError)
+        ],
+    )
+
+
 class RuntimeRunRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -1120,6 +1145,7 @@ class RuntimeRunRepository:
         result = await self.session.execute(
             delete(RuntimeRun)
             .where(RuntimeRun.started_at < cutoff)
+            .where(~func.coalesce(_poll_counter(), False))
             .where(
                 (RuntimeRun.workflow != "daily_research_report")
                 | (
@@ -1133,6 +1159,67 @@ class RuntimeRunRepository:
         )
         await self.session.flush()
         return len(result.scalars().all())
+
+    async def compact_poll_counters(
+        self, cutoff: datetime, rollup_cutoff: datetime, *, limit: int = 5000
+    ) -> int:
+        if any(t.tzinfo is None or t.utcoffset() is None for t in (cutoff, rollup_cutoff)):
+            raise ValueError("Retention cutoffs require timezones")
+        if rollup_cutoff > cutoff or not 1 <= limit <= 50000:
+            raise ValueError("Rollup retention must cover detailed polls and batch must be bounded")
+        locked = await self.session.scalar(select(func.pg_try_advisory_xact_lock(0x504F4C4C)))
+        if not locked:
+            return 0
+        candidates = (
+            select(RuntimeRun.id)
+            .where(
+                RuntimeRun.started_at < cutoff,
+                RuntimeRun.completed_at < cutoff,
+                _poll_counter(),
+            )
+            .order_by(RuntimeRun.id)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+            .cte("poll_candidates")
+        )
+        removed = (
+            delete(RuntimeRun)
+            .where(RuntimeRun.id.in_(select(candidates.c.id)))
+            .returning(RuntimeRun.workflow, RuntimeRun.completed_at, RuntimeRun.summary)
+            .cte("removed_polls")
+        )
+        hour = func.date_trunc("hour", removed.c.completed_at, "UTC")
+        evidence = case(
+            (
+                removed.c.workflow == "market_alert_assess",
+                cast(func.substring(removed.c.summary, "[0-9]+"), BigInteger),
+            ),
+            else_=0,
+        )
+        statement = insert(RuntimePollHour).from_select(
+            ["hour", "workflow", "run_count", "evidence_count"],
+            select(hour, removed.c.workflow, func.count(), func.sum(evidence))
+            .group_by(hour, removed.c.workflow),
+        )
+        rollup = statement.on_conflict_do_update(
+            index_elements=[RuntimePollHour.hour, RuntimePollHour.workflow],
+            set_={
+                "run_count": RuntimePollHour.run_count + statement.excluded.run_count,
+                "evidence_count": (
+                    RuntimePollHour.evidence_count + statement.excluded.evidence_count
+                ),
+            },
+        ).cte("saved_poll_hours")
+        # Rollup and deletion share one statement and the caller's transaction.
+        count = await self.session.scalar(select(func.count()).select_from(removed).add_cte(rollup))
+        await self.session.execute(
+            delete(RuntimePollHour).where(
+                RuntimePollHour.hour < rollup_cutoff.astimezone(UTC).replace(
+                    minute=0, second=0, microsecond=0
+                )
+            )
+        )
+        return count
 
 
 class RuntimeStepRepository:

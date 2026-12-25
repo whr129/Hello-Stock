@@ -269,3 +269,33 @@ async def test_refresh_forwards_scheduled_origin_to_graph(monkeypatch, scheduled
         "job_type": "breaking_resources", "errors": [],
         "metadata": {"scheduled": True} if scheduled else {},
     })
+
+
+async def test_cleanup_compacts_only_polls_before_general_runtime_expiry(monkeypatch):
+    from news_agent.scheduler import service
+
+    session = SimpleNamespace(commit=AsyncMock())
+    factory = Mock(return_value=nullcontext(session))
+    repositories = {}
+    for name in (
+        "RuntimeRunRepository", "SummaryRepository", "ArticleRepository", "MarketRepository",
+        "JobRepository", "ShortTermSessionRepository", "ConversationEventRepository",
+    ):
+        repository = AsyncMock()
+        repositories[name] = repository
+        monkeypatch.setattr(service, name, Mock(return_value=repository))
+    runtime = repositories["RuntimeRunRepository"]
+    runtime.compact_poll_counters.return_value = 5
+    runtime.delete_started_before.return_value = 2
+    settings = Settings(_env_file=None)
+    result = await SchedulerControlService(settings, factory).cleanup_expired_content()
+    poll_cutoff, rollup_cutoff = runtime.compact_poll_counters.call_args.args
+    ordinary_cutoff = runtime.delete_started_before.call_args.args[0]
+    assert poll_cutoff - rollup_cutoff == timedelta(days=83)
+    assert poll_cutoff - ordinary_cutoff == timedelta(days=23)
+    assert runtime.compact_poll_counters.call_args.kwargs == {"limit": 5000}
+    assert result["runtime_poll_runs"] == 5 and result["runtime_runs"] == 2
+    assert [call[0] for call in runtime.method_calls] == [
+        "compact_poll_counters", "delete_started_before"
+    ]
+    session.commit.assert_awaited_once()

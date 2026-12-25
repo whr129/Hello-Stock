@@ -9,6 +9,20 @@ BEGIN
 END $$;
 
 CREATE TEMP TABLE poll_sample (LIKE public.runtime_runs INCLUDING INDEXES);
+-- Preserve the pre-0012 baseline when the source table already has a BRIN index.
+CREATE FUNCTION pg_temp.drop_sample_brin() RETURNS void LANGUAGE plpgsql AS $$
+DECLARE index_name text;
+BEGIN
+    FOR index_name IN
+        SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+        JOIN pg_am a ON a.oid=c.relam
+        WHERE i.indrelid='pg_temp.poll_sample'::regclass AND a.amname='brin'
+    LOOP
+        EXECUTE format('DROP INDEX pg_temp.%I', index_name);
+    END LOOP;
+END;
+$$;
+SELECT pg_temp.drop_sample_brin();
 INSERT INTO poll_sample
     (id, workflow, trigger, status, summary, metadata, started_at, completed_at)
 SELECT i + 1, CASE WHEN i % 2 = 0 THEN 'market_alert_assess' ELSE 'market_alert_deliver' END,
@@ -58,6 +72,7 @@ SELECT pg_temp.measure_sample('30 days + B-tree');
 DROP INDEX pg_temp.poll_btree;
 ALTER TABLE pg_temp.poll_sample RENAME TO all_polls;
 CREATE TEMP TABLE poll_sample (LIKE public.runtime_runs INCLUDING INDEXES);
+SELECT pg_temp.drop_sample_brin();
 INSERT INTO poll_sample SELECT * FROM all_polls WHERE started_at >= '2026-12-18 00:00Z' ORDER BY id;
 ANALYZE poll_sample;
 SELECT pg_temp.measure_sample('7 days');
