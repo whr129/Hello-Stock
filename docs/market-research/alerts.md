@@ -67,6 +67,11 @@ same budget, shadow, and delivery settings as the scheduler and can send real me
 
 ## Collection and policy
 
+The default pack omits the CFTC general and enforcement feeds while the
+[agency's RSS service is suspended](https://www.cftc.gov/RSS/index.htm).
+On existing installations, disable both global source records to stop fast and
+scheduled polling. Removing a default alone leaves stored sources active.
+
 | Control | Default | Effect |
 | --- | --- | --- |
 | `MARKET_ALERT_POLL_SECONDS` | 60 | Interval for checking due global sources |

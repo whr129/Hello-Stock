@@ -163,7 +163,6 @@ async def test_mirror_keeps_both_audit_rows_without_new_revision_payment_or_aler
     assert (await flow.service.process_once())["queued"] == 1
     assert await flow.dispatcher.dispatch_once() == 1
     mirror_url = "https://mirror.example/" + uuid4().hex
-    flow.service.started_at = datetime.now(UTC)
     async with flow.sessions.begin() as session:
         if legacy:
             event = (await session.scalars(select(MarketAlertEvent))).one()
@@ -180,7 +179,7 @@ async def test_mirror_keeps_both_audit_rows_without_new_revision_payment_or_aler
         session.add(mirror)
         await session.flush()
         mirror_id = mirror.id
-        await ArticleRepository(session).upsert_article(
+        mirrored, saved = await ArticleRepository(session).upsert_article(
             source_id=mirror_id,
             url=mirror_url + "/story",
             title=original.title,
@@ -190,8 +189,12 @@ async def test_mirror_keeps_both_audit_rows_without_new_revision_payment_or_aler
             category=original.category,
             related_tickers=original.related_tickers,
         )
+        # Both timestamps come from PostgreSQL. The test runner's clock may be ahead.
+        assert saved and original.updated_at < mirrored.updated_at
+        flow.service.started_at = mirrored.updated_at
     try:
-        assert (await flow.service.process_once())["evidence"] == 1  # Only the new mirror.
+        result = await flow.service.process_once(now=max(datetime.now(UTC), mirrored.created_at))
+        assert result["evidence"] == 1  # Only the new mirror.
         assert flow.client.assess.await_count == 1
         assert await flow.dispatcher.dispatch_once() == 0
         context = await flow.service.report_context(datetime.now(UTC))
