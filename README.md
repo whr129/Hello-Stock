@@ -8,6 +8,7 @@ VPS-local MCP service read those results. Research is informational.
 [User guide](reports/hello-stock-architecture.html#alerts) ·
 [Migration report](docs/v2-migration-report.md) ·
 [Evaluation results](reports/eval/v2-evaluation-20261224.md) ·
+[Story deduplication and storage](reports/eval/dedup-retention-20261225.md) ·
 [Benchmark](docs/v2-benchmark.md) ·
 [Tradeoffs](reports/eval/v2-tradeoffs-20261224.md) ·
 [Operations](docs/ci-cd.md) · [V1 archive](docs/v1-archive.md)
