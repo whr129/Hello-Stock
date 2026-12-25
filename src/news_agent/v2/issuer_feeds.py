@@ -6,14 +6,17 @@ import json
 import re
 from calendar import timegm
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
+from time import perf_counter
 from urllib.request import build_opener
 
 import feedparser
 from sqlalchemy import select
 
 from news_agent.ingestion.dedupe import content_hash
+from news_agent.ingestion.errors import error_code, retry_after
+from news_agent.ingestion.polling import poll_paused, record_poll
 from news_agent.storage.database import create_session_factory
 from news_agent.storage.models import Article, Source
 from news_agent.storage.repositories import ArticleRepository
@@ -88,12 +91,14 @@ def release_entry(ticker: str, entry: dict, now: datetime) -> dict | None:
 
 def fetch_releases(ticker: str, *, limit: int, now: datetime) -> dict:
     """Fetch bounded public text without following redirects or untrusted feed targets."""
+    started = perf_counter()
     client = build_opener(_NoRedirect)
     data = feedparser.parse(_fetch(client, ISSUER_FEEDS[ticker][0], 4_000_000))
     if data.bozo or not data.version or not data.entries:
         raise ValueError("Invalid or empty RSS feed")
     items, seen = [], set()
     sampled_pages = 0
+    page_error = retry_at = None
     skipped: Counter[str] = Counter()
     for entry in data.entries[:200]:
         item = release_entry(ticker, entry, now)
@@ -118,8 +123,12 @@ def fetch_releases(ticker: str, *, limit: int, now: datetime) -> dict:
                     if len(body) >= 30 and body != item["title"]:
                         item["text"] = body
                         break
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
                 skipped["page_error"] += 1
+                page_error = error_code(exc)
+                retry_at = retry_after(exc, now + timedelta(seconds=perf_counter() - started))
+                if retry_at or page_error in {"http_401", "http_403", "http_429"}:
+                    break
                 continue
         if len(item["text"]) < 30:
             skipped["missing_text"] += 1
@@ -132,6 +141,8 @@ def fetch_releases(ticker: str, *, limit: int, now: datetime) -> dict:
         "entries_examined": len(items) + skipped.total(),
         "sampled_pages": sampled_pages,
         "page_errors": skipped["page_error"],
+        "page_error": page_error,
+        "retry_at": retry_at,
         "skipped": dict(skipped),
     }
 
@@ -238,9 +249,13 @@ async def collect_issuer_feeds(
     result = {}
     for ticker in selected:
         source = None
+        started = perf_counter()
         try:
             async with session.begin_nested():
                 source = await issuer_source(session, ticker)
+            if poll_paused(source, now or datetime.now(UTC)):
+                result[ticker] = {"waiting": 1}
+                continue
             batch = await asyncio.to_thread(
                 fetch_releases, ticker, limit=limit, now=now or datetime.now(UTC)
             )
@@ -258,14 +273,17 @@ async def collect_issuer_feeds(
                 if batch["items"]:
                     source.last_success_at = observed
                 if missed:
-                    # A partial poll proves availability only. Leave the capture
-                    # watermark unchanged and retry on the next bounded poll.
-                    source.last_error = "Incomplete issuer release evidence"
+                    # Preserve available items, but withhold the coverage watermark.
+                    source.last_error = batch.get("page_error") or "incomplete_evidence"
                 elif not batch["items"]:
-                    source.last_error = "No dated release evidence"
+                    source.last_error = "no_evidence"
                 else:
                     await mark_captured(session, source.id)
                     source.last_error = None
+                record_poll(
+                    source, "issuer", observed, duration_ms=int((perf_counter() - started) * 1000),
+                    error=source.last_error, retry_at=batch.get("retry_at"),
+                )
             result[ticker] = {
                 "entries_examined": batch.get("entries_examined", len(batch["items"])),
                 "observations_processed": len(batch["items"]),
@@ -275,11 +293,16 @@ async def collect_issuer_feeds(
                 "skipped": skipped,
             }
         except (OSError, ValueError) as exc:
-            # Only a class name is reported; remote error bodies and URLs are untrusted.
+            code = error_code(exc)
             if source is not None:
-                source.last_fetched_at = now or datetime.now(UTC)
-                source.last_error = type(exc).__name__
-            result[ticker] = {"error": type(exc).__name__}
+                observed = now or datetime.now(UTC)
+                source.last_fetched_at = observed
+                source.last_error = code
+                record_poll(
+                    source, "issuer", observed, duration_ms=int((perf_counter() - started) * 1000),
+                    error=code, retry_at=retry_after(exc, observed),
+                )
+            result[ticker] = {"error": code}
     return result
 
 

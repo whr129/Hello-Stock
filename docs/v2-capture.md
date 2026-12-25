@@ -35,9 +35,10 @@ no success watermark, so the next fetch can retry idempotently. Provider host re
 slots are reserved through PostgreSQL advisory locks and `source_cursors`; all SEC hosts
 share one bucket. Source config `provider_min_interval_seconds` defaults to one second,
 with a 0.2-second SEC minimum and a 0.1-second minimum elsewhere. These are request-start
-limits; provider Retry-After policy, adaptive quotas and distributed job leases remain
-follow-up improvements. In-flight legacy processes must be upgraded before enabling the
-flag to get shared limits everywhere. Provider redirects are not separately metered.
+limits. [Source cooldowns](collection-reliability.md) persist across restarts and
+respect provider `Retry-After` deadlines. Provider redirects are not separately metered.
+For publisher calendar dates and exact H.15 timestamps, see
+[publication time and historical repair](publication-time-repair.md).
 
 Run one bounded backfill batch with no provider or model calls:
 

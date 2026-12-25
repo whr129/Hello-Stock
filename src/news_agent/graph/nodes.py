@@ -13,8 +13,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.graph.state import SchedulerState
 from news_agent.ingestion.dedupe import content_hash
-from news_agent.ingestion.errors import http_error_status
+from news_agent.ingestion.errors import error_code, http_error_status, retry_after
 from news_agent.ingestion.market_impact import MarketImpactClassifier
+from news_agent.ingestion.polling import backoff, poll_paused
 from news_agent.ingestion.providers import IngestProviderRegistry
 from news_agent.markets.yahoo import YahooMarketDataProvider
 from news_agent.memory.embeddings import EmbeddingService
@@ -223,6 +224,7 @@ class SchedulerNodes:
         backoff_seconds: int,
         attempts: list[dict[str, Any]],
         before_attempt=None,
+        source_request: bool = False,
     ):
         max_attempts = max(max_attempts, 1)
         last_error: Exception | None = None
@@ -239,12 +241,13 @@ class SchedulerNodes:
             except Exception as exc:
                 elapsed_ms = max(int((perf_counter() - started_at) * 1000), 0)
                 last_error = exc
+                detail = error_code(exc) if source_request else str(exc)
                 attempts.append(
                     {
                         "attempt": attempt,
                         "status": "failed",
                         "duration_ms": elapsed_ms,
-                        "error": str(exc),
+                        "error": detail,
                     }
                 )
                 logger.warning(
@@ -253,10 +256,20 @@ class SchedulerNodes:
                     label,
                     attempt,
                     max_attempts,
-                    exc,
+                    detail,
                 )
+                if source_request:
+                    # Long provider waits belong to the next poll, never this worker.
+                    transient = detail in {"network", "timeout", "http_408"} or detail.startswith(
+                        "http_5"
+                    )
+                    if not transient or retry_after(exc, datetime.now(UTC)):
+                        break
                 if attempt < max_attempts:
-                    sleep_seconds = max(backoff_seconds, 0) * attempt
+                    sleep_seconds = (
+                        backoff(backoff_seconds, attempt, 30)
+                        if source_request else max(backoff_seconds, 0) * attempt
+                    )
                     attempts[-1]["backoff_seconds"] = sleep_seconds
                     if sleep_seconds:
                         await asyncio.sleep(sleep_seconds)
@@ -404,9 +417,18 @@ class SchedulerNodes:
         )
 
         for source in state.get("due_sources", []):
+            if getattr(self.settings, "change_capture_enabled", False):
+                # The fast collector may have paused a source since the bulk queue was built.
+                async with self.session_factory() as session:
+                    current = await session.get(Source, source["id"])
+                    if not current or not current.enabled or poll_paused(
+                        current, datetime.now(UTC)
+                    ):
+                        continue
             provider_step_id: int | None = None
             source_metrics["attempted"] += 1
             attempts: list[dict[str, Any]] = []
+            started = perf_counter()
             try:
                 provider_step_id = await self.trace_service.start_step(
                     run_id=state["runtime_run_id"],
@@ -417,9 +439,8 @@ class SchedulerNodes:
                     metadata={"provider": source["provider"], "source_id": source["id"]},
                 )
                 logger.info(
-                    "scheduler fetching feed source=%s url=%s timeout=%ss",
-                    source["name"],
-                    source["url"],
+                    "scheduler fetching feed source_id=%s timeout=%ss",
+                    source["id"],
                     self.settings.rss_fetch_timeout_seconds,
                 )
                 provider = self.ingest_registry.get(source["provider"])
@@ -434,7 +455,8 @@ class SchedulerNodes:
                         reserve_host, self.session_factory, _source_dict_to_model(source_payload)
                     )
                 articles = await self._run_with_retries(
-                    label=f"source source={source['name']}",
+                    label=f"source id={source['id']}",
+                    source_request=True,
                     before_attempt=pace,
                     attempts=attempts,
                     max_attempts=self.settings.source_fetch_max_attempts,
@@ -447,6 +469,8 @@ class SchedulerNodes:
                 )
                 articles = _limit_articles_for_source(source, articles, self.settings)
                 articles = _exclude_items_for_source(source, articles, self.settings)
+                fetched_at = datetime.now(UTC)
+                duration_ms = int((perf_counter() - started) * 1000)
                 retry_count = max(len(attempts) - 1, 0)
                 fetch_metrics["retry_count"] += retry_count
                 source_metrics["succeeded"] += 1
@@ -486,14 +510,19 @@ class SchedulerNodes:
                         }
                     )
                 if getattr(self.settings, "change_capture_enabled", False):
-                    metadata.setdefault("capture_successes", []).append(source["id"])
+                    metadata.setdefault("capture_successes", []).append(
+                        (source["id"], fetched_at.isoformat(), duration_ms)
+                    )
                 else:
                     async with self.session_factory() as session:
                         await SourceRepository(session).mark_fetch_result(
-                            source["id"], fetched_at=datetime.now(UTC), success=True,
+                            source["id"], fetched_at=fetched_at, success=True,
+                            duration_ms=duration_ms,
                         )
                         await session.commit()
             except Exception as exc:
+                failure_time = datetime.now(UTC)
+                detail = error_code(exc)
                 retry_count = max(len(attempts) - 1, 0)
                 fetch_metrics["retry_count"] += retry_count
                 source_metrics["failed"] += 1
@@ -502,7 +531,7 @@ class SchedulerNodes:
                     "name": source["name"],
                     "provider": source["provider"],
                     "attempt_count": len(attempts),
-                    "error": str(exc),
+                    "error": detail,
                 }
                 fetch_metrics["failures"].append(failure)
                 source_metrics["health"][source["name"]] = "failing"
@@ -510,29 +539,31 @@ class SchedulerNodes:
                     await self.trace_service.finish_step(
                         provider_step_id,
                         status="failed",
-                        error_message=str(exc),
+                        error_message=detail,
                         metadata={"attempts": attempts, "retry_count": retry_count},
                     )
                     await self.trace_service.record_error(
                         run_id=state["runtime_run_id"],
                         workflow=state.get("job_type", "scheduler"),
                         step_name=f"source:{source['name']}",
-                        error_message=str(exc),
+                        error_message=detail,
                         step_id=provider_step_id,
                         metadata={"provider": source["provider"], "source_id": source["id"]},
                     )
                 logger.warning(
-                    "scheduler source fetch failed source=%s error=%s",
-                    source["name"],
-                    exc,
+                    "scheduler source fetch failed source_id=%s error=%s",
+                    source["id"],
+                    detail,
                 )
-                errors.append(f"{source['name']}: {exc}")
+                errors.append(f"source {source['id']}: {detail}")
                 async with self.session_factory() as session:
                     await SourceRepository(session).mark_fetch_result(
                         source["id"],
-                        fetched_at=datetime.now(UTC),
+                        fetched_at=failure_time,
                         success=False,
-                        error=str(exc),
+                        error=detail,
+                        duration_ms=int((perf_counter() - started) * 1000),
+                        retry_at=retry_after(exc, failure_time),
                         http_status=http_error_status(exc),
                         disable_unauthorized=self.settings.source_disable_unauthorized,
                     )
@@ -673,6 +704,15 @@ class SchedulerNodes:
         async with self.session_factory() as session:
             article_repo = ArticleRepository(session)
             market_repo = MarketRepository(session)
+            source_repo = SourceRepository(session)
+            successes = sorted(state.get("metadata", {}).get("capture_successes", []))
+            # Lock sources before articles, as the fast collector does. A failed capture
+            # rolls back these updates and the article writes together.
+            for source_id, stamp, elapsed in successes:
+                await source_repo.mark_fetch_result(
+                    source_id, fetched_at=datetime.fromisoformat(stamp), success=True,
+                    duration_ms=elapsed,
+                )
 
             for item in state.get("fetched_articles", []):
                 title = item["title"]
@@ -769,14 +809,10 @@ class SchedulerNodes:
                     indicators=snapshot["indicators"],
                 )
 
-            source_repo = SourceRepository(session)
-            if getattr(getattr(self, "settings", None), "change_capture_enabled", False):
+            if successes:
                 from news_agent.v2.capture import mark_captured
 
-                for source_id in state.get("metadata", {}).get("capture_successes", []):
-                    await source_repo.mark_fetch_result(
-                        source_id, fetched_at=datetime.now(UTC), success=True,
-                    )
+                for source_id, _, _ in successes:
                     await mark_captured(session, source_id)
             for source_id, quality in source_quality_by_id.items():
                 await source_repo.record_source_quality(source_id, **quality)
@@ -1003,9 +1039,11 @@ def _parse_symbol_csv(value: str) -> list[str]:
 def _source_is_due(source: Source, settings: Settings, now: datetime | None = None) -> bool:
     if getattr(source, "provider", None) in {"issuer_rss", "gdelt_gal"}:
         return False  # Dedicated V2 collectors own these feeds.
+    now = now or datetime.now(UTC)
+    if poll_paused(source, now):
+        return False
     if source.last_fetched_at is None:
         return True
-    now = now or datetime.now(UTC)
     last_fetched_at = source.last_fetched_at
     if last_fetched_at.tzinfo is None:
         last_fetched_at = last_fetched_at.replace(tzinfo=UTC)
@@ -1018,6 +1056,9 @@ def _source_is_due(source: Source, settings: Settings, now: datetime | None = No
 
 
 def _source_health_suppressed(source: Source, settings: Settings) -> bool:
+    if (getattr(source, "poll_health", None) or {}).get("error"):
+        # Once the cooldown expires, a low historical score must not block a recovery probe.
+        return False
     return source_is_suppressed(
         config=dict(source.config or {}),
         last_success_at=source.last_success_at,

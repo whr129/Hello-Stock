@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 from datetime import UTC, datetime
 
+from news_agent.ingestion.polling import poll_interrupted, poll_time
 from news_agent.research.schemas import CandidateExplanation, CompanyResearchPacket, ResearchClaim
 from news_agent.research.source_health import score_source_health
 from news_agent.storage.models import RuntimeRun, Source
@@ -103,15 +104,19 @@ def format_signal(
 def format_source_health(sources: list[Source]) -> str:
     if not sources:
         return "No configured sources were found."
+    now = datetime.now(UTC)
     lines = ["Research source health"]
     ranked = sorted(
-        sources,
-        key=lambda source: score_source_health(
-            config=dict(source.config or {}),
-            last_success_at=source.last_success_at,
-            last_fetched_at=source.last_fetched_at,
-            last_error=source.last_error,
-        ).score,
+        (source for source in sources if source.enabled),
+        key=lambda source: (
+            not poll_interrupted(source),
+            score_source_health(
+                config=dict(source.config or {}),
+                last_success_at=source.last_success_at,
+                last_fetched_at=source.last_fetched_at,
+                last_error=source.last_error,
+            ).score,
+        ),
     )
     for source in ranked[:12]:
         health = score_source_health(
@@ -126,8 +131,21 @@ def format_source_health(sources: list[Source]) -> str:
             f"accepted {int(metrics.get('accepted', 0) or 0)}/"
             f"{int(metrics.get('fetched', 0) or 0)} fetched"
         )
-        if source.last_error:
-            lines.append(f"  Last error: {source.last_error[:140]}")
+        state = source.poll_health or {}
+        if poll_interrupted(source):
+            code = str(state.get("error") or "")
+            is_http = code.startswith("http_") and len(code) == 8 and code[5:].isdigit()
+            status = f" (HTTP {code[5:]})" if is_http else ""
+            lines.append(f"  Collection interrupted{status}")
+            retry_at = poll_time(state.get("retry_at"))
+            if retry_at and retry_at > now:
+                lines.append(f"  Next collection attempt at or after {retry_at.isoformat()}")
+            if state.get("review"):
+                lines.append("  Source review required")
+        elif state.get("events"):
+            lines.append("  Collection recovered, previous failures retained in diagnostics")
+    if len(sources) > len(ranked):
+        lines.append(f"Disabled sources excluded from live checks · {len(sources) - len(ranked)}")
     return "\n".join(lines)
 
 

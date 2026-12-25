@@ -1,11 +1,13 @@
--- Past 24 hours. Read-only aggregate data, excluding private sources and chat runs.
+-- Past 24 hours. Public-source counts and sanitized incidents, excluding chat runs.
 \set ON_ERROR_STOP on
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '10s';
 SELECT now() AS measured_at;
 
 WITH public_sources AS (
-    SELECT id, last_success_at, last_error, CASE
+    SELECT id, last_success_at, CASE WHEN poll_health IS NULL
+      THEN coalesce(last_error, config->>'alert_last_error')
+      ELSE poll_health->>'error' END AS last_error, CASE
         WHEN provider = 'issuer_rss' THEN 'issuer'
         WHEN provider = 'gdelt_gal' THEN 'discovery'
         WHEN config->>'research_review_kind' IN ('fed_policy','bls_cpi','bls_jobs') THEN 'macro'
@@ -18,6 +20,8 @@ SELECT s.kind, count(DISTINCT s.id) AS sources,
        count(DISTINCT s.id) FILTER (WHERE s.last_error <> '') AS errors,
        count(o.id) AS observations, count(o.id) FILTER (WHERE o.revision > 1) AS revisions,
        count(o.id) FILTER (WHERE o.published_at IS NULL) AS missing_time,
+       count(o.id) FILTER (WHERE o.published_at IS NULL
+           AND o.metadata_json->>'publication_time_precision' = 'date') AS date_only,
        count(o.id) FILTER (WHERE o.published_at > o.observed_at) AS future_time,
        count(o.id) FILTER (WHERE o.embedding IS NOT NULL) AS vectors,
        percentile_cont(ARRAY[0.5,0.95]) WITHIN GROUP
@@ -57,8 +61,45 @@ GROUP BY workflow,status ORDER BY workflow,status;
 
 -- One partially successful cycle can contain several failed requests.
 SELECT count(*) AS cycles,
-       sum((regexp_match(summary, '''sources'': ([0-9]+)'))[1]::bigint) AS reported_sources,
-       sum((regexp_match(summary, '''failed'': ([0-9]+)'))[1]::bigint) AS source_failures
+       count(*) FILTER (WHERE status='completed_with_errors') AS partial_cycles,
+       sum((regexp_match(summary, '''sources'': ([0-9]{1,9})[,}]'))[1]::bigint)
+           AS reported_source_attempts,
+       sum((regexp_match(summary, '''failed'': ([0-9]{1,9})[,}]'))[1]::bigint)
+           AS reported_source_failures,
+       max(completed_at) FILTER (WHERE status='completed'
+           AND (regexp_match(summary, '''sources'': ([0-9]{1,9})[,}]'))[1]::bigint > 0
+           AND (regexp_match(summary, '''failed'': ([0-9]{1,9})[,}]'))[1]::bigint = 0)
+           AS last_successful_poll
 FROM runtime_runs WHERE workflow='market_alert_collect' AND trigger='scheduler'
   AND started_at BETWEEN now()-interval '1 day' AND now();
+
+-- Current status remains separate from the rolling totals above.
+SELECT count(*) AS active_sources,
+       count(*) FILTER (WHERE poll_health->>'error' IS NOT NULL
+           OR (poll_health IS NULL
+               AND (last_error IS NOT NULL OR config->>'alert_last_error' IS NOT NULL)))
+           AS current_errors,
+       count(*) FILTER (WHERE poll_health->>'error' IS NOT NULL
+           AND (poll_health->>'retry_at')::timestamptz > now()) AS cooldown_sources,
+       count(*) FILTER (WHERE poll_health->>'error' IS NOT NULL
+           AND poll_health->>'review'='true') AS review_required
+FROM sources WHERE enabled AND owner_user_id IS NULL;
+
+-- Each source retains at most 32 incident events. Totals come from poll counters.
+-- Only structured status fields are printed, including disabled sources after quarantine.
+SELECT s.id AS source_id, s.enabled,
+       (event->>'at')::timestamptz AS occurred_at,
+       CASE WHEN event->>'stage' IN ('fast','bulk','issuer','discovery')
+            THEN event->>'stage' END AS stage,
+       CASE WHEN event->>'error' IS NULL THEN 'recovered'
+            WHEN event->>'error' ~ '^http_[1-5][0-9]{2}$'
+              OR event->>'error' IN ('timeout','network','invalid_feed','provider_failed',
+                  'capture_failed','no_evidence','incomplete_evidence')
+            THEN event->>'error' ELSE 'provider_failed' END AS status,
+       (event->>'duration_ms')::bigint AS duration_ms,
+       (event->>'retry_at')::timestamptz AS next_attempt_at
+FROM sources s CROSS JOIN LATERAL jsonb_array_elements(s.poll_health->'events') event
+WHERE s.owner_user_id IS NULL
+  AND (event->>'at')::timestamptz BETWEEN now()-interval '1 day' AND now()
+ORDER BY occurred_at DESC, source_id;
 ROLLBACK;

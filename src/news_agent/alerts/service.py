@@ -809,6 +809,8 @@ class MarketAlertService:
 
     @staticmethod
     def _source_healthy(source: Source, now: datetime) -> bool:
+        if (getattr(source, "poll_health", None) or {}).get("error"):
+            return False
         config = getattr(source, "config", None) or {}
         fast_success = config.get("alert_last_success_at")
         if fast_success is not None:

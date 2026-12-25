@@ -7,13 +7,15 @@ import json
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.error import HTTPError
+from time import perf_counter
 from urllib.request import build_opener
 
 import feedparser
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
+from news_agent.ingestion.errors import error_code, retry_after
+from news_agent.ingestion.polling import poll_paused, record_poll
 from news_agent.storage.database import create_session_factory
 from news_agent.storage.models import Source
 from news_agent.v2.capture import _lock, capture_item, source_identity
@@ -132,20 +134,28 @@ async def collect_headlines(factory, *, now: datetime | None = None) -> dict:
         if source is None or not valid_source(source):
             return {"source_unavailable": 1, "failed": 1}
         next_poll = timestamp(state.get("next_poll_at"))
-        if next_poll and next_poll > now:
+        if (next_poll and next_poll > now) or poll_paused(source, now):
             return {"waiting": 1, "configured_members": len(scope.members), "failed": 0}
         state["next_poll_at"] = (now + timedelta(minutes=15)).isoformat()
         source.last_fetched_at = now
+        started = perf_counter()
         try:
             stamp, entries = await asyncio.to_thread(fetch_headlines)
             observed = injected_now or datetime.now(UTC)
             if not timedelta(0) <= observed - stamp <= timedelta(minutes=30):
                 raise ValueError("Stale or future feed time")
         except (OSError, ValueError, TypeError, OverflowError) as exc:
-            if isinstance(exc, HTTPError) and exc.code in (401, 403, 429):
-                hours = 1 if exc.code == 429 else 24
-                state["next_poll_at"] = (now + timedelta(hours=hours)).isoformat()
-            source.last_error = type(exc).__name__
+            observed = injected_now or datetime.now(UTC)
+            code = error_code(exc)
+            source.last_error = code
+            minimum = {"http_401": 1440, "http_403": 1440, "http_429": 60}.get(code, 15)
+            record_poll(
+                source, "discovery", observed, duration_ms=int((perf_counter() - started) * 1000),
+                error=code, retry_at=max(
+                    observed + timedelta(minutes=minimum), retry_after(exc, observed) or observed,
+                ),
+            )
+            state["next_poll_at"] = source.poll_health["retry_at"]
             cursor.cursor = state
             return {"failed": 1, "configured_members": len(scope.members)}
         prior_stamp = timestamp(state.get("latest_feed_time"))
@@ -202,6 +212,9 @@ async def collect_headlines(factory, *, now: datetime | None = None) -> dict:
             )
             saved += 1
         source.last_success_at, source.last_error = observed, None
+        record_poll(
+            source, "discovery", observed, duration_ms=int((perf_counter() - started) * 1000)
+        )
         state["latest_feed_time"] = stamp.isoformat()
         cursor.cursor = state
         return {

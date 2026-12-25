@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from urllib.error import HTTPError
 from uuid import uuid4
 
 import pytest
@@ -124,8 +125,26 @@ async def test_skipped_dated_release_blocks_coverage_until_clean_poll(
         counts = await issuer_feeds.collect_issuer_feeds(session, tickers=["AMD"], now=retry)
         assert counts["AMD"]["observations_processed"] == 2
         assert counts["AMD"]["missed_releases"] == 0 and not source.last_error
+        assert [event["error"] for event in source.poll_health["events"]] == [
+            "incomplete_evidence", None,
+        ]
         assert covered_issuers([source], [member], retry, now) == {issuer}
         assert await session.get(SourceCursor, watermark)
+
+        def throttle(client, target, limit):
+            if target == url:
+                return feed
+            raise HTTPError(target, 429, "private detail", {"Retry-After": "3600"}, None)
+
+        monkeypatch.setattr(issuer_feeds, "_fetch", throttle)
+        counts = await issuer_feeds.collect_issuer_feeds(session, tickers=["AMD"], now=retry)
+        assert counts["AMD"]["page_errors"] == 1
+        assert source.poll_health["error"] == "http_429"
+        assert "private" not in str(source.poll_health)
+        result = await issuer_feeds.collect_issuer_feeds(
+            session, tickers=["AMD"], now=retry + timedelta(minutes=30)
+        )
+        assert result["AMD"] == {"waiting": 1}
 
 
 @pytest.mark.asyncio

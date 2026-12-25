@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.agent.router import skills_response
 from news_agent.app.state import AgentResult, SupervisorState
+from news_agent.ingestion.polling import poll_interrupted
 from news_agent.ingestion.providers import IngestProviderRegistry
 from news_agent.memory.consolidation import MemoryConsolidationService
 from news_agent.memory.short_term import render_messages
@@ -578,7 +579,7 @@ def _source_details(sources: list[Source]) -> tuple[str, ...]:
         return ()
     provider_counts = Counter(source.provider for source in sources)
     category_counts = Counter(source.category for source in sources)
-    unhealthy_count = sum(1 for source in sources if source.last_error)
+    unhealthy_count = sum(poll_interrupted(source) for source in sources)
     details = [
         _format_counter(provider_counts, "providers"),
         _format_counter(category_counts, "categories"),
