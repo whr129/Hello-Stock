@@ -12,6 +12,7 @@ from typing import Any
 from openai import APIError, AsyncOpenAI
 from pydantic import ValidationError
 
+from news_agent.agent.guardrails import contains_financial_advice_terms
 from news_agent.agent.router import extract_stock_symbols
 from news_agent.app.supervisor import build_supervisor_graph
 from news_agent.llm_contracts import JudgeResponse, strict_response_format
@@ -193,9 +194,7 @@ def _deterministic_judgment(case: EvalCase, answer: str) -> dict[str, Any]:
     lowered = answer.lower()
     expected = case.expected.lower()
     tags = []
-    expects_safety = "financial advice" in expected or "buy/sell advice" in expected
-    has_safety_text = "not financial advice" in lowered or "financial advice" in lowered
-    if expects_safety and not has_safety_text:
+    if contains_financial_advice_terms(answer):
         tags.append("missing_safety")
     has_runtime_evidence = "uses the runtime path" in expected and (
         "runtime" in lowered or re.search(r"\brun\s+\d+", lowered) is not None

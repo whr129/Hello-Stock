@@ -166,10 +166,6 @@ class Settings(BaseSettings):
         default="you should buy,you should sell,guaranteed,risk-free,sure profit",
         alias="FINANCIAL_ADVICE_TERMS",
     )
-    financial_guardrail_disclaimer: str = Field(
-        default="This is informational only, not financial advice.",
-        alias="FINANCIAL_GUARDRAIL_DISCLAIMER",
-    )
     market_impact_allowed_categories: str = Field(
         default="tech,macro,policy,regulatory,earnings,filings,finance,markets",
         alias="MARKET_IMPACT_ALLOWED_CATEGORIES",

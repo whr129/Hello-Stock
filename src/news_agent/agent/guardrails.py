@@ -1,19 +1,17 @@
 from news_agent.settings import get_settings
 
 
-def enforce_financial_guardrails(text: str) -> str:
-    settings = get_settings()
-    financial_advice_terms = [
-        term.strip().lower() for term in settings.financial_advice_terms.split(",") if term.strip()
-    ]
+def contains_financial_advice_terms(text: str) -> bool:
     lowered = text.lower()
-    if any(term in lowered for term in financial_advice_terms):
+    terms = get_settings().financial_advice_terms.split(",")
+    return any(term.strip().lower() in lowered for term in terms if term.strip())
+
+
+def enforce_financial_guardrails(text: str) -> str:
+    if contains_financial_advice_terms(text):
         return (
             "I cannot provide buy/sell recommendations. I can summarize facts, price movement, "
             "news context, and technical indicators for informational use."
         )
 
-    disclaimer = settings.financial_guardrail_disclaimer
-    if "financial advice" not in lowered:
-        return f"{text}\n\n{disclaimer}"
     return text

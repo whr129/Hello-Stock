@@ -26,4 +26,10 @@ Older signal evidence can contain only article/summary IDs and text. Retrieval p
 news-agent-backfill-evidence --limit 500
 ```
 
-This updates stored evidence; it cannot recover links that are absent from the underlying articles. All research answers retain the informational-only financial caveat.
+This updates stored evidence. It cannot recover links that are absent from the underlying articles.
+
+## Reply safety
+
+The chat guardrail passes factual answers through unchanged and blocks configured
+buy/sell recommendations and guarantees. The offline evaluator checks the same
+terms. A disclaimer cannot make a prohibited recommendation pass.
