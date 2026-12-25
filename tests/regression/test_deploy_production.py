@@ -39,7 +39,7 @@ case "$*" in
   *'pg_restore '*)
     grep -q testdump || exit 4
     if [[ $mode == backup ]]; then exit 23; fi;;
-  *'SELECT version_num'*) echo 0007;;
+  *'SELECT version_num'*) echo "${FAKE_SCHEMA:-0007}";;
   *'SELECT COALESCE(MAX(id)'*) echo 12;;
   *'id > 12'*)
     if [[ $mode == stalled ]]; then echo f; else echo t; fi;;
@@ -193,3 +193,13 @@ def test_failed_mcp_start_stops_the_full_release(deployment, monkeypatch):
     assert (deployment / "commands").read_text().count(
         "--force-recreate bot scheduler research-mcp"
     ) == 2
+
+
+def test_rollback_rejects_writer_from_before_source_migration(deployment, monkeypatch):
+    assert run(deployment).returncode == 0
+    bundle, = (deployment / "news-agent/releases").glob("release.*")
+    monkeypatch.setenv("EXPECTED_SCHEMA", "0010_source_articles")
+    monkeypatch.setenv("FAKE_SCHEMA", "0010_source_articles")
+    result = run(deployment, "rollback", bundle.name)
+    assert result.returncode and "older writers" in result.stderr
+    assert (deployment / "active").exists()

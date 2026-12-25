@@ -93,9 +93,14 @@ reservation conservatively. These limits exclude research calls and other provid
 
 ## Enable delivery or roll back
 
-Set `MARKET_ALERT_CHAT_ID` to the intended chat and confirm the bot has access.
-With a zero override, the scheduler uses `DAILY_RESEARCH_REPORT_CHAT_ID` and then
-the latest known user chat if both are zero. See [daily report settings](../../README.md#daily-research-report).
+Set `MARKET_ALERT_CHAT_ID` to a positive private chat ID and confirm bot access.
+Zero reuses a positive `DAILY_RESEARCH_REPORT_CHAT_ID`. Negative targets and missing
+destinations disable sending. Conversation history never selects a recipient.
+
+A correction replaces an older pending or retryable, definitely unsent revision
+under the same recipient lock. Confirmed, uncertain and partially sent messages
+retain their cooldown and reconciliation rules. Each sequential assessment gets
+its own lease clock. The evidence cutoff stays fixed for the batch.
 
 Review recent decisions in shadow mode. Set `MARKET_ALERT_SHADOW_MODE=false` and
 restart the scheduler to enable immediate delivery. Verify a **fresh event**. Enabling

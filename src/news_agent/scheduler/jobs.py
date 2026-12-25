@@ -137,7 +137,11 @@ async def _collect_issuers(factory: async_sessionmaker) -> dict[str, int]:
             result = await collect_issuer_feeds(session, tickers=[ticker], limit=3)
         counts = result[ticker]
         processed += counts.get("observations_processed", 0)
-        if not counts.get("observations_processed") or counts.get("page_errors"):
+        if (
+            not counts.get("observations_processed")
+            or counts.get("page_errors")
+            or counts.get("missed_releases")
+        ):
             failed += 1
     return {"sources": len(ISSUER_FEEDS), "observations_processed": processed, "failed": failed}
 

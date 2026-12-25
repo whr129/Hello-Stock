@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from telegram.error import BadRequest
 
 from news_agent.research import service as research_service
 from news_agent.research.schemas import CandidateExplanation
@@ -45,14 +46,17 @@ def delivery(monkeypatch):
         update_metadata=AsyncMock(side_effect=update),
         finish=AsyncMock(side_effect=finish),
     )
-    conversations = Mock(latest_user_chat_id=AsyncMock(return_value=123))
+
     bot = AsyncMock()
     bot.__aenter__.return_value = bot
     bot_factory = Mock(return_value=bot)
     monkeypatch.setattr(reports, "RuntimeRunRepository", lambda _: repository)
-    monkeypatch.setattr(reports, "ConversationEventRepository", lambda _: conversations)
+    bot.send_message.return_value = SimpleNamespace(message_id=123)
     monkeypatch.setattr(reports, "Bot", bot_factory)
-    settings = Settings(_env_file=None, telegram_bot_token="123:fake")
+    settings = Settings(
+        _env_file=None, telegram_bot_token="123:fake",
+        daily_research_report_enabled=True, daily_research_report_chat_id=123,
+    )
     factory = Mock(return_value=session)
 
     def new_service():
@@ -61,7 +65,7 @@ def delivery(monkeypatch):
         return service
 
     return SimpleNamespace(
-        runs=runs, repository=repository, conversations=conversations, bot=bot,
+        runs=runs, repository=repository, bot=bot,
         bot_factory=bot_factory, settings=settings, factory=factory, session=session,
         new_service=new_service,
     )
@@ -93,7 +97,7 @@ async def test_daily_report_skips_without_delivery_prerequisites(delivery, reaso
     elif reason == "no_token":
         delivery.settings.telegram_bot_token = ""
     elif reason == "no_chat":
-        delivery.conversations.latest_user_chat_id.return_value = None
+        delivery.settings.daily_research_report_chat_id = 0
     else:
         delivery.repository.lock_daily_research_report.return_value = False
     await delivery.new_service().deliver_if_due(NOW)
@@ -107,13 +111,12 @@ async def test_daily_report_skips_without_delivery_prerequisites(delivery, reaso
 
 @pytest.mark.asyncio
 async def test_daily_report_configured_chat_and_durable_once_per_day(delivery):
-    delivery.settings.daily_research_report_chat_id = -987
+    delivery.settings.daily_research_report_chat_id = 987
     await delivery.new_service().deliver_if_due(NOW)
     await delivery.new_service().deliver_if_due(NOW + timedelta(minutes=10))
     delivery.bot.send_message.assert_awaited_once_with(
-        chat_id=-987, text="Daily research report",
+        chat_id=987, text="Daily research report",
     )
-    delivery.conversations.latest_user_chat_id.assert_not_awaited()
     run = delivery.runs["2026-09-20"]
     assert run.status == "completed"
     assert run.run_metadata["delivery_status"] == "delivered"
@@ -133,7 +136,7 @@ async def test_fall_dst_repeated_hour_does_not_duplicate_report(delivery):
 @pytest.mark.asyncio
 async def test_daily_report_retries_with_backoff_and_stops_at_limit(delivery):
     delivery.settings.daily_research_report_max_attempts = 2
-    delivery.bot.send_message.side_effect = RuntimeError("temporary failure")
+    delivery.bot.send_message.side_effect = BadRequest("temporary failure")
     await delivery.new_service().deliver_if_due(NOW)
     run = delivery.runs["2026-09-20"]
     assert run.status == "failed"
@@ -153,7 +156,7 @@ async def test_daily_report_resumes_partial_chunks_without_rebuilding(delivery, 
     from types import SimpleNamespace
 
     delivery.bot.send_message.side_effect = [
-        SimpleNamespace(message_id=1), RuntimeError("retry"),
+        SimpleNamespace(message_id=1), BadRequest("retry"),
         SimpleNamespace(message_id=3), SimpleNamespace(message_id=4),
     ]
     await delivery.new_service().deliver_if_due(NOW)
@@ -247,10 +250,10 @@ async def test_daily_report_preserves_financial_guardrails(delivery, monkeypatch
 
 
 async def test_v2_private_chunks_and_uncertain_send_do_not_replay(delivery):
+    delivery.settings.daily_research_report_chat_id = 0
     delivery.settings.v2_reports_enabled = True
     service = delivery.new_service()
     await service.deliver_if_due(NOW)
-    delivery.conversations.latest_user_chat_id.assert_not_awaited()
     delivery.bot.send_message.assert_not_awaited()
     delivery.settings.daily_research_report_chat_id = 42
     service._build_v2_report = AsyncMock(return_value={
@@ -268,3 +271,36 @@ async def test_v2_private_chunks_and_uncertain_send_do_not_replay(delivery):
     assert saved["message_ids"] == [41]
     assert saved["chunks_sent"] == 1
     service._build_v2_report.assert_awaited_once()
+
+
+@pytest.mark.parametrize("v2", [False, True])
+@pytest.mark.parametrize("destination", [0, -456])
+async def test_never_infer_report_target_from_history(delivery, v2, destination, monkeypatch):
+    monkeypatch.delenv("DAILY_RESEARCH_REPORT_ENABLED", raising=False)
+    assert not Settings(_env_file=None).daily_research_report_enabled
+    delivery.settings.v2_reports_enabled = v2
+    delivery.settings.daily_research_report_chat_id = destination
+    service = delivery.new_service()
+    await service.deliver_if_due(NOW)
+    service._build_report.assert_not_awaited()
+    delivery.factory.assert_not_called()
+    delivery.bot_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("reason", ["recipient", "renderer", "ambiguous", "missing_receipt"])
+async def test_fail_closed_on_changed_recipient_or_uncertain_legacy_send(delivery, reason):
+    if reason == "missing_receipt":
+        delivery.bot.send_message.return_value = None
+    else:
+        delivery.bot.send_message.side_effect = (
+            TimeoutError() if reason == "ambiguous" else BadRequest("rejected")
+        )
+    await delivery.new_service().deliver_if_due(NOW)
+    if reason == "recipient":
+        delivery.settings.daily_research_report_chat_id = 555
+    elif reason == "renderer":
+        delivery.settings.v2_reports_enabled = True
+    else:
+        assert delivery.runs["2026-09-20"].run_metadata["delivery_status"] == "unknown"
+    await delivery.new_service().deliver_if_due(NOW + timedelta(minutes=10))
+    delivery.bot.send_message.assert_awaited_once()

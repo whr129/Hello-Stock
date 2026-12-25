@@ -1,8 +1,12 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
 import pytest
 
 from news_agent.app.supervisor import SupervisorNodes, build_supervisor_graph
+from news_agent.bot.handlers import TELEGRAM_SAFE_MESSAGE_LIMIT
+from news_agent.domains.news.subagent import NewsSubagent
 from news_agent.harness import HarnessRequest
 from news_agent.harness.service import StockNewsHarness
 from news_agent.settings import Settings
@@ -50,6 +54,27 @@ async def test_real_graph_commands_keep_routing_and_owner_at_harness_boundary(mo
     alerts.assert_awaited_once_with(limit=10)
     forget.assert_not_awaited()
     nodes.main_agent.run.assert_not_awaited()
+
+
+async def test_memory_preview_limits_long_text_but_keeps_every_returned_id(monkeypatch):
+    settings = Settings(_env_file=None, openai_api_key="", telegram_bot_token="")
+    agent = NewsSubagent(MagicMock(return_value=AsyncMock()), settings)
+    memories = [
+        SimpleNamespace(public_id=uuid4(), category="x" * 64, memory_text="y" * 4000)
+        for _ in range(20)
+    ]
+    monkeypatch.setattr(
+        "news_agent.storage.repositories.MemoryRepository.list_for_user",
+        AsyncMock(return_value=memories),
+    )
+    result = await agent.run({
+        "command": "/memory",
+        "route": {"capabilities": ["memory_admin"]},
+        "user_context": {"user_id": 73},
+        "messages": [SimpleNamespace(type="human", content="z" * 4000)] * 8,
+    })
+    assert len(result["response"]) <= TELEGRAM_SAFE_MESSAGE_LIMIT
+    assert all(str(memory.public_id) in result["response"] for memory in memories)
 
 
 @pytest.mark.asyncio

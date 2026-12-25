@@ -191,3 +191,50 @@ def test_shadow_rules_and_verified_feedback_stay_private_and_do_not_promote():
     assert result["post_launch"]["rejected_feedback"] == 1
     assert result["pilot"]["useful_fraction_of_responses"] is None
     assert result["pilot"]["response_rate"] == 0
+
+
+def test_withdrawn_revision_survives_replay():
+    data = dataset()
+    data["events"][1]["status"] = "withdrawn"
+    data["cutoffs"].append("2026-01-03T01:00:00Z")
+    last = replay(data)["days"][-1]
+    assert last["corrections"] and not last["rankings"]["recorded_materiality"]["items"]
+
+
+def test_critical_labels_apply_only_to_the_reviewed_day():
+    data = dataset()
+    data["labels"] = [{"event_key": "unrelated", "critical": True}]
+    stats = replay(data)["paired_summary"]["strategies"]["recorded_materiality"]
+    assert (stats["critical_labeled_days"], stats["critical_misses"]) == (0, None)
+
+
+def test_later_assessment_is_visible_in_next_rolling_snapshot():
+    data = dataset()
+    data["cutoffs"] = ["2026-01-01T20:00:00Z", "2026-01-01T20:15:00Z"]
+    data["assessments"][0]["assessed_at"] = "2026-01-01T20:01:00Z"
+    first, second = replay(data)["days"]
+    assert not first["rankings"]["recorded_materiality"]["items"]
+    assert second["cost_usd"] == 0.01
+    assert [i["score"] for i in second["rankings"]["recorded_materiality"]["items"]] == [2.5]
+
+
+def test_partial_critical_review_preserves_known_misses_and_revision_scope():
+    data = dataset()
+    data["events"].append(data["events"][0] | {"event_key": "other", "issuer_ids": []})
+    data["labels"] = [
+        {"event_key": "other", "critical": True},
+        {"event_key": "earnings", "revision": 2, "critical": False},
+        {"event_key": "earnings", "cutoff": "2026-01-02T22:00:00Z", "critical": False},
+    ]
+    day = replay(data)["days"][0]
+    assert day["critical_coverage"] == {"reviewed": 1, "expected": 2}
+    ranking = day["rankings"]["recorded_materiality"]
+    assert ranking["critical_misses"] is None
+    assert ranking["observed_critical_misses"] == ["other"]
+    data["labels"].append({"event_key": "earnings", "critical": False})
+    assert replay(data)["days"][0]["rankings"]["recorded_materiality"]["critical_misses"] == [
+        "other"
+    ]
+    data["labels"].append({"event_key": "earnings", "revision": 1, "critical": True})
+    with pytest.raises(ValueError, match="Duplicate labels"):
+        replay(data)

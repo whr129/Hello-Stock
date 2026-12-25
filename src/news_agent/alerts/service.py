@@ -227,6 +227,7 @@ class MarketAlertService:
         if (
             article.published_at is None or source.owner_user_id is not None or not source.enabled
             or (article.provider_metadata or {}).get("publication_time_recovered") is True
+            or not article.source_verified or article.source_id != source.id
         ):
             return None
         mentions = self.extractor.extract(
@@ -236,12 +237,9 @@ class MarketAlertService:
         host = (urlsplit(article.url).hostname or "").lower()
         source_host = (urlsplit(source.url).hostname or "").lower()
         config = source.config or {}
-        primary = source.trust_score >= 0.85 and (
-            host.endswith(".gov")
-            or (
-                host == source_host
-                and (config.get("primary_source") is True or source.category == "company_ir")
-            )
+        primary = source.trust_score >= 0.85 and host == source_host and (
+            host.endswith(".gov") or config.get("primary_source") is True
+            or source.category == "company_ir"
         )
         try:
             return ArticleEvidence(
@@ -277,6 +275,7 @@ class MarketAlertService:
             .where(
                 Source.owner_user_id.is_(None),
                 Source.enabled.is_(True),
+                Article.source_verified.is_(True),
                 Article.published_at >= since,
                 Article.published_at <= now,
                 Article.created_at <= now,
@@ -319,7 +318,10 @@ class MarketAlertService:
         rows = (await session.execute(
             select(Article, Source)
             .join(Source, Article.source_id == Source.id)
-            .where(Article.id.in_([int(row.article_id) for row in records]))
+            .where(
+                Article.id.in_([int(row.article_id) for row in records]),
+                Article.source_verified.is_(True),
+            )
         )).all()
         current = {
             (str(article.id), article.revision, article.url)
@@ -383,6 +385,7 @@ class MarketAlertService:
         )
 
     async def process_once(self, now: datetime | None = None) -> dict[str, int]:
+        began = time.monotonic()
         now = now or datetime.now(UTC)
         counts: Counter = Counter()
         if not self.settings.market_alerts_enabled:
@@ -478,7 +481,10 @@ class MarketAlertService:
         # Sequential network work is deliberately bounded to one: a bad key opens
         # the circuit before another paid request; sessions never span HTTP.
         for decision_id in ids:
-            outcome = await self._process_decision(decision_id, now)
+            # Advance the claim clock independently of the evidence cutoff, including
+            # time spent preparing the batch and waiting on previous provider calls.
+            claim_at = now + timedelta(seconds=time.monotonic() - began)
+            outcome = await self._process_decision(decision_id, claim_at)
             counts[outcome] += 1
             if self._auth_blocked or outcome == "billing_blocked":
                 break
@@ -549,15 +555,24 @@ class MarketAlertService:
             blocked = None
             if expired:
                 blocked = ("evidence_expired", "expired")
-            elif self.settings.market_alert_strict_sources and not await self._approved_queue(
-                session, records, now
-            ):
-                blocked = ("source_policy", "source_policy")
             elif len(json.dumps(payload["state"], ensure_ascii=False)) > 12000:
                 blocked = ("input_too_large", "input_too_large")
             elif not self.allowed or not self._has_decision_key:
                 blocked = ("capability_unavailable", "unavailable")
-            elif not await repo.reserve_budget(
+            elif self.settings.market_alert_strict_sources:
+                if not await self._approved_queue(session, records, now):
+                    blocked = ("source_policy", "source_policy")
+            else:
+                versions = await repo.verified_revisions(
+                    [int(row.article_id) for row in records if row.article_id.isdecimal()]
+                )
+                if any(
+                    not row.article_id.isdecimal()
+                    or versions.get(int(row.article_id)) != row.revision
+                    for row in records
+                ):
+                    blocked = ("superseded_evidence", "superseded_evidence")
+            if blocked is None and not await repo.reserve_budget(
                 decision_id,
                 token,
                 amount_usd=self._reservation(payload),
@@ -616,6 +631,14 @@ class MarketAlertService:
         decision = JevDecision.model_validate(response["decision"])
         async with self.factory() as session:
             await self._lock(session, f"recipient:{self.policy.chat_id}")
+            repo = self.repository_type(session)
+            current, retry_at = await repo.supersede_unsent(
+                event_id=event_id,
+                revision=payload["state"]["event_revision"],
+                destination=self.policy.chat_id,
+                kind=kind,
+            )
+            finished = now + timedelta(seconds=time.monotonic() - began)
             evidence = [ArticleEvidence.model_validate(row) for row in payload["state"]["evidence"]]
             deliveries = (
                 await session.scalars(
@@ -628,9 +651,8 @@ class MarketAlertService:
                     )
                 )
             ).all()
-            same = [
-                row.delivered_at or row.created_at for row in deliveries if row.event_id == event_id
-            ]
+            previous = [row for row in deliveries if row.event_id == event_id]
+            same = [row.delivered_at or row.created_at for row in previous]
             assessed_guard = guard_delivery(
                 decision,
                 evidence,
@@ -643,13 +665,24 @@ class MarketAlertService:
                     event_revision=payload["state"]["event_revision"],
                     delivery_history=[
                         {"revision": row.revision, "status": row.status}
-                        for row in deliveries
-                        if row.event_id == event_id
+                        for row in previous
                     ],
                 ),
             )
             shadow = self.policy.shadow_mode and decision.delivery == "immediate_alert"
             guard = DeliveryGuard(False, "shadow_mode") if shadow else assessed_guard
+            if not current:
+                guard = DeliveryGuard(False, "superseded_event")
+            elif any(
+                row.status in {"unknown", "sending"}
+                or (row.status == "failed" and row.chunks_sent > 0)
+                for row in previous
+            ):
+                guard = DeliveryGuard(False, "unresolved_delivery")
+            elif retry_at and retry_at > (guard.not_before or finished) and (
+                guard.allowed or guard.not_before
+            ):
+                guard = DeliveryGuard(False, "telegram_rate_limited", retry_at)
             expires_at = max(row.published_at for row in evidence) + timedelta(
                 minutes=self.settings.market_alert_max_age_minutes
             )
@@ -685,7 +718,7 @@ class MarketAlertService:
                     "allowed": assessed_guard.allowed,
                     "reason": assessed_guard.reason,
                 }
-            await self.repository_type(session).complete_decision(
+            await repo.complete_decision(
                 decision_id,
                 token,
                 result=audit,
@@ -902,17 +935,7 @@ class MarketAlertService:
                 ]
             )
             ids = [int(row.article_id) for row in presentation if row.article_id.isdigit()]
-            current_versions = (
-                dict(
-                    (
-                        await session.execute(
-                            select(Article.id, Article.revision).where(Article.id.in_(ids))
-                        )
-                    ).all()
-                )
-                if ids
-                else {}
-            )
+            current_versions = await self.repository_type(session).verified_revisions(ids)
             seen = set()
             for row in presentation:
                 # A retraction/uncategorized newer revision must not revive a routed old headline.

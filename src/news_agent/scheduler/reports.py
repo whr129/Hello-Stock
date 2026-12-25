@@ -4,14 +4,12 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from telegram import Bot
+from telegram.error import BadRequest, Forbidden, RetryAfter
 
 from news_agent.bot.handlers import split_telegram_message
 from news_agent.harness.contracts import HarnessRequest
 from news_agent.settings import Settings
-from news_agent.storage.repositories import (
-    ConversationEventRepository,
-    RuntimeRunRepository,
-)
+from news_agent.storage.repositories import RuntimeRunRepository
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +20,11 @@ class DailyResearchReportService:
         self.settings = settings
 
     async def deliver_if_due(self, now: datetime) -> None:
-        if not self.settings.daily_research_report_enabled or not self.settings.telegram_bot_token:
+        if (
+            not self.settings.daily_research_report_enabled
+            or not self.settings.telegram_bot_token
+            or self.settings.daily_research_report_chat_id <= 0
+        ):
             return
         if now.tzinfo is None:
             now = now.replace(tzinfo=UTC)
@@ -43,17 +45,13 @@ class DailyResearchReportService:
         async with self.session_factory() as session:
             repository = RuntimeRunRepository(session)
             run = await repository.get_daily_research_report(report_date)
-            if (
-                self.settings.v2_reports_enabled
-                and self.settings.daily_research_report_chat_id <= 0
-            ):
-                logger.warning("v2 reports require an explicit private destination")
-                return
+            chat_id = self.settings.daily_research_report_chat_id
             if run is not None:
                 metadata = dict(run.run_metadata)
-                if (metadata.get("v2_context") or self.settings.v2_reports_enabled) and (
-                    metadata.get("target_chat_id") != self.settings.daily_research_report_chat_id
-                    or not self.settings.v2_reports_enabled
+                v2 = metadata.get("v2", bool(metadata.get("v2_context")))
+                if (
+                    metadata.get("target_chat_id") != chat_id
+                    or v2 != self.settings.v2_reports_enabled
                     or metadata.get("delivery_status") == "unknown"
                 ):
                     return
@@ -67,16 +65,11 @@ class DailyResearchReportService:
                 ):
                     return
             else:
-                chat_id = self.settings.daily_research_report_chat_id or (
-                    await ConversationEventRepository(session).latest_user_chat_id()
-                )
-                if chat_id is None:
-                    logger.info("daily research report skipped: no destination chat")
-                    return
                 metadata = {
                     "report_date": report_date,
                     "timezone": self.settings.daily_research_report_timezone,
                     "target_chat_id": chat_id,
+                    "v2": self.settings.v2_reports_enabled,
                     "attempts": 0,
                     "chunks_sent": 0,
                 }
@@ -113,20 +106,22 @@ class DailyResearchReportService:
                 )
                 async with Bot(token=self.settings.telegram_bot_token) as bot:
                     for index in range(metadata["chunks_sent"], len(chunks)):
-                        if metadata.get("v2_context"):
-                            # A crash after Telegram accepts a send cannot be retried safely.
-                            metadata["delivery_status"] = "unknown"
-                            await repository.update_metadata(run_id, metadata)
-                            await session.commit()
-                        receipt = await bot.send_message(
-                            chat_id=metadata["target_chat_id"], text=chunks[index]
-                        )
+                        # Persist uncertainty before I/O, including legacy sends. Only an
+                        # explicit rejection permits retry of this chunk.
+                        metadata["delivery_status"] = "unknown"
+                        await repository.update_metadata(run_id, metadata)
+                        await session.commit()
+                        try:
+                            receipt = await bot.send_message(chat_id=chat_id, text=chunks[index])
+                        except (BadRequest, Forbidden, RetryAfter):
+                            metadata["delivery_status"] = "failed"
+                            raise
                         message_id = getattr(receipt, "message_id", None)
-                        if metadata.get("v2_context") and not isinstance(message_id, int):
+                        if type(message_id) is not int or message_id <= 0:
                             raise RuntimeError("Telegram did not confirm the message ID")
                         ids = list(metadata.get("message_ids", []))
                         ids.extend([None] * (index - len(ids)))
-                        ids.append(message_id if isinstance(message_id, int) else None)
+                        ids.append(message_id)
                         metadata.update(
                             chunks_sent=index + 1, message_ids=ids, delivery_status="sending"
                         )
@@ -135,7 +130,7 @@ class DailyResearchReportService:
             except Exception as exc:
                 await session.rollback()
                 if metadata.get("delivery_status") == "unknown":
-                    logger.error("v2 report has an unconfirmed send, reconcile run %s", run_id)
+                    logger.error("Daily report has an unconfirmed send, reconcile run %s", run_id)
                     return
                 metadata.update(delivery_status="failed", delivery_error=str(exc))
                 await repository.update_metadata(run_id, metadata)
@@ -200,6 +195,11 @@ class DailyResearchReportService:
                     baseline = await read_query(
                         session, "get_market_changes", {"run_id": pinned, "limit": 100}, now=now
                     )
-                    if not baseline.get("run_id"):
+                    displayed = previous.run_metadata["v2_context"].get("event_ids")
+                    if baseline.get("run_id") == pinned and displayed is not None:
+                        baseline["events"] = [
+                            event for event in baseline["events"] if event["event_id"] in displayed
+                        ]
+                    else:
                         baseline = None
             return render_changes(envelope, baseline=baseline)

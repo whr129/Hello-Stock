@@ -16,6 +16,14 @@ mentions from the dated active universe. Semantic similarity does not attach com
 Private sources and credential-bearing article URLs are excluded. Backfill evidence is
 marked partial and must not be used as complete historical scoring data.
 
+An Atom update timestamp is kept separately and cannot establish publication.
+A live issuer release may receive additional revisions after 72 hours. A late edit
+stays visible without becoming fresh paid evidence. Releases first seen outside the
+window remain archival. Missing page text, page errors and exhausted extraction limits
+leave issuer coverage incomplete, record the missed count and withhold the capture
+watermark. The next hourly poll retries within the same bounds. An archive audit is
+still needed if the item disappears from the feed before recovery.
+
 ## Collection and recovery
 
 Source success watermarks commit with captured observations. Failed transactions leave

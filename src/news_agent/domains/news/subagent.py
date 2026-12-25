@@ -201,7 +201,7 @@ class NewsSubagent:
                 await session.commit()
                 warning = _source_config_warning(source.provider, source.config)
                 return {
-                    "response": f"Updated source {source.id} config {key}={value}. {warning}",
+                    "response": f"Updated source {source.id} config {key}. {warning}",
                     "metadata": {"capability": "source_admin"},
                 }
 
@@ -317,14 +317,17 @@ class NewsSubagent:
                 response_parts: list[str] = []
                 messages = list(state.get("messages", []))
                 if messages:
+                    recent = render_messages(messages, limit=8)
                     response_parts.append(
-                        "Recent session memory:\n" + "\n".join(render_messages(messages, limit=8))
+                        "Recent session memory:\n"
+                        + "\n".join(_truncate(line, 84) for line in recent)
                     )
                 if memories:
                     response_parts.append(
                         "Long-term memory:\n"
                         + "\n".join(
-                            f"- {memory.public_id}: [{memory.category}] {memory.memory_text}"
+                            f"- {memory.public_id}: [{_truncate(memory.category, 16)}] "
+                            f"{_truncate(memory.memory_text, 96)}"
                             for memory in memories
                         )
                     )
@@ -489,7 +492,8 @@ async def _collect_resource_inventory(
                 _format_recent_articles(
                     await _scalars(
                         session,
-                        select(Article).order_by(Article.created_at.desc()).limit(5),
+                        select(Article).where(Article.source_verified.is_(True))
+                        .order_by(Article.created_at.desc()).limit(5),
                     )
                 ),
             ),
@@ -650,11 +654,11 @@ def _source_config_warning(provider: str, config: dict | None) -> str:
     if normalized == "newsletter":
         return "This newsletter source is feed-backed."
     if normalized == "alpha_vantage":
-        return "Set ALPHA_VANTAGE_API_KEY or config.api_key before fetching."
+        return "Set ALPHA_VANTAGE_API_KEY before fetching."
     if normalized == "finnhub":
-        return "Set FINNHUB_API_KEY or config.api_key before fetching."
+        return "Set FINNHUB_API_KEY before fetching."
     if normalized == "polygon":
-        return "Set POLYGON_API_KEY or config.api_key before fetching."
+        return "Set POLYGON_API_KEY before fetching."
     return ""
 
 

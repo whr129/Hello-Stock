@@ -1,8 +1,12 @@
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from test_v2_reads import NOW, run_fixture, session_for
 
+from news_agent.bot.handlers import TELEGRAM_SAFE_MESSAGE_LIMIT
+from news_agent.v2.reads import read_query
 from news_agent.v2.telegram import event_text, handle_v2, render_changes, source_lines
 
 
@@ -48,7 +52,45 @@ def test_render_pins_context_and_exposes_gaps_and_missing_links():
     assert "Not assessed" in result["text"]
     assert "Source link unavailable" in result["text"]
     assert result["chunks"][1]["event_ids"] == [7]
-    assert "Unchanged" in render_changes(view(), baseline=view())["text"]
+    comparison = render_changes(view(), baseline=view())["text"]
+    assert "Unchanged" in comparison and "New ·" not in comparison
+
+
+def long_report():
+    data = view()
+    event = data["events"][0]
+    data["events"] = [
+        {
+            **event,
+            "event_id": i,
+            "event_key": f"issue{i}",
+            "issuer_ids": [f"company{i}"],
+            "revision": 1,
+            "evidence": [{"title": f"Story {i}", "url": "https://example.org/" + str(i) * 1900}],
+        }
+        for i in (1, 2, 3)
+    ]
+    data["items"][0]["companies"] = [
+        {"ticker": f"T{i}", "name": f"Company {i}", "event_ids": [i]} for i in (1, 2, 3)
+    ]
+    return data
+
+
+def test_chunks_and_saved_context_only_reference_visible_claims(monkeypatch):
+    data = long_report()
+    result = render_changes(data)
+    assert [chunk["event_ids"] for chunk in result["chunks"]] == [[], [1], [2]]
+    assert result["context"]["revisions"] == {"1": 1, "2": 1}
+    assert "Story 3" not in result["text"]
+    # Force the disclaimer onto its own message without changing the two company blocks.
+    monkeypatch.setattr(
+        "news_agent.bot.handlers.TELEGRAM_SAFE_MESSAGE_LIMIT",
+        len(result["chunks"][1]["text"]),
+    )
+    chunks = render_changes(data)["chunks"]
+    assert "Informational research" in chunks[-1]["text"]
+    assert chunks[-1]["event_ids"] == []
+    assert all(len(c["text"]) <= TELEGRAM_SAFE_MESSAGE_LIMIT for c in chunks)
 
 
 def test_sources_do_not_invent_links_or_render_credentials():
@@ -89,6 +131,68 @@ async def test_disabled_and_legacy_requests_remain_on_existing_route():
     context.application.bot_data["settings"].v2_telegram_enabled = True
     update.message.text = "/sources"
     assert await handle_v2(update, context) is False
+    update.message.reply_to_message = SimpleNamespace(message_id=721)
+    assert await handle_v2(update, context) is False
+
+
+async def test_source_buttons_only_appear_on_their_own_message(monkeypatch):
+    data = long_report()
+    monkeypatch.setattr("news_agent.v2.telegram.query_view", AsyncMock(return_value=data))
+    update, context = update_context()
+    assert await handle_v2(update, context)
+    calls = update.message.reply_text.await_args_list
+    assert len(calls) == 2
+    for i, call in enumerate(calls):
+        markup = call.kwargs["reply_markup"]
+        urls = [button.url for row in markup.inline_keyboard for button in row]
+        assert urls == [data["events"][i]["evidence"][0]["url"]]
+        assert urls[0] in call.args[0]
+
+
+async def test_timeline_shows_latest_withdrawal_and_pins_older_superseded_page(monkeypatch):
+    run = run_fixture()
+    original = run.payload["events"][0]
+    run.payload["events"] = [
+        {
+            **original,
+            "event_key": f"event-{i}",
+            "event_id": i,
+            "revision": 1,
+            "known_at": (NOW - timedelta(minutes=6 - i)).isoformat(),
+        }
+        for i in range(1, 7)
+    ]
+    run.payload["events"][-1].update(
+        status="withdrawn", revision=2, event_key="event-1", materiality=None
+    )
+    session = session_for(run)
+    session.execute.return_value = [
+        SimpleNamespace(issuer_id="issuer-1", ticker="TEST", aliases=[])
+    ]
+
+    async def query(settings, factory, tool, args):
+        return await read_query(session, tool, args, now=NOW)
+
+    reader = AsyncMock(side_effect=query)
+    monkeypatch.setattr("news_agent.v2.telegram.query_view", reader)
+    update, context = update_context()
+    update.message.text = "/timeline TEST"
+    assert await handle_v2(update, context)
+    first = update.message.reply_text.await_args.args[0]
+    assert "Withdrawn · event 6" in first and "event 1 revision" not in first
+    page = f"/timeline TEST --page {run.id} 5"
+    assert page in first
+    update.message.text = page
+    assert await handle_v2(update, context)
+    second = update.message.reply_text.await_args.args[0]
+    assert "Superseded by event 6 revision 2 (withdrawn)" in second
+    assert "event 1 revision 1" in second
+    assert reader.await_args.args[3]["run_id"] == run.id
+    assert reader.await_args.args[3]["offset"] == 5
+    assert "Older events" not in second
+    update.message.text = "/timeline TEST --page 0 5"
+    assert await handle_v2(update, context)
+    assert reader.await_count == 2
 
 
 @pytest.mark.asyncio

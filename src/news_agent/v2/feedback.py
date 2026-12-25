@@ -121,15 +121,9 @@ async def handle_feedback(update, context) -> None:
         return
     if len(parts[1]) > 10 or not 0 < int(parts[1]) <= 2147483647 or parts[2] not in RATINGS:
         return
-    allowed = {
-        getattr(settings, "market_alert_chat_id", 0),
-        getattr(settings, "daily_research_report_chat_id", 0),
-    } - {0}
-    if (
-        message.chat.type != "private"
-        or message.chat.id != user.id
-        or message.chat.id not in allowed
-    ):
+    from news_agent.bot.access import private_reader
+
+    if not private_reader(settings, message.chat, user):
         return
     factory = data["session_factory"]
     async with factory() as session:

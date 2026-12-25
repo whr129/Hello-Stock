@@ -33,7 +33,8 @@ def parse_feed(url: str, timeout_seconds: int = 15) -> list[FeedArticle]:
     feed = feedparser.parse(payload)
     articles: list[FeedArticle] = []
     for entry in feed.entries:
-        parsed = entry.get("published_parsed") or entry.get("updated_parsed")
+        # Keep edits in raw_payload for capture. An update cannot establish publication.
+        parsed = entry.get("published_parsed")
         try:
             published_at = datetime.fromtimestamp(timegm(parsed), UTC) if parsed else None
         except (ValueError, TypeError, OverflowError):

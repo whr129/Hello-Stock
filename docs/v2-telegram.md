@@ -1,14 +1,19 @@
 # V2 Telegram cutover
 
 `V2_TELEGRAM_ENABLED` and `V2_REPORTS_ENABLED` default off. Interactive v2 reads
-require the configured private daily-report or alert chat and a matching Telegram
-user ID. With both switches enabled, `/research`, `/candidates` and
+require a matching private user ID configured as `TELEGRAM_OWNER_USER_ID` or a
+positive report or alert destination. Only the owner can invoke the supervisor.
+The owner defaults to zero and must be configured for administration or general chat.
+Memory listings and administrative replies are excluded from new conversational
+context. Forgetting a saved fact preserves independently authored conversation history. With both switches enabled, `/research`, `/candidates` and
 `/researchstatus` read completed changes. `/signals MU` and `/research MU`
 read the same stored timeline as `/timeline MU`. Administrative commands and
 general conversation keep their own routes.
 
 - `/changes` renders industry → company → attributed event from a completed run.
-- `/timeline MU NVDA` accepts up to three tickers and pins one run for the response.
+- `/timeline MU NVDA` shows the latest page for up to three tickers. Follow the
+  printed `/timeline MU --page RUN_ID OFFSET` to see older events on that run.
+  API and MCP callers can set `newest_first=true`. Their default remains chronological.
 - `/themes` requires discovery publish mode and only returns published snapshots.
 - Reply to a confirmed original report or alert with “source?”, “why MU?” or
   “what changed?” to inspect its saved evidence. Multi-event chunks require a ticker.
@@ -34,7 +39,11 @@ Validation covers disabled routing, private-chat authorization, publication gati
 pinned rendering, corrections, missing source links and legacy delivery behavior.
 Live Telegram, model quality and production deployment are separate operator checks.
 
-A v2 report requires a positive configured private chat ID. It never chooses a
+Every daily report requires a positive configured private chat ID and explicit opt-in.
+Changed recipients or renderers cannot inherit a pending send. Renderer `industry-v2.1`
+starts a new baseline. Comparison uses only the prior delivered event IDs.
+Cleanup retains unresolved `sending` and `unknown` daily runs.
+A V2 report uses the same destination rules. It never chooses a
 destination from recent conversations. Reports save per-chunk event IDs and the
 exact revision, ticker mapping and run ID. Follow-ups use that recorded version.
 The optional comparison reads the latest completed run separately.

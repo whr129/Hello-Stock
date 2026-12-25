@@ -52,7 +52,10 @@ flowchart LR
 | Completed research | `projection_runs`, `run_items` |
 
 Migration `0008_versioned_research` adds these tables. Migration `0009_alert_feedback`
-adds private feedback. Shared source, article, alert and memory tables remain in use.
+adds private feedback. Migration `0010_source_articles` scopes article URLs to a source
+and marks legacy rows unverified. Re-poll the configured sources before evaluating
+coverage. Old snapshots remain historical artifacts and may need independent review.
+See the [upgrade and rollback limits](ci-cd.md#failure-and-application-only-rollback).
 The application preserves revisions and completed snapshots. SQL constraints enforce
 identity and references; the privileged application role can still modify records.
 MCP uses a separate read-only role.

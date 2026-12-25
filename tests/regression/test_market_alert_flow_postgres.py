@@ -16,10 +16,11 @@ from news_agent.alerts.decision import JevDecision, JevError, JevUsage
 from news_agent.alerts.delivery import MarketAlertDispatcher
 from news_agent.alerts.openai_decision import OPENAI_DECISION_PROMPT_VERSION
 from news_agent.alerts.service import MarketAlertService
-from news_agent.alerts.storage import MarketAlertDecision, MarketAlertDelivery
+from news_agent.alerts.storage import AlertRepository, MarketAlertDecision, MarketAlertDelivery
 from news_agent.ingestion.providers import NormalizedIngestItem
 from news_agent.settings import Settings
-from news_agent.storage.models import Article, Source
+from news_agent.storage.models import Article, Source, User
+from news_agent.storage.repositories import ArticleRepository
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL alerts test URL required")
 
@@ -154,6 +155,95 @@ async def test_fresh_ingestion_decision_delivery_daily_context_and_poll_dedup(fl
         assert deliveries[0].status == "delivered"
 
 
+@pytest.mark.parametrize("private_first", [False, True])
+async def test_same_url_keeps_private_and_issuer_evidence_separate(flow, private_first):
+    async with flow.sessions() as session:
+        user = User(telegram_user_id=uuid4().int % 10**12)
+        session.add(user)
+        await session.flush()
+        private = Source(
+            name="Personal feed", url="https://example.org/" + uuid4().hex,
+            external_account="personal", owner_user_id=user.id,
+        )
+        session.add(private)
+        await session.flush()
+        issuer = await session.scalar(select(Source).where(Source.url == flow.url))
+        public_record = dict(
+            source_id=issuer.id, title="Nvidia earnings", content_hash="public",
+            published_at=flow.now, extracted_text="Synthetic issuer statement",
+            provider_metadata={"provider_key": "issuer-entry"},
+        )
+        private_record = dict(
+            source_id=private.id, title="Private note on NVDA", content_hash="private",
+            published_at=None, extracted_text="Synthetic private commentary",
+            provider_metadata={"provider_key": "personal-entry", "personal": True},
+        )
+        url = flow.url + "/shared"
+        repo = ArticleRepository(session)
+        records = [private_record, public_record]
+        if not private_first:
+            records.reverse()
+        for values in records:
+            _, created = await repo.upsert_article(url=url, category="markets", **values)
+            assert created
+        rows = {
+            a.source_id: a for a in await session.scalars(select(Article).where(Article.url == url))
+        }
+        assert set(rows) == {issuer.id, private.id}
+        assert rows[private.id].published_at is None
+        assert rows[issuer.id].provider_metadata == public_record["provider_metadata"]
+        correction = {**private_record, "published_at": flow.now, "title": "New personal note"}
+        revised, _ = await repo.upsert_article(url=url, category="markets", **correction)
+        assert revised.id == rows[private.id].id and revised.revision == 2
+        assert rows[issuer.id].revision == 1
+        items = await flow.service._articles(
+            session, since=flow.now - timedelta(minutes=30), now=datetime.now(UTC)
+        )
+        (item,) = (row for row in items if row.url == url)
+        assert item.text == public_record["extracted_text"]
+        assert item.primary_source and item.trust_score == issuer.trust_score
+
+
+async def test_legacy_evidence_needs_a_fresh_single_source_observation(flow):
+    await flow.service.process_once()
+    async with flow.sessions.begin() as session:
+        item = await session.scalar(select(Article).where(Article.url == flow.url + "/story"))
+        item.source_verified = False
+        item.author = "Unverified"
+        item.provider_metadata = {"provider_key": "unknown", "private": True}
+    assert await flow.dispatcher.dispatch_once() == 0
+    assert flow.url not in await flow.service.report_context(datetime.now(UTC))
+    async with flow.sessions() as session:
+        assert not await flow.service._articles(session, since=flow.now, now=datetime.now(UTC))
+        from news_agent.storage.repositories import MarketMentionRepository
+
+        articles = ArticleRepository(session)
+        assert item.id not in {a.id for a in await articles.list_without_embeddings(limit=500)}
+        assert item.id not in {a.id for a in await articles.list_without_summaries(limit=500)}
+        rows = await MarketMentionRepository(session).list_articles_for_extraction(limit=500)
+        assert item.id not in {a.id for a, _ in rows}
+        refreshed, changed = await articles.upsert_article(
+            source_id=item.source_id, url=item.url, category=item.category,
+            title=item.title, content_hash=item.content_hash,
+        )
+        assert changed and refreshed.source_verified and refreshed.revision == 2
+        assert refreshed.author is refreshed.extracted_text is refreshed.published_at is None
+        assert not refreshed.provider_metadata and not refreshed.related_tickers
+
+
+async def test_queued_evidence_is_rechecked_before_spending(flow):
+    flow.client.assess.side_effect = JevError("temporarily_unavailable", retryable=True)
+    await flow.service.process_once()
+    async with flow.sessions.begin() as session:
+        source = await session.scalar(select(Source).where(Source.url == flow.url))
+        source.enabled = False
+        decision = await session.scalar(select(MarketAlertDecision))
+        decision.next_attempt_at = None
+    assert (await flow.service.process_once())["superseded_evidence"] == 1
+    assert flow.client.assess.await_count == 1
+    assert await flow.dispatcher.dispatch_once() == 0
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("shadow", [True, False])
 async def test_openai_decision_respects_shadow_mode_and_survives_outbox_recheck(flow, shadow):
@@ -285,8 +375,6 @@ async def test_existing_daily_destination_is_used_without_alert_override(flow):
 
 @pytest.mark.asyncio
 async def test_exhausted_and_delayed_backlog_cannot_starve_new_decisions(flow):
-    from news_agent.alerts.storage import AlertRepository
-
     now = datetime.now(UTC)
     async with flow.sessions.begin() as session:
         event = await AlertRepository(session).register_event(
@@ -385,13 +473,75 @@ async def test_report_context_keeps_routed_events_and_latest_distinct_sentiment_
     assert context.count("NVDA synthetic/test") == 1
 
 
-@pytest.mark.asyncio
-async def test_same_url_content_correction_reaches_jev_and_bypasses_only_event_cooldown(flow):
+async def test_slow_batch_claims_stay_fresh_during_concurrent_recovery(flow, monkeypatch):
+    from news_agent.alerts import service
+    from news_agent.alerts.evidence import ArticleEvidence
+
+    start = datetime.now(UTC)
+    elapsed = 0
+    remaining = []
+    original_claim = AlertRepository.claim_decision
+
+    async def measure_claim(repo, *args, **kwargs):
+        row = await original_claim(repo, *args, **kwargs)
+        if row:
+            clock = start + timedelta(seconds=elapsed)
+            remaining.append((row.lease_expires_at - clock).total_seconds())
+        return row
+
+    async def prepare_batch(db, event, now):
+        repo = AlertRepository(db)
+        state = flow.service._state([ArticleEvidence.model_validate(event.evidence[0])])
+        for i in range(26):
+            await repo.prepare_decision(
+                event.id, input_digest=f"batch-{i}", kind="shock",
+                model_revision=flow.service.revision,
+                input_payload={"state": state, "tickers": ["NVDA"]}, now=now,
+            )
+
+    async def assess(*args, **kwargs):
+        nonlocal elapsed
+        elapsed += 5
+        async with flow.sessions.begin() as db:
+            counts = await AlertRepository(db).recover_expired(
+                now=start + timedelta(seconds=elapsed)
+            )
+            assert counts["decisions"] == 0
+        return flow.judgment.model_copy(update={"delivery": "ignore"})
+
+    monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    monkeypatch.setattr(flow.service, "_prepare_event_decision", prepare_batch)
+    monkeypatch.setattr(AlertRepository, "claim_decision", measure_claim)
+    flow.client.assess.side_effect = assess
+    assert (await flow.service.process_once(now=start))["ignore"] == 26
+    assert remaining == [flow.settings.market_alert_lease_seconds] * 26
+    async with flow.sessions() as db:
+        completed = await db.scalars(select(MarketAlertDecision.completed_at))
+        assert max(completed) == start + timedelta(seconds=130)
+
+
+@pytest.mark.parametrize(
+    "prior", ["pending", "delivered", "retry", "unknown", "sending", "partial"]
+)
+async def test_same_url_content_correction_respects_prior_delivery_state(flow, prior):
     from news_agent.alerts.storage import MarketAlertEvent
-    from news_agent.storage.repositories import ArticleRepository
 
     await flow.service.process_once()
-    assert await flow.dispatcher.dispatch_once() == 1
+    if prior == "delivered":
+        assert await flow.dispatcher.dispatch_once() == 1
+    elif prior != "pending":
+        async with flow.sessions.begin() as session:
+            delivery = await session.scalar(select(MarketAlertDelivery))
+            delivery.status = "failed" if prior in {"partial", "retry"} else prior
+            delivery.attempts = 1
+            if prior == "partial":
+                delivery.chunks = ["accepted", "remaining"]
+                delivery.chunks_sent, delivery.message_ids = 1, [100]
+            if prior in {"partial", "retry"}:
+                delivery.next_attempt_at = datetime.now(UTC) + timedelta(minutes=2)
+                delivery.last_error = "telegram_rate_limited"
+            if prior == "sending":
+                delivery.lease_expires_at = datetime.now(UTC) + timedelta(minutes=2)
     restarted_at = datetime.now(UTC)
     async with flow.sessions.begin() as session:
         original = (
@@ -419,16 +569,41 @@ async def test_same_url_content_correction_reaches_jev_and_bypasses_only_event_c
     replacement = SimpleNamespace(assess=AsyncMock(return_value=flow.judgment))
     service = MarketAlertService(flow.sessions, flow.settings, replacement, started_at=restarted_at)
     outcome = await service.process_once()
-    assert outcome["queued"] == 1
     assert replacement.assess.await_count == 1
     state = replacement.assess.call_args.args[0]
     assert state["event_revision"] == 2
-    assert state["delivery_history"][0]["status"] == "delivered"
+    status = "failed" if prior in {"partial", "retry"} else prior
+    assert state["delivery_history"][0]["status"] == status
+    if prior in {"unknown", "sending", "partial"}:
+        assert "queued" not in outcome
+        assert await flow.dispatcher.dispatch_once() == 0
+        async with flow.sessions() as session:
+            saved = (await session.scalars(select(MarketAlertDelivery))).one()
+            assert saved.status == status
+            assert saved.message_ids == ([100] if prior == "partial" else [])
+            decision = await session.scalar(
+                select(MarketAlertDecision).where(MarketAlertDecision.event_revision == 2)
+            )
+            assert decision.result["guard"]["reason"] == "unresolved_delivery"
+        return
+    assert outcome["queued"] == 1
+    if prior != "delivered":
+        async with flow.sessions.begin() as session:
+            original, correction = (
+                await session.scalars(select(MarketAlertDelivery).order_by(MarketAlertDelivery.id))
+            ).all()
+            assert original.status == "expired" and original.last_error == "superseded_event"
+            assert correction.revision == 2 and correction.status == "pending"
+            if prior == "retry":
+                assert correction.next_attempt_at == delivery.next_attempt_at
+                assert await flow.dispatcher.dispatch_once() == 0
+                correction.next_attempt_at = None
     assert await flow.dispatcher.dispatch_once() == 1
-    assert len(flow.sent) == 2
+    assert await flow.dispatcher.dispatch_once() == 0
+    assert len(flow.sent) == (2 if prior == "delivered" else 1)
     corrected_title = "Correction: Nvidia cuts annual revenue guidance by 80% after factory closure"
-    assert corrected_title in flow.sent[1]["text"]
-    assert old_title not in flow.sent[1]["text"]
+    assert corrected_title in flow.sent[-1]["text"]
+    assert old_title not in flow.sent[-1]["text"]
     assert len(state["evidence"]) == 1 and state["evidence"][0]["revision"] == 2
     context = await service.report_context(datetime.now(UTC))
     assert corrected_title in context and old_title not in context
@@ -440,7 +615,9 @@ async def test_same_url_content_correction_reaches_jev_and_bypasses_only_event_c
         assert {item["revision"] for item in events[0].evidence} == {1, 2}
         decisions = (await session.scalars(select(MarketAlertDecision))).all()
         assert len(decisions) == 2
-        assert all(item.result["guard"]["reason"] == "allowed" for item in decisions)
+        assert {item.result["guard"]["reason"] for item in decisions} == (
+            {"allowed", "telegram_rate_limited"} if prior == "retry" else {"allowed"}
+        )
 
 
 @pytest.mark.asyncio
@@ -467,7 +644,6 @@ async def test_ignored_fabricated_negative_tone_stays_audited_but_not_in_aggrega
 @pytest.mark.asyncio
 async def test_queued_original_expires_after_same_url_retraction_ignored_by_jev(flow):
     from news_agent.alerts.storage import MarketAlertEvent
-    from news_agent.storage.repositories import ArticleRepository
 
     await flow.service.process_once()
     assert not flow.sent

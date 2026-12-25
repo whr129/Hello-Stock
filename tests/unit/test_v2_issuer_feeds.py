@@ -105,9 +105,9 @@ def test_release_evidence_skips_repeated_title_and_keeps_the_opening_list():
     page = _ReleasePage("Issuer reports results")
     page.feed(
         '<article class="full-news-article"><p><b>Issuer reports results</b></p>'
-        '<p>Issuer (NASDAQ: TEST):</p><ul><li>Revenue rose 7%.</li>'
-        '<li><b>Profit doubled.</b><script>ignored</script></li></ul>'
-        '<ul><li>Unrelated navigation</li></ul></article><footer>Outside</footer>'
+        "<p>Issuer (NASDAQ: TEST):</p><ul><li>Revenue rose 7%.</li>"
+        "<li><b>Profit doubled.</b><script>ignored</script></li></ul>"
+        "<ul><li>Unrelated navigation</li></ul></article><footer>Outside</footer>"
     )
     page.close()
     assert page.paragraph == "Issuer (NASDAQ: TEST): Revenue rose 7%. Profit doubled."
@@ -115,7 +115,7 @@ def test_release_evidence_skips_repeated_title_and_keeps_the_opening_list():
     page.feed(
         '<article class="full-news-article"><ul><li>Download PDF</li></ul>'
         '<ul class="bwlistdisc"><li>Sales rose 5%.</li><li>Outlook raised.</li></ul>'
-        '<p>Issuer (NASDAQ: TEST):</p></article>'
+        "<p>Issuer (NASDAQ: TEST):</p></article>"
     )
     assert page.paragraph == "Sales rose 5%. Outlook raised."
     page = _ReleasePage("Quarterly results")
@@ -148,7 +148,31 @@ def test_collector_bounds_page_requests_and_ignores_footer_text(monkeypatch):
     monkeypatch.setattr(issuer_feeds, "_fetch", fetch)
     result = fetch_releases("AMD", limit=2, now=NOW)
     assert result["items"] == [] and result["sampled_pages"] == 2
+    assert result["skipped"] == {"missing_text": 2, "page_limit": 3}
     assert len(requests) == 3  # One RSS request plus two bounded original-page samples.
+
+
+def test_issuer_poll_distinguishes_missed_releases_from_duplicates(monkeypatch):
+    from news_agent.v2 import issuer_feeds
+
+    rows = [entry(), entry(), entry() | {"link": URL + "2", "summary": ""}]
+    monkeypatch.setattr(
+        issuer_feeds.feedparser,
+        "parse",
+        lambda _: SimpleNamespace(bozo=False, version="rss20", entries=rows),
+    )
+
+    def fetch(client, url, limit):
+        if url == ISSUER_FEEDS["AMD"][0]:
+            return b"feed"
+        raise OSError("simulated page request failure")
+
+    monkeypatch.setattr(issuer_feeds, "_fetch", fetch)
+    result = fetch_releases("AMD", limit=3, now=NOW)
+    assert result["entries_examined"] == 3
+    assert len(result["items"]) == 1
+    assert result["page_errors"] == 1
+    assert result["skipped"] == {"duplicate": 1, "page_error": 1}
 
 
 def test_issuer_review_requires_exact_direct_owner_and_active_membership():

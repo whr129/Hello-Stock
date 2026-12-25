@@ -107,8 +107,9 @@ def build_server(reader: Reader) -> MCPServer:
         end: str | None = None,
         limit: int = 20,
         offset: int = 0,
+        newest_first: bool = False,
     ) -> dict[str, Any]:
-        """Read dated company milestones and corrections at a pinned cutoff."""
+        """Read company milestones at a pinned cutoff, chronologically unless newest_first."""
         return await call(
             "get_company_timeline", {k: v for k, v in locals().items() if k != "call"}
         )

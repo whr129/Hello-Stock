@@ -21,6 +21,7 @@ from news_agent.memory.short_term import (
     append_message,
     deserialize_state,
     expiry,
+    is_memory_command,
     serialize_state,
 )
 from news_agent.observability.runtime import (
@@ -93,20 +94,25 @@ class SupervisorNodes:
         runtime = current_runtime()
         if runtime is not None and runtime.profile.memory == "disabled":
             return {**state, "user_context": {}, "messages": []}
-        query_embedding = await self.embedding_service.embed_text(state.get("message_text", ""))
+        text = state.get("message_text", "")
+        query_embedding = (
+            None if is_memory_command(text) else await self.embedding_service.embed_text(text)
+        )
         async with self.session_factory() as session:
             user = await UserRepository(session, self.settings).get_or_create_user(
                 state["telegram_user_id"]
             )
             stored_state = await ShortTermSessionRepository(session).get_state(state["chat_id"])
             short_term_state = deserialize_state(stored_state)
-            memories = await MemoryRepository(session).semantic_search_for_user(
-                user_id=user.id,
-                query_embedding=query_embedding,
-                limit=self.settings.long_term_memory_top_k,
-            )
-            if not memories:
-                memories = await MemoryRepository(session).list_for_user(user.id)
+            memories = []
+            if query_embedding is not None:
+                memories = await MemoryRepository(session).semantic_search_for_user(
+                    user_id=user.id,
+                    query_embedding=query_embedding,
+                    limit=self.settings.long_term_memory_top_k,
+                )
+                if not memories:
+                    memories = await MemoryRepository(session).list_for_user(user.id)
             await session.commit()
 
         return {
@@ -251,7 +257,9 @@ class SupervisorNodes:
         reflection_notes = list(state.get("reflection_notes", []))
         attempts = int(state.get("reflection_attempts", 0) or 0)
 
-        if not self.settings.answer_reflection_enabled:
+        if not self.settings.answer_reflection_enabled or is_memory_command(
+            state.get("message_text", "")
+        ):
             return {
                 **state,
                 "metadata": {**metadata, "reflection_status": "disabled"},
@@ -332,6 +340,10 @@ class SupervisorNodes:
         if runtime is not None and runtime.profile.memory == "disabled":
             return {**state, "user_context": {}, "messages": []}
         text = state.get("message_text", "")
+        # Administrative replies can include a complete copy of the context.
+        # Keep them out of both the rolling session and the learning transcript.
+        if is_memory_command(text):
+            return state
         response = state.get("final_response", "")
         short_term_state = {"messages": list(state.get("messages", []))}
         append_message(

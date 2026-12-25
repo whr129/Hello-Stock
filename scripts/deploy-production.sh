@@ -167,6 +167,10 @@ postgres_id=$(container_id postgres)
 check_database
 schema=$(sql 'SELECT version_num FROM alembic_version')
 [[ "$schema" == "$EXPECTED_SCHEMA" ]] || fail "unexpected Alembic revision"
+if [[ "$action" == rollback && "$schema" == 0010_source_articles ]]; then
+  [[ -f "$candidate/schema" && "$(cat "$candidate/schema")" == "$schema" ]] ||
+    fail "older writers require URL-only uniqueness; use a compatible release or verified restore"
+fi
 if [[ "$action" == promote ]]; then
   [[ "${RELEASE_SHA:-}" =~ ^[a-f0-9]{40}$ ]] || fail "expected a release commit"
   [[ -x "$DEPLOY_DIR/verify-offsite-backup" ]] || fail "configure the verified off-host copy hook first"

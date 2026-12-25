@@ -417,6 +417,7 @@ class ArticleRepository:
         statement = (
             select(Article)
             .join(ArticleEmbedding, ArticleEmbedding.article_id == Article.id)
+            .where(Article.source_verified.is_(True))
             .order_by(ArticleEmbedding.embedding.cosine_distance(query_embedding))
             .limit(limit)
         )
@@ -443,16 +444,18 @@ class ArticleRepository:
             await self.session.execute(
                 insert(Article).values(
                     source_id=source_id, url=url, title=title, author=author,
+                    source_verified=True,
                     published_at=published_at, content_hash=content_hash, category=category,
                     extracted_text=extracted_text,
                     related_tickers=[ticker.upper() for ticker in related_tickers or []],
                     provider_metadata=dict(provider_metadata or {}),
-                ).on_conflict_do_nothing(index_elements=["url"]).returning(Article.id)
+                ).on_conflict_do_nothing(constraint="uq_articles_url_source").returning(Article.id)
             )
         ).scalar_one_or_none()
         article = (
             await self.session.execute(
-                select(Article).where(Article.url == url).with_for_update()
+                select(Article).where(Article.url == url, Article.source_id == source_id)
+                .with_for_update()
                 .execution_options(populate_existing=True)
             )
         ).scalar_one()
@@ -463,29 +466,35 @@ class ArticleRepository:
             or (extracted_text is not None and article.extracted_text != extracted_text)
         )
         timestamp_changed = published_at is not None and article.published_at != published_at
-        metadata = dict(article.provider_metadata or {})
+        # Before source-scoped storage a different feed could have supplied
+        # any of these fields. Rebuild from one poll and invalidate old citations.
+        reobserve = not article.source_verified
+        metadata = {} if reobserve else dict(article.provider_metadata or {})
         metadata.update(provider_metadata or {})
         if content_changed:
             metadata.pop("publication_time_recovered", None)
-        elif timestamp_changed and article.published_at is None:
+        elif (timestamp_changed and article.published_at is None) or (
+            reobserve and (article.provider_metadata or {}).get("publication_time_recovered")
+        ):
             metadata["publication_time_recovered"] = True
-        content_changed = content_changed or timestamp_changed
+        content_changed = content_changed or timestamp_changed or reobserve
         metadata_changed = metadata != (article.provider_metadata or {})
         if not content_changed and not metadata_changed:
             return article, False
         article.provider_metadata = metadata
         if content_changed:
+            article.source_verified = True
             article.title = title
             article.content_hash = content_hash
-            if extracted_text is not None:
+            if extracted_text is not None or reobserve:
                 article.extracted_text = extracted_text
-            if published_at is not None:
-                article.published_at = published_at
-            if author is not None:
+            # A new revision cannot inherit a publication time from prior content.
+            article.published_at = published_at
+            if author is not None or reobserve:
                 article.author = author
             article.category = category
-            if related_tickers is not None:
-                article.related_tickers = sorted({ticker.upper() for ticker in related_tickers})
+            if related_tickers is not None or reobserve:
+                article.related_tickers = sorted({t.upper() for t in related_tickers or ()})
             article.revision += 1
             article.updated_at = datetime.now(UTC)
             # Embeddings can be regenerated; summaries/mentions remain historical evidence.
@@ -502,7 +511,7 @@ class ArticleRepository:
     async def list_without_embeddings(self, limit: int = 20) -> list[Article]:
         embedded = select(ArticleEmbedding.article_id)
         result = await self.session.execute(
-            select(Article).where(Article.id.not_in(embedded))
+            select(Article).where(Article.source_verified.is_(True), Article.id.not_in(embedded))
             .order_by(Article.created_at, Article.id).limit(limit)
         )
         return list(result.scalars())
@@ -512,7 +521,7 @@ class ArticleRepository:
             Summary.article_id == Article.id, Summary.article_revision == Article.revision
         ).exists()
         result = await self.session.execute(
-            select(Article).where(~summarized)
+            select(Article).where(Article.source_verified.is_(True), ~summarized)
             .order_by(Article.updated_at.desc(), Article.id).limit(limit)
         )
         return list(result.scalars())
@@ -621,7 +630,8 @@ class MarketMentionRepository:
         ).exists()
         result = await self.session.execute(
             select(Article, Source).outerjoin(Source, Source.id == Article.source_id)
-            .where(~processed).order_by(Article.updated_at.desc(), Article.id).limit(limit)
+            .where(Article.source_verified.is_(True), ~processed)
+            .order_by(Article.updated_at.desc(), Article.id).limit(limit)
         )
         return list(result.all())
 
@@ -636,6 +646,7 @@ class MarketMentionRepository:
             .outerjoin(Article, Article.id == Summary.article_id)
             .outerjoin(Source, Source.id == Article.source_id)
             .where(Summary.id.not_in(processed))
+            .where(or_(Article.id.is_(None), Article.source_verified.is_(True)))
             .where(or_(Article.id.is_(None), Summary.article_revision == Article.revision))
             .order_by(Summary.created_at.desc())
             .limit(limit)
@@ -648,6 +659,7 @@ class MarketMentionRepository:
             .outerjoin(Article, Article.id == MarketMention.article_id)
             .outerjoin(Source, Source.id == MarketMention.source_id)
             .where(MarketMention.created_at >= since)
+            .where(or_(Article.id.is_(None), Article.source_verified.is_(True)))
             .where(or_(Article.id.is_(None), MarketMention.article_revision == Article.revision))
             .order_by(MarketMention.created_at.desc())
         )
@@ -691,6 +703,7 @@ class MarketMentionRepository:
             select(MarketMention.ticker, func.sum(MarketMention.mention_count).label("mentions"))
             .outerjoin(Article, Article.id == MarketMention.article_id)
             .where(MarketMention.created_at >= since)
+            .where(or_(Article.id.is_(None), Article.source_verified.is_(True)))
             .where(or_(Article.id.is_(None), MarketMention.article_revision == Article.revision))
             .where(MarketMention.ticker.is_not(None))
             .group_by(MarketMention.ticker)
@@ -800,7 +813,7 @@ class MarketSignalRepository:
         article_rows = await self.session.execute(
             select(Article, Source)
             .outerjoin(Source, Source.id == Article.source_id)
-            .where(Article.id.in_(article_ids))
+            .where(Article.source_verified.is_(True), Article.id.in_(article_ids))
         )
         article_context = {
             article.id: (article, source)
@@ -1121,7 +1134,12 @@ class RuntimeRunRepository:
             .where(RuntimeRun.started_at < cutoff)
             .where(
                 (RuntimeRun.workflow != "daily_research_report")
-                | (RuntimeRun.started_at < datetime.now(UTC) - timedelta(days=2))
+                | (
+                    (RuntimeRun.started_at < datetime.now(UTC) - timedelta(days=2))
+                    & func.coalesce(
+                        RuntimeRun.run_metadata["delivery_status"].as_string(), ""
+                    ).not_in(("sending", "unknown"))
+                )
             )
             .returning(RuntimeRun.id)
         )
@@ -1632,7 +1650,7 @@ class ShortTermSessionRepository:
 
     async def get_state(self, chat_id: int) -> dict:
         item = await self.session.get(ShortTermSession, chat_id)
-        if item is None:
+        if item is None or item.expires_at <= datetime.now(UTC):
             return {}
         return dict(item.state or {})
 

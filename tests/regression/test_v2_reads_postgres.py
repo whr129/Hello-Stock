@@ -13,7 +13,9 @@ from news_agent.v2.reads import read_query
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
 
 
-async def test_completed_timeline_cutoff_and_current_privacy_revocation(sessions):  # noqa: F811
+async def test_completed_timeline_cutoff_and_current_privacy_revocation(
+    sessions, monkeypatch  # noqa: F811
+):
     key = uuid4().hex
     now = datetime.now(UTC) - timedelta(minutes=5)
     async with sessions.begin() as session:
@@ -132,6 +134,21 @@ async def test_completed_timeline_cutoff_and_current_privacy_revocation(sessions
             now=now + timedelta(minutes=3),
         )
         assert evidence["items"][0]["link_status"] == "missing"
+        # A recent run outside the requested dates must not consume the scan budget.
+        monkeypatch.setattr("news_agent.v2.reads.TIMELINE_RUN_LIMIT", 1)
+        historical = await read_query(
+            session,
+            "get_company_timeline",
+            {
+                "run_id": pinned_id,
+                "ticker": "OLDREAD",
+                "start": now - timedelta(days=1),
+                "end": now - timedelta(hours=20),
+                "newest_first": True,
+            },
+            now=now + timedelta(minutes=3),
+        )
+        assert [item["event_id"] for item in historical["items"]] == [1]
     async with sessions.begin() as session:
         observation = await session.get(MarketObservation, observation_id)
         observation.public = False

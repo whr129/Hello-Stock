@@ -1,11 +1,13 @@
 from datetime import UTC, datetime
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
 
 from news_agent.ingestion.feeds import parse_feed
 from news_agent.ingestion.pacing import host_interval, provider_host
-from news_agent.v2.capture import event_key, public_url
+from news_agent.ingestion.providers import RSSIngestProvider
+from news_agent.v2.capture import event_key, item_metadata, public_url
 from news_agent.v2.discovery import candidate_phrases, evidence_query, valid_embedding
 
 
@@ -20,20 +22,24 @@ from news_agent.v2.discovery import candidate_phrases, evidence_query, valid_emb
 def test_atom_dates_are_utc_and_invalid_dates_stay_missing(monkeypatch, date, expected):
     payload = f"""<feed xmlns="http://www.w3.org/2005/Atom"><entry>
     <id>stable-id</id><title>Policy</title><link href="https://example.com/policy"/>
-    <updated>{date}</updated></entry></feed>""".encode()
-
-    class Response:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            pass
-
-        def read(self):
-            return payload
-
-    monkeypatch.setattr("news_agent.ingestion.feeds.urlopen", lambda *a, **k: Response())
+    <published>{date}</published><updated>2026-11-01T12:00:00Z</updated></entry></feed>""".encode()
+    monkeypatch.setattr("news_agent.ingestion.feeds.urlopen", lambda *a, **k: BytesIO(payload))
     assert parse_feed("https://example.com/feed")[0].published_at == expected
+
+
+def test_atom_update_only_preserves_edit_time_without_claiming_publication(monkeypatch):
+    payload = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+    <id>stable-id</id><title>Policy</title><link href="https://example.com/policy"/>
+    <updated>2026-10-30T14:30:00+02:00</updated></entry></feed>"""
+    monkeypatch.setattr("news_agent.ingestion.feeds.urlopen", lambda *a, **k: BytesIO(payload))
+    source = SimpleNamespace(
+        id=1, provider="rss", external_account="https://example.com", config={}, field_mapping={}
+    )
+    (item,) = RSSIngestProvider().fetch_items(source, timeout_seconds=5)
+    assert item.published_at is None
+    metadata = item_metadata(item)
+    assert metadata["updated_parsed"] == "2026-10-30T12:30:00+00:00"
+    assert "published_raw" not in metadata
 
 
 def test_provider_limits_and_vector_rejection():

@@ -49,9 +49,17 @@ python -m pip install -e ".[dev]"
 test -f .env || cp .env.example .env
 ```
 
-Edit `.env` and keep it private. The bot needs `TELEGRAM_BOT_TOKEN`. Set
+Edit `.env` and keep it private. Set `TELEGRAM_BOT_TOKEN` and the positive
+`TELEGRAM_OWNER_USER_ID` of the private operator. This new setting is required for
+general chat, memory, runtime and source administration, including existing installs.
+Zero disables these commands. A configured report or alert recipient can use enabled
+read-only V2 commands without gaining operator access. Put API keys in environment
+variables and keep them out of chat. Set
 `OPENAI_API_KEY` for model-backed chat, embeddings, and web search. Provider calls
 can incur charges. Set `DATABASE_URL` to a database the host can reach.
+
+For upgrades, read the [migration and rollback limits](docs/ci-cd.md#failure-and-application-only-rollback)
+before upgrading to `0010_source_articles`. Use PostgreSQL 15 or newer with pgvector.
 
 The [deployment Compose stack](docs/ci-cd.md) keeps PostgreSQL on an internal network.
 It does not expose that port to the host. For a local trial, set
@@ -82,7 +90,7 @@ This command can check links over the network and save their status.
 
 ## Daily research report
 
-The default schedule is 18:00 America/Toronto. Configure a positive private
+Delivery defaults off. The schedule defaults to 18:00 America/Toronto. Configure a positive private
 `DAILY_RESEARCH_REPORT_CHAT_ID` before enabling delivery. The renderer switch
 `V2_REPORTS_ENABLED` is independent of `DAILY_RESEARCH_REPORT_ENABLED`.
 Keep the latter off during evaluation. See [delivery rules](docs/v2-telegram.md).

@@ -79,6 +79,12 @@ class Repository:
     def __init__(self, session):
         self.tracker = session.tracker
 
+    async def verified_revisions(self, article_ids):
+        return {article_id: 1 for article_id in article_ids}
+
+    async def supersede_unsent(self, **kwargs):
+        return True, None
+
     async def claim_decision(self, decision_id, **kwargs):
         if self.tracker.get("claimed"):
             return None
@@ -217,6 +223,8 @@ def test_evidence_never_infers_primary_from_headline_or_owned_source(setup):
     service, _, _ = setup
     article = SimpleNamespace(
         id=1,
+        source_id=2,
+        source_verified=True,
         url="https://example.com/story",
         title="SEC guidance news",
         extracted_text="",
@@ -228,6 +236,7 @@ def test_evidence_never_infers_primary_from_headline_or_owned_source(setup):
         provider_metadata={},
     )
     source = SimpleNamespace(
+        id=2,
         owner_user_id=None,
         enabled=True,
         trust_score=0.95,
@@ -238,6 +247,14 @@ def test_evidence_never_infers_primary_from_headline_or_owned_source(setup):
         provider="rss",
     )
     assert not service._evidence(article, source).primary_source
+    article.url = "https://www.bls.gov/news.release/empsit.htm"
+    assert not service._evidence(article, source).primary_source
+    article.source_id = 3
+    assert service._evidence(article, source) is None
+    article.source_id = source.id
+    article.source_verified = False
+    assert service._evidence(article, source) is None
+    article.source_verified = True
     source.owner_user_id = 4
     assert service._evidence(article, source) is None
 
@@ -355,7 +372,10 @@ async def test_sentiment_requires_distinct_batches_and_queues_jev_review(setup):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("alert", "daily", "expected"), [(123, 456, 123), (0, 456, 456)])
+@pytest.mark.parametrize(
+    ("alert", "daily", "expected"),
+    [(123, 456, 123), (0, 456, 456), (0, 0, 0), (-1, 456, 0), (0, -1, 0)],
+)
 async def test_destination_configuration_does_not_query_database(alert, daily, expected):
     from news_agent.alerts.destination import resolve_alert_destination
 
@@ -367,19 +387,6 @@ async def test_destination_configuration_does_not_query_database(alert, daily, e
         raise AssertionError("Configured destinations must not read conversation history")
 
     assert await resolve_alert_destination(forbidden_factory, settings) == expected
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("latest", "expected"), [(789, 789), (None, 0)])
-async def test_destination_reuses_latest_chat_fallback(setup, monkeypatch, latest, expected):
-    from news_agent.alerts import destination
-
-    service, _, _ = setup
-    repository = SimpleNamespace(latest_user_chat_id=AsyncMock(return_value=latest))
-    monkeypatch.setattr(destination, "ConversationEventRepository", lambda session: repository)
-    settings = Settings(_env_file=None, market_alert_chat_id=0, daily_research_report_chat_id=0)
-    assert await destination.resolve_alert_destination(service.factory, settings) == expected
-    repository.latest_user_chat_id.assert_awaited_once()
 
 
 def test_sentiment_health_uses_fast_collector_state_and_fails_closed(setup):
@@ -435,6 +442,8 @@ def test_article_correction_uses_observation_time_without_fabricating_fresh_publ
     published = NOW - timedelta(hours=24)
     article = SimpleNamespace(
         id=1,
+        source_id=2,
+        source_verified=True,
         url="https://example.com/story",
         title="ACME corrected results",
         extracted_text="Corrected loss",
@@ -448,6 +457,7 @@ def test_article_correction_uses_observation_time_without_fabricating_fresh_publ
         provider_metadata={},
     )
     source = SimpleNamespace(
+        id=2,
         owner_user_id=None,
         enabled=True,
         trust_score=0.95,
