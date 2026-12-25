@@ -13,10 +13,13 @@ from statistics import mean, stdev
 from typing import Any
 
 from news_agent.v2.event_status import EventStatus
+from news_agent.v2.ranking import REPORT_COMPANIES
+from news_agent.v2.replay_ranking import grade_slots, select_slots
 
 MAX_FILE_BYTES = 10_000_000
 MAX_ROWS = 50_000
 STRATEGIES = ("attention", "distinct_events", "recorded_materiality")
+OPTIONS = (*STRATEGIES, "evidence", "upper_probability", "published")
 
 
 def timestamp(value: str) -> datetime:
@@ -138,6 +141,13 @@ def _validate(data: dict[str, Any]) -> None:
         timestamp(assessment["assessed_at"])
         if assessment.get("materiality") is not None:
             number(assessment["materiality"], maximum=3)
+        probabilities = assessment.get("probabilities")
+        if probabilities is not None and (
+            not isinstance(probabilities, list)
+            or len(probabilities) != 4
+            or not math.isclose(sum(number(p, maximum=1) for p in probabilities), 1, abs_tol=1e-6)
+        ):
+            raise ValueError("Invalid assessment probabilities")
         if assessment.get("cost_usd") is not None:
             number(assessment["cost_usd"])
     for attention in data.get("attention", []):
@@ -189,8 +199,17 @@ def outcome(
     }
 
 
-def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
+def replay(
+    data: dict[str, Any],
+    *,
+    top_k: int = REPORT_COMPANIES,
+    strategies: tuple[str, ...] = STRATEGIES,
+    schedule: list[str] | None = None,
+    review_pool: list[dict] | None = None,
+) -> dict[str, Any]:
     _validate(data)
+    if not strategies or len(set(strategies)) != len(strategies) or set(strategies) - set(OPTIONS):
+        raise ValueError("Select distinct known ranking strategies")
     if not 1 <= top_k <= 10:
         raise ValueError("Audit ranking size must be between 1 and 10")
     price_index = {(p["issuer_id"], p["session"]): p for p in data.get("prices", [])}
@@ -198,10 +217,16 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
     reviews = {_label_id(r): r for r in data.get("labels", [])}
     snapshots = {timestamp(r["cutoff"]): r for r in data.get("snapshots", [])}
     prior = None
-    for raw_cutoff in data["cutoffs"]:
+    cutoffs = data["cutoffs"] if schedule is None else schedule
+    if not 1 <= len(cutoffs) <= 500 or list(map(timestamp, cutoffs)) != sorted(
+        set(map(timestamp, cutoffs))
+    ):
+        raise ValueError("Provide 1 to 500 unique increasing scheduled cutoffs")
+    available = set(map(timestamp, data["cutoffs"]))
+    for raw_cutoff in cutoffs:
         cutoff = timestamp(raw_cutoff)
         snapshot = snapshots.get(cutoff)
-        frozen = "snapshots" in data
+        frozen = "snapshots" in data or cutoff not in available
         gaps = []
         if frozen and snapshot is None:
             gaps.append("snapshot_unavailable")
@@ -231,7 +256,11 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
                 ref = refs.get((event["event_key"], event["revision"]))
                 if ref is None:
                     continue
-                event = event | {"review_eligible": ref["review_eligible"]}
+                event = event | {
+                    key: ref[key]
+                    for key in ("review_eligible", "issuer_support", "eligible_issuer_ids")
+                    if key in ref
+                }
             if any(
                 timestamp(event[t]) > cutoff for t in ("known_at", "published_at", "observed_at")
             ):
@@ -253,8 +282,19 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
             for e in changes
             if EventStatus.historical(e["status"]) == EventStatus.ACTIVE
         }
+        if review_pool is not None:
+            for e in changes:
+                if e["event_key"] in labels:
+                    review_pool.append(
+                        {
+                            "cutoff": raw_cutoff,
+                            "event_key": e["event_key"],
+                            "revision": e["revision"],
+                            "issuer_ids": e["issuer_ids"],
+                            "evidence": e.get("evidence", [])[:3],
+                        }
+                    )
         reviewed = sum("critical" in label for label in labels.values())
-        complete = bool(labels) and reviewed == len(labels) and not gaps
         active = [
             e for e in changes if e["status"] == "active" and e.get("review_eligible") is True
         ]
@@ -292,45 +332,14 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
                 previous = attention.get(row["issuer_id"])
                 if previous is None or timestamp(previous["known_at"]) < timestamp(row["known_at"]):
                     attention[row["issuer_id"]] = row
-        issuer_events = {
-            issuer: [e for e in active if issuer in e["issuer_ids"]] for issuer in members
-        }
         rankings = {}
-        critical = {
-            e["event_key"]
-            for e in changes
-            if e["status"] == "active" and labels.get(e["event_key"], {}).get("critical") is True
-        }
-        for strategy in STRATEGIES:
-            ranked = []
-            for issuer, member in members.items():
-                events = issuer_events[issuer]
-                recorded = [
-                    assessed[(e["event_key"], e["revision"])]["materiality"]
-                    for e in events
-                    if (e["event_key"], e["revision"]) in assessed
-                ]
-                score = (
-                    attention.get(issuer, {}).get("score")
-                    if strategy == "attention"
-                    else len(events)
-                    if strategy == "distinct_events"
-                    else max(recorded, default=None)
-                )
-                if score is None or strategy == "distinct_events" and score == 0:
-                    continue
-                ranked.append(
-                    {
-                        "issuer_id": issuer,
-                        "ticker": member.get("ticker", issuer),
-                        "industry": member["industry"],
-                        "score": score,
-                        "event_keys": sorted({e["event_key"] for e in events}),
-                        "evidence": [v for e in events for v in e.get("evidence", [])],
-                    }
-                )
-            ranked.sort(key=lambda r: (-r["score"], r["issuer_id"]))
-            selected = ranked[:top_k]
+        if snapshot and snapshot.get("coverage", {}).get("gaps"):
+            gaps.append("incomplete_source_coverage")
+        complete = bool(labels) and reviewed == len(labels) and not gaps and not excluded_history
+        for strategy in strategies:
+            selected, candidates = select_slots(
+                strategy, members, changes, assessed, attention, snapshot, top_k
+            )
             for item in selected:
                 item["outcomes"] = {
                     str(n): outcome(
@@ -342,43 +351,38 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
                     )
                     for n in (1, 5)
                 }
-            mentions = [key for row in selected for key in row["event_keys"]]
-            seen = set(mentions)
-            usefulness = [
-                any(labels[k].get("useful") is True for k in row["event_keys"] if k in labels)
-                for row in selected
-                if any(type(labels.get(k, {}).get("useful")) is bool for k in row["event_keys"])
-            ]
-            misses = sorted(critical - seen)
-            rankings[strategy] = {
-                "items": selected,
-                "labeled_items": len(usefulness),
-                "useful_items": sum(usefulness),
-                "useful_fraction": sum(usefulness) / len(usefulness) if usefulness else None,
-                "critical_misses": misses if complete else None,
-                "observed_critical_misses": misses if reviewed else None,
-                "misses_by_industry": {
-                    industry: sum(
-                        1 for k in misses if labels[k].get("industry", "unknown") == industry
-                    )
-                    for industry in sorted({labels[k].get("industry", "unknown") for k in misses})
-                },
-                "duplicate_event_fraction": (len(mentions) - len(seen)) / len(mentions)
-                if mentions
-                else None,
-            }
+            rankings[strategy] = grade_slots(selected, labels, candidates, complete=complete)
         if not roster:
             gaps.append("roster_unavailable")
         if excluded_history:
             gaps.append("excluded_private_or_partial_history")
-        for strategy in STRATEGIES:
+        for strategy in strategies:
             if not rankings[strategy]["items"]:
                 gaps.append("missing_ranking:" + strategy)
         unscored = [
             e["event_key"] for e in active if (e["event_key"], e["revision"]) not in assessed
         ]
-        if unscored:
+        if unscored and set(strategies).intersection({"recorded_materiality", "upper_probability"}):
             gaps.append("incomplete_recorded_assessments")
+        if "upper_probability" in strategies and any(
+            not assessed.get((e["event_key"], e["revision"]), {}).get("probabilities")
+            for e in active
+        ):
+            gaps.append("incomplete_recorded_probabilities")
+        if "attention" in strategies and any(
+            issuer not in attention
+            for event in active
+            for issuer in event.get("eligible_issuer_ids", event["issuer_ids"])
+            if issuer in members
+        ):
+            gaps.append("incomplete_attention")
+        if (
+            snapshot
+            and "published" in strategies
+            and top_k == REPORT_COMPANIES
+            and (len(rankings["published"]["items"]) != len(snapshot.get("display", [])))
+        ):
+            gaps.append("incomplete_display_references")
         days.append(
             {
                 "cutoff": raw_cutoff,
@@ -413,7 +417,10 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
             }
         )
     return {
-        "schema_version": 2,
+        "schema_version": 3,
+        "strategies": list(strategies),
+        "industry_depth": top_k,
+        "all_cutoffs": all_cutoffs(days, strategies),
         "offline": True,
         "dataset_digest": hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest(),
         "paired_cutoffs": [d["cutoff"] for d in days if d["comparable"]],
@@ -421,7 +428,7 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
             {"cutoff": d["cutoff"], "gaps": d["gaps"]} for d in days if not d["comparable"]
         ],
         "days": days,
-        "paired_summary": paired_summary(days),
+        "paired_summary": paired_summary(days, strategies),
         "limitations": [
             "Association, not causal or trading performance.",
             "Price outcomes exclude the gap before the next regular-session open.",
@@ -431,11 +438,39 @@ def replay(data: dict[str, Any], *, top_k: int = 10) -> dict[str, Any]:
     }
 
 
-def paired_summary(days: list[dict]) -> dict[str, Any]:
+def all_cutoffs(days: list[dict], strategies: tuple[str, ...]) -> dict:
+    """Never hide an observed miss because one method abstained or a feed failed."""
+    summary = {}
+    for name in strategies:
+        rows = [day["rankings"][name] for day in days]
+        misses = [row["observed_critical_misses"] for row in rows]
+        summary[name] = {
+            "abstentions": sum(not row["items"] for row in rows),
+            "competing_cutoffs": sum(bool(row["competing_industries"]) for row in rows),
+            "fully_reviewed_cutoffs": sum(row["critical_misses"] is not None for row in rows),
+            "observed_critical_misses": sum(len(m or []) for m in misses)
+            if any(m is not None for m in misses)
+            else None,
+            "critical_misses": sum(len(row["critical_misses"]) for row in rows)
+            if all(row["critical_misses"] is not None for row in rows)
+            else None,
+        }
+    return {
+        "cutoffs": len(days),
+        "missing_snapshots": sum("snapshot_unavailable" in day["gaps"] for day in days),
+        "critical_expected": sum(day["critical_coverage"]["expected"] for day in days),
+        "critical_reviewed": sum(day["critical_coverage"]["reviewed"] for day in days),
+        "observed_cost_usd": sum(day["cost_usd"] for day in days),
+        "unknown_cost_records": sum(day["unknown_cost_records"] for day in days),
+        "strategies": summary,
+    }
+
+
+def paired_summary(days: list[dict], strategies: tuple[str, ...] = STRATEGIES) -> dict[str, Any]:
     """All strategy comparisons use the same complete days; outcomes keep coverage counts."""
     paired = [day for day in days if day["comparable"]]
     summaries = {}
-    for strategy in STRATEGIES:
+    for strategy in strategies:
         daily = [day["rankings"][strategy] for day in paired]
         usefulness = [row["useful_fraction"] for row in daily if row["useful_fraction"] is not None]
         total_useful = sum(row["useful_items"] for row in daily)
@@ -450,9 +485,14 @@ def paired_summary(days: list[dict]) -> dict[str, Any]:
             "observed_research_cost_usd": sum(day["cost_usd"] for day in paired),
             "unknown_cost_records": sum(day["unknown_cost_records"] for day in paired),
         }
+        for metric in ("precision_at_1", "precision_at_2", "ndcg_at_2"):
+            values = [row[metric] for row in daily if row[metric] is not None]
+            metrics[metric] = mean(values) if values else None
+            metrics[metric + "_cutoffs"] = len(values)
         metrics["research_cost_per_useful_item"] = (
             metrics["observed_research_cost_usd"] / total_useful
             if strategy == "recorded_materiality"
+            and len(usefulness) == len(daily)
             and total_useful
             and not metrics["unknown_cost_records"]
             else None
@@ -473,7 +513,9 @@ def paired_summary(days: list[dict]) -> dict[str, Any]:
             }
         summaries[strategy] = metrics
     differences = {}
-    for baseline in STRATEGIES[:2]:
+    for baseline in strategies:
+        if "recorded_materiality" not in strategies or baseline == "recorded_materiality":
+            continue
         values = [
             day["rankings"]["recorded_materiality"]["useful_fraction"]
             - day["rankings"][baseline]["useful_fraction"]
@@ -492,20 +534,21 @@ def paired_summary(days: list[dict]) -> dict[str, Any]:
 
 
 def blind_audit(result: dict[str, Any], *, seed: int = 0) -> tuple[list[dict], dict[str, str]]:
-    shuffled = list(STRATEGIES)
+    shuffled = list(result["strategies"])
     random.Random(seed).shuffle(shuffled)
-    mapping = dict(zip(("A", "B", "C"), shuffled, strict=True))
+    mapping = {chr(ord("A") + i): name for i, name in enumerate(shuffled)}
     rows = []
     for day in result["days"]:
         if not day["comparable"]:
             continue
         for alias, strategy in mapping.items():
-            for rank, item in enumerate(day["rankings"][strategy]["items"], 1):
+            for item in day["rankings"][strategy]["items"]:
                 rows.append(
                     {
                         "cutoff": day["cutoff"],
                         "version": alias,
-                        "rank": rank,
+                        "rank": item["rank"],
+                        "revision": item["revision"],
                         **{
                             k: item[k]
                             for k in ("issuer_id", "ticker", "industry", "event_keys", "evidence")
@@ -522,8 +565,21 @@ def main() -> None:
     parser.add_argument("--audit", type=Path)
     parser.add_argument("--audit-key", type=Path)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--strategies", nargs="+", choices=OPTIONS, default=STRATEGIES)
+    parser.add_argument("--review-pool", type=Path)
+    parser.add_argument("--schedule", type=Path, help="JSON object with preselected cutoffs")
     args = parser.parse_args()
-    result = replay(load_dataset(args.input))
+    schedule = load_dataset(args.schedule)["cutoffs"] if args.schedule else None
+    pool = [] if args.review_pool else None
+    result = replay(
+        load_dataset(args.input),
+        strategies=tuple(args.strategies),
+        schedule=schedule,
+        review_pool=pool,
+    )
+    if args.review_pool:
+        random.Random(args.seed).shuffle(pool)
+        args.review_pool.write_text(json.dumps(pool, indent=2) + "\n")
     args.output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     audit, key = blind_audit(result, seed=args.seed)
     if args.audit:

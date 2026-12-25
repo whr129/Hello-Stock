@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections import Counter
+from collections import Counter, defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_UP, Decimal
 from typing import Any
@@ -59,6 +61,47 @@ def research_payload(
             for o in observations[:3]
         ],
     }
+
+
+@dataclass(frozen=True)
+class ResearchInputs:
+    payload: dict[str, Any]
+    issuer_support: dict[str, int]
+    qualified_ids: frozenset[int]
+
+
+def research_inputs(
+    event_type: str,
+    linked: Iterable[tuple[MarketObservation, Source]],
+    direct: dict[int, set[str]],
+    members: set[str],
+    cutoff: datetime,
+) -> ResearchInputs | None:
+    """Bind paid and published evidence to the same eligible observations and issuers."""
+    observations = []
+    origins = defaultdict(set)
+    for observation, source in linked:
+        issuers = direct.get(observation.id, set()) & members
+        if not review_eligibility(
+            source,
+            observation,
+            member_issuer_ids=members,
+            direct_issuer_ids=issuers,
+            now=cutoff,
+        ).eligible:
+            continue
+        observations.append(observation)
+        for issuer in issuers:
+            origins[issuer].add(observation.origin)
+    if not observations:
+        return None
+    inputs = sorted(observations, key=lambda row: row.id)[:3]
+    assessed = set().union(*(direct.get(row.id, set()) for row in inputs)) & members
+    return ResearchInputs(
+        research_payload(event_type, assessed, inputs),
+        {issuer: len(hosts) for issuer, hosts in origins.items()},
+        frozenset(row.id for row in observations),
+    )
 
 
 def input_digest(payload: dict[str, Any]) -> str:
@@ -231,23 +274,13 @@ class ResearchScoringService:
                     .order_by(MarketObservation.id)
                 )
             ).all()
-            eligible = [
-                o
-                for o, source in observations
-                if review_eligibility(
-                    source,
-                    o,
-                    member_issuer_ids=member_ids,
-                    direct_issuer_ids=direct_by_observation.get(o.id, set()),
-                    now=now,
-                ).eligible
-            ]
-            if not eligible:
+            inputs = research_inputs(
+                event.event_type, observations, direct_by_observation, member_ids, now
+            )
+            if inputs is None:
                 await self._exclude(session, event.id, "ineligible", now)
                 return "ineligible"
-            eligible = eligible[:3]
-            direct = set().union(*(direct_by_observation.get(o.id, set()) for o in eligible))
-            payload = research_payload(event.event_type, direct & member_ids, eligible)
+            payload = inputs.payload
             digest = input_digest(payload)
             existing = await session.scalar(
                 select(EventAssessment).where(

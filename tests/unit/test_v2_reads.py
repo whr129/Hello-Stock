@@ -245,3 +245,13 @@ async def test_timeline_deduplicates_orders_and_pins_each_historical_event(monke
     bounded = await read_query(session, "get_company_timeline", {"issuer_id": "issuer-1"}, now=NOW)
     assert "timeline_run_scan_limit" in bounded["coverage_gaps"]
     assert bounded["history_window"]["runs_scanned"] == 1
+
+
+async def test_primary_report_evidence_survives_the_page_limit():
+    run = run_fixture()
+    lead = run.payload["events"][0]
+    run.payload["events"] = [lead | {"event_id": i} for i in range(100, 210)] + [lead]
+    result = await read_query(session_for(run), "get_market_changes", {}, now=NOW)
+    assert result["events_truncated"]
+    assert result["events"][0]["event_id"] == lead["event_id"]
+    assert len(result["events"]) == 100

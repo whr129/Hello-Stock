@@ -238,3 +238,91 @@ def test_partial_critical_review_preserves_known_misses_and_revision_scope():
     data["labels"].append({"event_key": "earnings", "revision": 1, "critical": True})
     with pytest.raises(ValueError, match="Duplicate labels"):
         replay(data)
+
+
+def competition():
+    data = dataset()
+    event, assessment = data["events"][0], data["assessments"][0]
+    members, events, assessments, attention, labels = [], [], [], [], []
+    for i in range(6):
+        issuer, key = f"i{i}", f"e{i}"
+        members.append({"issuer_id": issuer, "industry": "Chips"})
+        events.append(event | {"event_key": key, "issuer_ids": [issuer], "event_id": i + 1})
+        assessments.append(assessment | {"event_key": key, "materiality": i / 2})
+        attention.append(data["attention"][0] | {"issuer_id": issuer, "score": 6 - i})
+        labels.append({"event_key": key, "useful": i == 5, "critical": i == 5})
+    data["rosters"][0]["members"] = members
+    data.update(events=events, assessments=assessments, attention=attention, labels=labels)
+    return data
+
+
+def test_display_depth_and_rank_sensitivity_resolve_reversed_six_name_rankings():
+    data = competition()
+    pool = []
+    result = replay(data, review_pool=pool)
+    assert len(pool) == 6
+    assert all(
+        set(r) == {"event_key", "revision", "cutoff", "issuer_ids", "evidence"} for r in pool
+    )
+    row = result["days"][0]["rankings"]
+    for name, hit in (("attention", 0), ("recorded_materiality", 1)):
+        ranking = row[name]
+        assert len(ranking["items"]) == 2
+        assert ranking["precision_at_1"] == hit
+        assert ranking["precision_at_2"] == hit / 2
+        assert ranking["ndcg_at_2"] == hit
+        assert ranking["critical_misses"] == ([] if hit else ["e5"])
+    data["assessments"][4]["materiality"] = 3
+    second = replay(data)["days"][0]["rankings"]["recorded_materiality"]
+    assert second["ndcg_at_2"] == pytest.approx(0.63093)
+    assert second["precision_at_2"] == 0.5
+    assert second["precision_at_1"] == 0
+
+
+def test_unshown_events_do_not_earn_credit_and_shared_events_count_once():
+    data = competition()
+    data["events"][-1]["issuer_ids"] = ["i4"]
+    data["assessments"][4]["materiality"] = 3
+    ranking = replay(data)["days"][0]["rankings"]["recorded_materiality"]
+    assert ranking["critical_misses"] == ["e5"]
+    assert ranking["useful_items"] == 0
+    assert ranking["items"][0]["event_keys"] == ["e4"]
+    data["events"][-1]["issuer_ids"] = ["i4", "i5"]
+    data["assessments"][4]["materiality"] = 1
+    ranking = replay(data)["days"][0]["rankings"]["recorded_materiality"]
+    assert ranking["duplicate_event_fraction"] == 0.5
+    assert ranking["useful_items"] == 1
+    assert ranking["ndcg_at_2"] == 1
+
+
+def test_free_audit_exposes_missing_cutoffs_and_paid_abstentions():
+    data = competition()
+    data.update(attention=[], assessments=[])
+    schedule = data["cutoffs"] + ["2026-01-02T22:00:00Z"]
+    paid = replay(data, schedule=schedule)
+    assert not paid["paired_cutoffs"]
+    summary = paid["all_cutoffs"]
+    assert summary["missing_snapshots"] == 1
+    recorded = summary["strategies"]["recorded_materiality"]
+    assert recorded["observed_critical_misses"] == 1
+    assert recorded["critical_misses"] is None
+    free = replay(data, schedule=schedule, strategies=("evidence", "distinct_events"))
+    assert free["paired_cutoffs"] == data["cutoffs"]
+    assert free["all_cutoffs"]["observed_cost_usd"] == 0
+    rows, mapping = blind_audit(free)
+    assert len(rows) == 4 and len(mapping) == 2
+    assert all("score" not in row and "revision" in row for row in rows)
+    assert not free["days"][1]["rankings"]["evidence"]["items"]
+
+
+def test_probability_challenger_and_unknown_labels_do_not_fabricate_metrics():
+    data = dataset()
+    data["labels"] = []
+    data["assessments"][0]["probabilities"] = [0, 0, 0.5, 0.5]
+    ranking = replay(data, strategies=("upper_probability",))["days"][0]["rankings"]
+    item = ranking["upper_probability"]
+    assert item["items"][0]["score"] == 1
+    assert item["ndcg_at_2"] is item["precision_at_2"] is item["useful_fraction"] is None
+    data["assessments"][0]["probabilities"] = [1, 0, 0, 1]
+    with pytest.raises(ValueError, match="probabilities"):
+        replay(data)

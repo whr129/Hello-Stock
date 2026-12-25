@@ -429,6 +429,14 @@ async def read_query(
                     or e.get("materiality") is not None
                 )
             ]
+        # A large evidence set must never push a featured company's primary
+        # event beyond the page. Keep the report order first and then the remaining evidence.
+        leads = {}
+        for industry in shown:
+            for company in industry["companies"]:
+                if company.get("event_ids"):
+                    leads.setdefault(company["event_ids"][0], len(leads))
+        matching.sort(key=lambda event: leads.get(event["event_id"], len(leads)))
         result["events"] = [_event(e) for e in matching[:100]]
         result["events_truncated"] = len(matching) > 100
     result.update(

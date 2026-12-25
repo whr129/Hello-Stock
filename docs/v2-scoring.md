@@ -42,7 +42,7 @@ request ID and operator reconciliation. Do not automatically retry ambiguous cal
 | Level | Rule |
 | --- | --- |
 | Event | Expected materiality = P(1) + 2P(2) + 3P(3). Missing scores stay null. |
-| Issuer | Maximum active direct score, then independent sources and recency |
+| Issuer | Maximum eligible direct score, then independent qualifying origins for the issuer and recency |
 | Industry | Checked issuers at or above 2 divided by all checked issuers. Require complete coverage and at least five issuers. |
 
 ## Publication
@@ -53,7 +53,16 @@ window. An explicit previous run sets the window start to that cutoff instead.
 Daily message comparison uses the last confirmed compatible delivery. Report stale
 sources after two hours. A revoked observation withholds the affected snapshot.
 
-Snapshot version `materiality-v2` counts only issuer feeds with a clean poll
+Snapshot version `materiality-v3` builds the same bounded evidence payload for
+assessment and publication. Match the input digest, provider, model, prompt and
+revision at the cutoff. An earlier assessment loses its place if its inputs no
+longer qualify. Each issuer can use only its own qualifying sources for ordering.
+With no model scores, qualifying releases lead by independent origin count and
+recency. Unqualified mentions stay visible as unscored fallbacks. Event and
+issuer IDs break remaining ties. The first compatible delivery starts a new baseline.
+The probability formula, prompts, thresholds, and budget settings are unchanged.
+
+As in v2, coverage counts only issuer feeds with a clean poll
 after activation and within the last two hours. A feed covers its own issuer.
 The snapshot records the matched count and flags partial coverage. An unassessed
 active event leaves the issuer unchecked. Earlier snapshots keep their version.
@@ -64,3 +73,5 @@ offline. `--live` contacts OpenAI with at most 24 synthetic cases and a $0.10
 reservation ceiling. Alert labels are only a proxy for ranking quality.
 
 [Live test results and budget recommendation](../reports/eval/v2-decisions-20261224.md)
+
+[Selection stress test and archived ranking diagnostic](../reports/eval/selection-20261225.md)
