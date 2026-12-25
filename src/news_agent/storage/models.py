@@ -251,7 +251,7 @@ class LongTermMemory(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     public_id: Mapped[UUID] = mapped_column(
-        UUID(as_uuid=True), default=uuid4, unique=True, index=True
+        UUID(as_uuid=True), default=uuid4, unique=True
     )
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     memory_type: Mapped[str] = mapped_column(String(32), default=MemoryType.LEARNED.value)

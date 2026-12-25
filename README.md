@@ -50,16 +50,18 @@ test -f .env || cp .env.example .env
 ```
 
 Edit `.env` and keep it private. Set `TELEGRAM_BOT_TOKEN` and the positive
-`TELEGRAM_OWNER_USER_ID` of the private operator. This new setting is required for
-general chat, memory, runtime and source administration, including existing installs.
-Zero disables these commands. A configured report or alert recipient can use enabled
-read-only V2 commands without gaining operator access. Put API keys in environment
+`TELEGRAM_OWNER_USER_ID` of the one private operator. Use that same ID for any
+enabled daily report, market alert or runtime notification destination. A conflicting
+destination is blocked. The owner ID alone never enables delivery. Zero disables
+general chat, memory, runtime and source administration. See the
+[single-user access rules](docs/v2-telegram.md) for existing installs. Put API keys in environment
 variables and keep them out of chat. Set
 `OPENAI_API_KEY` for model-backed chat, embeddings, and web search. Provider calls
 can incur charges. Set `DATABASE_URL` to a database the host can reach.
 
 For upgrades, read the [migration and rollback limits](docs/ci-cd.md#failure-and-application-only-rollback)
-before upgrading to `0010_source_articles`. Use PostgreSQL 15 or newer with pgvector.
+before upgrading through `0010_source_articles` and `0011_schema_integrity`.
+Use PostgreSQL 15 or newer with pgvector.
 
 The [deployment Compose stack](docs/ci-cd.md) keeps PostgreSQL on an internal network.
 It does not expose that port to the host. For a local trial, set
@@ -68,6 +70,7 @@ until you have chosen a destination.
 
 ```bash
 alembic upgrade head
+alembic check
 news-agent-harness inspect
 ```
 

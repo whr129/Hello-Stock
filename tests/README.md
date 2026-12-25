@@ -34,7 +34,10 @@ Deterministic fallback checks answer shape, not answer quality. See the
 [evaluation guide](../docs/market-research/evaluation.md) for acceptance criteria.
 
 The offline suite does not prove live feed availability, model answer quality, PostgreSQL
-transaction behavior, or pgvector retrieval. CI separately validates database migrations.
+transaction behavior, or pgvector retrieval. CI runs `alembic upgrade head` followed
+by `alembic check` on an empty PostgreSQL database. The schema regression also
+checks that an upgrade refuses missing history or loss of public ID uniqueness
+and retains separate sources sharing an article URL.
 
 Alert transaction and pipeline tests require a disposable PostgreSQL database named
 `news_agent_alert_tests` on localhost, with pgvector available. These tests truncate alert

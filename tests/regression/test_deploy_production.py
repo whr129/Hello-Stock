@@ -45,7 +45,9 @@ case "$*" in
     if [[ $mode == stalled ]]; then echo f; else echo t; fi;;
   *'market_alert_deliveries'*)
     if [[ $mode == busy ]]; then echo t; else echo f; fi;;
-  *'migrate alembic heads') echo '0007 (head)';;
+  *'migrate alembic heads') echo "${FAKE_SCHEMA:-0007} (head)";;
+  *'0011_schema_integrity.py')
+    if [[ $mode == missing_values ]]; then exit 43; fi;;
   *'run --rm --no-deps migrate')
     if [[ $mode == migration ]]; then exit 42; fi;;
   *' up -d '*)
@@ -102,6 +104,7 @@ def test_drains_before_verified_backup_and_can_resume_old_image(deployment):
     assert "readonly variable" not in result.stderr
     calls = path / "commands"
     log = calls.read_text()
+    assert log.index("0011_schema_integrity.py") < log.index("stop --timeout")
     assert log.index("stop --timeout") < log.index("pg_dump") < log.index("pg_restore")
     assert log.index("pg_restore") < log.index("run --rm --no-deps migrate") < log.index(" up -d ")
     assert "pull postgres" not in log and "up -d --no-build postgres" not in log
@@ -117,7 +120,9 @@ def test_drains_before_verified_backup_and_can_resume_old_image(deployment):
     assert (path / "image").read_text().strip() == PREVIOUS
 
 
-@pytest.mark.parametrize("mode", ["lock", "busy", "volume", "schema", "disk", "env"])
+@pytest.mark.parametrize(
+    "mode", ["lock", "busy", "volume", "schema", "disk", "env", "missing_values"]
+)
 def test_preflight_failure_leaves_writers_alone(deployment, monkeypatch, mode):
     if mode == "env":
         (deployment / "news-agent/.env").unlink()
@@ -195,11 +200,20 @@ def test_failed_mcp_start_stops_the_full_release(deployment, monkeypatch):
     ) == 2
 
 
-def test_rollback_rejects_writer_from_before_source_migration(deployment, monkeypatch):
+def test_repeat_promotion_after_alignment_skips_old_index_checks(deployment, monkeypatch):
+    monkeypatch.setenv("EXPECTED_SCHEMA", "0011_schema_integrity")
+    monkeypatch.setenv("FAKE_SCHEMA", "0011_schema_integrity")
+    result = run(deployment)
+    assert result.returncode == 0, result.stderr
+    assert "0011_schema_integrity.py" not in (deployment / "commands").read_text()
+
+
+@pytest.mark.parametrize("schema", ["0010_source_articles", "0011_schema_integrity"])
+def test_rollback_rejects_writer_from_before_source_migration(deployment, monkeypatch, schema):
     assert run(deployment).returncode == 0
     bundle, = (deployment / "news-agent/releases").glob("release.*")
-    monkeypatch.setenv("EXPECTED_SCHEMA", "0010_source_articles")
-    monkeypatch.setenv("FAKE_SCHEMA", "0010_source_articles")
+    monkeypatch.setenv("EXPECTED_SCHEMA", schema)
+    monkeypatch.setenv("FAKE_SCHEMA", schema)
     result = run(deployment, "rollback", bundle.name)
-    assert result.returncode and "older writers" in result.stderr
+    assert result.returncode and "same schema" in result.stderr
     assert (deployment / "active").exists()
