@@ -9,7 +9,7 @@ from news_agent.settings import Settings
 
 
 async def test_reflection_preserves_valid_correction_and_bounds_model_text() -> None:
-    service = ReflectionService(Settings(openai_api_key="test"))
+    service = ReflectionService(Settings(_env_file=None, openai_api_key="test"))
     content = json.dumps(
         {
             "verdict": "retry",
@@ -25,6 +25,9 @@ async def test_reflection_preserves_valid_correction_and_bounds_model_text() -> 
 
     decision = await service.reflect({"message_text": "what is AAPL doing?"})
 
+    request = service.client.chat.completions.create.await_args.kwargs
+    assert request["model"] == "gpt-6-luna"
+    assert request["reasoning_effort"] == "none"
     assert decision.verdict == "retry"
     assert decision.corrected_agent == "research"
     assert decision.retry_hint == "x" * 500

@@ -30,6 +30,7 @@ from news_agent.harness.oauth import oauth_provider
 from news_agent.harness.registry import CapabilityRegistry
 from news_agent.harness.runtime import Runtime, model_call, result_text, runtime_scope
 from news_agent.harness.tracing import CapabilityTrace
+from news_agent.llm_contracts import chat_options
 from news_agent.settings import Settings
 
 
@@ -361,10 +362,9 @@ class StockNewsHarness:
                         response = await runtime.executor.model_completion(
                             client.chat.completions.create,
                             context=context,
-                            model=model.resolve_model(self.environ),
+                            **chat_options(model.resolve_model(self.environ), model.temperature),
                             messages=messages,
                             tools=context.registry_snapshot.catalog(context.allowed_capabilities),
-                            temperature=model.temperature,
                             timeout=self.settings.llm_timeout_seconds,
                         )
                         message = response.choices[0].message

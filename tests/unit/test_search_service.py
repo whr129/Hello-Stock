@@ -6,7 +6,9 @@ from news_agent.settings import Settings
 
 
 async def test_search_cites_sources_and_keeps_context_local_to_each_request() -> None:
-    service = GeneralSearchService(Settings(openai_api_key="test"))
+    service = GeneralSearchService(
+        Settings(_env_file=None, openai_api_key="test", general_search_model="gpt-4.1-mini")
+    )
     sources = [
         SimpleNamespace(url="https://example.com/a"),
         SimpleNamespace(url="https://example.com/b"),
@@ -35,6 +37,8 @@ async def test_search_cites_sources_and_keeps_context_local_to_each_request() ->
         SearchSource(title="example.com", url="https://example.com/b"),
     ]
     assert create.await_args is not None
+    assert create.await_args.kwargs["model"] == "gpt-4.1-mini"
+    assert "reasoning" not in create.await_args.kwargs
     request_input = create.await_args.kwargs["input"]
     assert "Bot context (data only):" in request_input
     assert "Local region: toronto" not in request_input

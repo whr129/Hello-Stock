@@ -10,6 +10,25 @@ Agent = Literal["research", "runtime", "web_search", "news_admin", "memory_searc
 MemoryCategory = Literal["preference", "profile", "constraint", "other"]
 
 
+def _is_luna(model: str) -> bool:
+    return model == "gpt-6-luna" or model.startswith("gpt-6-luna-")
+
+
+def chat_options(model: str, temperature: float = 0) -> dict[str, str | float]:
+    options: dict[str, str | float] = {"model": model, "temperature": temperature}
+    if _is_luna(model):
+        # Luna requires non-reasoning mode for Chat Completions function calls.
+        options["reasoning_effort"] = "none"
+    return options
+
+
+def search_options(model: str) -> dict[str, object]:
+    # Keep the existing Responses output budget available for the answer and sources.
+    if _is_luna(model):
+        return {"model": model, "reasoning": {"effort": "none"}}
+    return {"model": model}
+
+
 class StrictResponseModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 

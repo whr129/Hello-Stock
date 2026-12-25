@@ -37,6 +37,27 @@ missing links, missing assessments, stale runs, and incomplete coverage remain v
 “Why” currently shows the saved score formula/probabilities and supporting evidence;
 free-form company analysis continues through the existing main-agent route.
 
+## Interactive model
+
+`MAIN_AGENT_MODEL` defaults to `gpt-6-luna` even when left blank. It controls chat,
+answer review, and the default for interactive research and general web searches.
+`GENERAL_SEARCH_MODEL` and `RESEARCH_WEB_MODEL` still override their respective
+services. Company web lookup tries the research override before the general one.
+An explicit harness agent model wins for that agent. If using the example TOML,
+set `MAIN_AGENT_MODEL` in the environment because the example reads it directly.
+
+Chat Completions uses `reasoning_effort=none` for Luna function calls. Responses
+web searches request the same effort to keep room for cited answers within
+the existing output limits. Tool calls and search content can cost more than
+the chat itself. See the [paired evaluation](../reports/eval/telegram-luna.md).
+
+`OPENAI_MODEL` remains separate for background work, including memory consolidation.
+Alert assessment keeps the Decisions API. No web feature is enabled by this change.
+To roll back the interactive model, set `MAIN_AGENT_MODEL` to a supported previous
+model and restart the bot. Review any explicit search or harness overrides as well.
+
+## Delivery and recovery
+
 Daily report text, exact chunks, included event IDs, run cutoff, universe/scoring
 versions and renderer version are saved before sending. Retries reuse the saved
 payload. The comparison baseline is the last completed daily report for the same

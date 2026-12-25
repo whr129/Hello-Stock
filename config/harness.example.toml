@@ -10,7 +10,7 @@ deadline_seconds = 120
 
 [models.chat]
 driver = "openai"
-model_env = "OPENAI_MODEL"
+model_env = "MAIN_AGENT_MODEL"
 
 [agents.main]
 model = "chat"

@@ -7,6 +7,7 @@ from typing import Any
 
 from openai import APIError, AsyncOpenAI
 
+from news_agent.llm_contracts import search_options
 from news_agent.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ class SearchResult:
 class GeneralSearchService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.model = settings.general_search_model or settings.openai_model
+        self.model = settings.general_search_model or settings.chat_model
         self.client = (
             AsyncOpenAI(api_key=settings.openai_api_key) if settings.openai_api_key else None
         )
@@ -94,7 +95,7 @@ class GeneralSearchService:
 
         try:
             response = await self.client.responses.create(
-                model=self.model,
+                **search_options(self.model),
                 instructions=GENERAL_SEARCH_PROMPT,
                 input=_build_contextual_input(normalized_query, context),
                 tools=tools,

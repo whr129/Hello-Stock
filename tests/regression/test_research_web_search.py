@@ -112,7 +112,7 @@ async def test_research_web_search_uses_stable_tool_and_keeps_discovered_sources
         ],
     )
     service = ResearchWebSearchService(
-        Settings(openai_api_key="test", research_web_enabled=True),
+        Settings(_env_file=None, openai_api_key="test", research_web_enabled=True),
         client=client,
     )
 
@@ -124,6 +124,8 @@ async def test_research_web_search_uses_stable_tool_and_keeps_discovered_sources
         horizon="30d",
     )
 
+    assert client.responses.kwargs["model"] == "gpt-6-luna"
+    assert client.responses.kwargs["reasoning"] == {"effort": "none"}
     assert client.responses.kwargs["tools"] == [
         {"type": "web_search", "search_context_size": "medium"}
     ]

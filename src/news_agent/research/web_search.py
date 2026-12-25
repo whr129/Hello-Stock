@@ -18,7 +18,11 @@ from openai import (
 )
 from pydantic import ValidationError
 
-from news_agent.llm_contracts import CompanyResearchResponse, strict_responses_text_format
+from news_agent.llm_contracts import (
+    CompanyResearchResponse,
+    search_options,
+    strict_responses_text_format,
+)
 from news_agent.research.schemas import (
     CompanyResearchPacket,
     CompanyResearchStatus,
@@ -65,7 +69,7 @@ class ResearchWebSearchService:
         self.model = (
             settings.research_web_model
             or settings.general_search_model
-            or settings.openai_model
+            or settings.chat_model
         )
         if client is not None:
             self.client = client
@@ -98,7 +102,7 @@ class ResearchWebSearchService:
         for attempt in range(attempts):
             try:
                 response = await self.client.responses.create(
-                    model=self.model,
+                    **search_options(self.model),
                     instructions=RESEARCH_WEB_PROMPT,
                     input=_research_input(
                         ticker=normalized_ticker,

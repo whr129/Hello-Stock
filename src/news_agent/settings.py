@@ -371,6 +371,11 @@ class Settings(BaseSettings):
         return value
 
     @property
+    def chat_model(self) -> str:
+        # Older deployments set MAIN_AGENT_MODEL to an empty string.
+        return self.main_agent_model.strip() or "gpt-6-luna"
+
+    @property
     def sync_database_url(self) -> str:
         return self.database_url.replace("+asyncpg", "+psycopg")
 

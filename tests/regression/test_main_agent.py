@@ -93,11 +93,19 @@ async def test_main_agent_treats_stored_context_as_untrusted() -> None:
     ]
 
 
-async def test_main_agent_combines_tool_results() -> None:
+@pytest.mark.parametrize("override", ["", "gpt-4.1-mini"])
+async def test_main_agent_combines_tool_results(override: str) -> None:
     call = tool_call("web_search", {"query": "NVDA"})
     client, completions = fake_client(message(tool_calls=[call]), message("Combined answer."))
-    agent = MainAgent(Settings(openai_api_key=""), client=client)
+    settings = Settings(_env_file=None, openai_api_key="", main_agent_model=override)
+    agent = MainAgent(settings, client=client)
     answer, log = await agent.run(message_text="NVDA", user_context={}, tools=tools())
+    for request in completions.calls:
+        assert request["model"] == (override or "gpt-6-luna")
+        if override:
+            assert "reasoning_effort" not in request
+        else:
+            assert request["reasoning_effort"] == "none"
     assert answer == "Combined answer."
     assert log[0] == {
         "name": "web_search",

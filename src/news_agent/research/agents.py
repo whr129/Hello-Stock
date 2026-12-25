@@ -18,6 +18,7 @@ from news_agent.harness.runtime import (
     result_text,
     runtime_scope,
 )
+from news_agent.llm_contracts import chat_options
 from news_agent.memory.embeddings import EmbeddingService
 from news_agent.observability.runtime import RuntimeTraceService
 from news_agent.research.analysis import explain_candidates, visible_candidate_explanations
@@ -111,7 +112,7 @@ class ResearchSubagent:
             if settings.research_web_enabled and settings.openai_api_key
             else None
         )
-        self.research_llm_model = settings.research_web_model or settings.openai_model
+        self.research_llm_model = settings.research_web_model or settings.chat_model
         self.general_search_service = GeneralSearchService(settings)
         self.embedding_service = EmbeddingService(settings)
 
@@ -477,13 +478,14 @@ class ResearchSubagent:
             response = await runtime.executor.model_completion(
                 self.research_llm_client.chat.completions.create,
                 context=context,
-                model=model_config.resolve_model(runtime.environ)
-                if model_config
-                else self.research_llm_model,
+                **chat_options(
+                    model_config.resolve_model(runtime.environ)
+                    if model_config
+                    else self.research_llm_model
+                ),
                 messages=messages,
                 tools=schemas,
                 tool_choice="auto",
-                temperature=0,
                 timeout=self.settings.llm_timeout_seconds,
             )
             message = response.choices[0].message
@@ -704,7 +706,7 @@ class ResearchSubagent:
                 else self.research_llm_model
             )
             arguments = {
-                "model": model,
+                **chat_options(model),
                 "messages": [
                     {
                         "role": "user",
@@ -713,7 +715,6 @@ class ResearchSubagent:
                         ),
                     }
                 ],
-                "temperature": 0,
                 "timeout": self.settings.llm_timeout_seconds,
             }
             create = self.research_llm_client.chat.completions.create
