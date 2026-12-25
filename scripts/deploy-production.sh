@@ -167,9 +167,9 @@ postgres_id=$(container_id postgres)
 check_database
 schema=$(sql 'SELECT version_num FROM alembic_version')
 [[ "$schema" == "$EXPECTED_SCHEMA" ]] || fail "unexpected Alembic revision"
-if [[ "$action" == rollback && "$schema" == 0010_source_articles ]]; then
+if [[ "$action" == rollback ]]; then
   [[ -f "$candidate/schema" && "$(cat "$candidate/schema")" == "$schema" ]] ||
-    fail "older writers require URL-only uniqueness; use a compatible release or verified restore"
+    fail "rollback requires the same schema; use a compatible release or verified restore"
 fi
 if [[ "$action" == promote ]]; then
   [[ "${RELEASE_SHA:-}" =~ ^[a-f0-9]{40}$ ]] || fail "expected a release commit"
@@ -177,6 +177,12 @@ if [[ "$action" == promote ]]; then
   docker pull "$NEWS_AGENT_IMAGE"
   revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$NEWS_AGENT_IMAGE")
   [[ "$revision" == "$RELEASE_SHA" ]] || fail "image and deployment files differ"
+  if [[ "$schema" == 000[0-9]* || "$schema" == 0010_source_articles ]]; then
+    log "Checking historical values before draining writers"
+    docker compose --project-directory "$DEPLOY_DIR" -f "$candidate/docker-compose.yml" \
+      --profile app run --rm --no-deps --entrypoint python migrate \
+      migrations/versions/0011_schema_integrity.py
+  fi
   bot_id=$(container_id bot)
   scheduler_id=$(container_id scheduler)
   if [[ -n "$bot_id" || -n "$scheduler_id" ]]; then

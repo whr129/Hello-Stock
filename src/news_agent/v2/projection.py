@@ -34,10 +34,11 @@ from news_agent.v2.scoring import (
     OPENAI_DECISION_MODEL,
     PROMPT_VERSION,
     input_digest,
+    observation_key,
     research_inputs,
 )
 
-SCORE_VERSION = "materiality-v3"
+SCORE_VERSION = "materiality-v3.1"
 
 
 class ProjectionPayload(TypedDict):
@@ -301,6 +302,18 @@ async def _publish_projection(
                 unchecked.update(issuers)
                 if qualifies and not issuers:
                     gaps.append("unscored_macro:" + str(event.id))
+            # Prefer qualified evidence, then distinct reports, then their mirrors.
+            # Retain every visible citation and the full audit of observation IDs.
+            reports, copies = {}, []
+            change = event.payload.get("change")
+            for observation, source in linked:
+                key = observation_key(observation)
+                if key in reports:
+                    copies.append((observation, source))
+                else:
+                    reports[key] = (observation, source)
+            if change == "corroborated" and copies and len(reports) == 1:
+                change = "reprint"
             evidence = [
                 {
                     "id": o.id,
@@ -312,14 +325,14 @@ async def _publish_projection(
                     "origin": o.origin,
                     "link_status": "unverified" if o.url else "missing",
                 }
-                for o, _ in linked
+                for o, _ in [*reports.values(), *copies]
             ]
             item = {
                 "event_id": event.id,
                 "event_key": event.event_key,
                 "revision": event.revision,
                 "event_type": event.event_type,
-                "change": event.payload.get("change"),
+                "change": change,
                 "status": event.status,
                 "known_at": event.known_at.isoformat(),
                 "known_timestamp": event.known_at.timestamp(),
@@ -342,7 +355,7 @@ async def _publish_projection(
                 }
                 if assessment
                 else None,
-                "independent_sources": len({o.origin for o, _ in linked}),
+                "independent_sources": len({o.origin for o, _ in reports.values()}),
                 "evidence": evidence,
                 "assessment_status": "completed" if assessment else "unscored",
             }

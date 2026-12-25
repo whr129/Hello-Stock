@@ -8,8 +8,12 @@ Each source/provider item has a stable key, content fingerprint, revision, UTC
 publication/observation times, raw date strings when available, public source identity,
 and evidence text. Atom IDs survive link changes. Invalid/missing publication dates
 remain missing and cannot become eligible scoring evidence. Article corrections append
-observations and event revisions; prior evidence remains inspectable. Exact cross-source
-copies share an event identity. Wider semantic matches never merge events automatically.
+observations and event revisions. Prior evidence remains inspectable. A filing accession
+or publisher release ID takes precedence over the fallback text identity. Within one
+event, identical titles and bodies after case and whitespace normalization count once
+for support. Each source keeps its citation. Distinct release IDs and merely similar
+stories stay separate. New long observations store a locally computed content hash
+before truncation. Matching prefixes of older truncated excerpts cannot prove equality.
 
 Company relationships require explicit company names, configured aliases, or `$TICKER`
 mentions from the dated active universe. Semantic similarity does not attach companies.

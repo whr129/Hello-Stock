@@ -15,7 +15,9 @@ from news_agent.v2.projection import aggregate_companies
 from news_agent.v2.scoring import (
     ResearchScoringService,
     input_digest,
+    observation_key,
     request_reservation,
+    research_inputs,
     validated_materiality,
 )
 
@@ -71,6 +73,30 @@ def decision(**changes):
         probabilities={"materiality": {"0": 0.0, "1": 0.0, "2": 0.5, "3": 0.5}},
     )
     return JevDecision(**(fields | changes))
+
+
+def test_copies_cannot_displace_distinct_evidence_or_borrow_issuer_support():
+    linked = []
+    for idx, kind in enumerate(["sec_8k", "fed_policy", "sec_8k", "sec_8k", "sec_8k"]):
+        source, row = eligible_pair(kind)
+        row.id, row.revision, row.origin = idx, 1, FEEDS[kind][0]
+        row.excerpt = ["same", "Same  ", "other", "different", "same"][idx]
+        linked.append((row, source))
+    direct = {i: {"a"} for i in range(4)} | {4: {"b"}}
+    result = research_inputs("news", reversed(linked), direct, {"a", "b"}, NOW)
+    assert [o["id"] for o in result.payload["evidence"]] == [0, 2, 3]
+    assert result.payload["issuer_ids"] == ["a"]
+    assert result.issuer_support == {"a": 1, "b": 1}
+    assert result.qualified_ids == {0, 2, 3, 4}
+    linked[0][1].enabled = False
+    result = research_inputs("news", linked, direct, {"a", "b"}, NOW)
+    assert result.payload["evidence"][0]["id"] == 1
+
+
+def test_legacy_truncated_observations_are_never_assumed_identical():
+    _, row = eligible_pair()
+    row.id, row.excerpt = 12, "x" * 8000
+    assert observation_key(row) == 12
 
 
 def check(source, observation, **changes):

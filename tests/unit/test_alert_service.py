@@ -267,6 +267,14 @@ def test_payload_is_bounded_and_retains_provenance(setup):
     assert service._reservation({"state": state, "tickers": ["ACME"]}) >= 0.025
 
 
+async def test_full_text_identity_survives_clipping_without_changing_paid_prompt(setup):
+    service, client, tracker = setup
+    tracker["payload"]["state"] = service._state([evidence(text="X" * 5000)])
+    assert tracker["payload"]["state"]["evidence"][0]["copy_key"]
+    assert await service._process_decision(1, NOW) == "queued"
+    assert "copy_key" not in client.assess.call_args.args[0]["evidence"][0]
+
+
 @pytest.mark.asyncio
 async def test_event_provenance_digest_is_stable_across_poll_order(setup):
     service, _, _ = setup
@@ -354,6 +362,20 @@ async def test_sentiment_requires_distinct_batches_and_queues_jev_review(setup):
     assert not reviews  # Polling the same data is not a confirmation batch.
     records.append(
         evidence(
+            article_id="12",
+            url="https://mirror.example/repost",
+            title=records[-1].title,
+            provider="polygon",
+            published_at=NOW + timedelta(seconds=32),
+            first_seen_at=NOW + timedelta(seconds=32),
+            provider_metadata=records[-1].provider_metadata,
+        )
+    )
+    await service._sentiments(NOW + timedelta(seconds=40))
+    assert not reviews and snapshots[-1].windows["current"]["source_count"] == 2
+    assert snapshots[-1].watermark == snapshots[0].watermark
+    records.append(
+        evidence(
             article_id="13",
             url="https://publisher0.example/new",
             title="ACME newly reported independent development",
@@ -373,14 +395,32 @@ async def test_sentiment_requires_distinct_batches_and_queues_jev_review(setup):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("alert", "daily", "expected"),
-    [(123, 456, 123), (0, 456, 456), (0, 0, 0), (-1, 456, 0), (0, -1, 0)],
+    ("owner", "alert", "daily", "runtime", "expected"),
+    [
+        (123, 123, 456, 0, 123),
+        (123, 456, 123, 0, 0),
+        (123, 0, 456, 0, 0),
+        (123, 0, 123, 0, 123),
+        (123, 0, 0, 123, 0),
+        (0, 123, 456, 0, 0),
+        (0, 123, 0, 456, 0),
+        (0, 0, 456, 0, 456),
+        (0, 0, 0, 0, 0),
+        (0, -1, 456, 0, 0),
+        (0, 0, -1, 0, 0),
+    ],
 )
-async def test_destination_configuration_does_not_query_database(alert, daily, expected):
+async def test_destination_configuration_does_not_query_database(
+    owner, alert, daily, runtime, expected
+):
     from news_agent.alerts.destination import resolve_alert_destination
 
     settings = Settings(
-        _env_file=None, market_alert_chat_id=alert, daily_research_report_chat_id=daily
+        _env_file=None,
+        telegram_owner_user_id=owner,
+        market_alert_chat_id=alert,
+        daily_research_report_chat_id=daily,
+        runtime_alert_telegram_chat_id=runtime,
     )
 
     def forbidden_factory():

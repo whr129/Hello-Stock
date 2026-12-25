@@ -91,7 +91,8 @@ volume. Freeze manual refreshes and backfills during this operation. Reconcile
 unfinished jobs, assessments and uncertain sends before restarting writers.
 
 1. Validate the image revision, rootless daemon, private configuration, resources
-   and exclusive host lock. Save the previous image, configuration fingerprints,
+   and exclusive host lock. Run the 0011 read-only preflight on older revisions
+   before stopping any writer. Save the previous image, configuration fingerprints,
    Compose file, scripts and active service set in `releases/release.*`.
 2. Drain the active application services with a 180-second timeout. Check that
    writers stopped cleanly and PostgreSQL retained its identity.
@@ -114,10 +115,28 @@ roster, research quality or report delivery policy.
 a verified backup, a maintenance window for the unique index rebuild, and
 `TELEGRAM_OWNER_USER_ID` before promotion. Stop every old writer before migrating.
 Existing rows stay in place but require a fresh source poll to reestablish provenance.
-After `0010_source_articles`, the controller rejects application rollback to a
-bundle saved on an earlier schema. Old writers assume a globally unique URL.
+The controller requires a rollback bundle saved on the **same schema revision**.
+Writers from before 0010 assume a globally unique URL.
 Roll forward with compatible code or reconcile a verified isolated restore. A schema
 downgrade fails atomically when an article URL belongs to multiple sources.
+
+**Migration 0011 aligns the schema with the Python models.** Plan a maintenance
+window for PostgreSQL to lock and scan 13 tables. From a checkout of the candidate
+release against a database at 0010, the following standalone check is read-only.
+
+```bash
+PYTHONPATH=src python migrations/versions/0011_schema_integrity.py
+```
+
+The check counts missing values across 15 timestamps and three embedding parent
+IDs. It also verifies that the memory public ID has both a unique constraint and
+a standalone unique index. If the check fails, inspect a verified backup and
+recover missing facts from authoritative records before retrying. Do not assign
+the current time, guess parents or delete historical rows. The online migration
+repeats these checks after draining writers, enforces required values and drops
+only the duplicate index. Optional publication dates remain nullable. Downgrading
+0011 alone restores the index and previous nullability. Run `alembic check` on
+the migrated database to check for differences from the application models.
 
 Preflight failures leave running services unchanged. A failure after the drain
 leaves application services stopped. Startup failures stop the attempted release,

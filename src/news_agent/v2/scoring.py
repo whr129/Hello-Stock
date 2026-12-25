@@ -14,7 +14,7 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from news_agent.alerts.decision import JevDecision, JevError, build_questions
 from news_agent.alerts.openai_decision import (
@@ -22,6 +22,7 @@ from news_agent.alerts.openai_decision import (
     OPENAI_DECISION_MODEL,
     OpenAIDecisionClient,
 )
+from news_agent.ingestion.dedupe import exact_content_key
 from news_agent.settings import Settings
 from news_agent.storage.models import Source
 from news_agent.v2.eligibility import review_eligibility
@@ -70,6 +71,14 @@ class ResearchInputs:
     qualified_ids: frozenset[int]
 
 
+def observation_key(row: MarketObservation) -> str | int:
+    """Use the full captured content or keep the observation distinct."""
+    if len(row.excerpt or "") >= 8000:
+        # A legacy excerpt at the storage limit could hide different endings.
+        return (row.metadata_json or {}).get("copy_key") or row.id
+    return exact_content_key(row.title, row.excerpt) or row.id
+
+
 def research_inputs(
     event_type: str,
     linked: Iterable[tuple[MarketObservation, Source]],
@@ -78,9 +87,10 @@ def research_inputs(
     cutoff: datetime,
 ) -> ResearchInputs | None:
     """Bind paid and published evidence to the same eligible observations and issuers."""
-    observations = []
+    observations = {}
     origins = defaultdict(set)
-    for observation, source in linked:
+    seen_by_issuer = defaultdict(set)
+    for observation, source in sorted(linked, key=lambda pair: pair[0].id):
         issuers = direct.get(observation.id, set()) & members
         if not review_eligibility(
             source,
@@ -90,17 +100,21 @@ def research_inputs(
             now=cutoff,
         ).eligible:
             continue
-        observations.append(observation)
+        key = observation_key(observation)
+        # Never transfer issuer attribution from a copy to unrelated evidence.
+        observations.setdefault((key, frozenset(issuers)), observation)
         for issuer in issuers:
-            origins[issuer].add(observation.origin)
+            if key not in seen_by_issuer[issuer]:
+                origins[issuer].add(observation.origin)
+                seen_by_issuer[issuer].add(key)
     if not observations:
         return None
-    inputs = sorted(observations, key=lambda row: row.id)[:3]
+    inputs = list(observations.values())[:3]
     assessed = set().union(*(direct.get(row.id, set()) for row in inputs)) & members
     return ResearchInputs(
         research_payload(event_type, assessed, inputs),
         {issuer: len(hosts) for issuer, hosts in origins.items()},
-        frozenset(row.id for row in observations),
+        frozenset(row.id for row in observations.values()),
     )
 
 
@@ -138,6 +152,62 @@ def validated_materiality(decision: JevDecision) -> tuple[float, dict[str, float
     ):
         raise ValueError("Unexpected research provider")
     return expected, probabilities
+
+
+async def _cached_assessment(
+    session: AsyncSession, event: EventRevision, payload: dict[str, Any], digest: str, now: datetime
+) -> str | None:
+    """Recheck eligibility first. Only identical requests on this event can be reused."""
+    matching = select(EventAssessment).where(
+        EventAssessment.input_digest == digest,
+        EventAssessment.provider == "openai",
+        EventAssessment.model == OPENAI_DECISION_MODEL,
+        EventAssessment.prompt_version == PROMPT_VERSION,
+    )
+    existing = await session.scalar(matching.where(EventAssessment.event_revision_id == event.id))
+    if existing is not None:
+        return "cached" if existing.status == "completed" else existing.status
+    if (event.payload or {}).get("change") != "corroborated":
+        return None
+
+    # A reprint can add a revision without changing a single input. Preserve the
+    # original request's reservation and record any reuse on the new revision.
+    prior = await session.scalar(
+        matching.join(EventRevision)
+        .where(
+            EventRevision.event_key == event.event_key,
+            EventRevision.revision < event.revision,
+            EventRevision.known_at <= now,
+            EventAssessment.status.in_(("completed", "assessing", "unknown")),
+        )
+        .order_by(EventRevision.revision.desc())
+        .limit(1)
+    )
+    if prior is None:
+        return None
+    if prior.status != "completed":
+        return prior.status
+    if prior.assessed_at is None or prior.assessed_at > now:
+        return "assessing"
+    session.add(
+        EventAssessment(
+            event_revision_id=event.id,
+            input_digest=digest,
+            input_payload=payload,
+            provider=prior.provider,
+            model=prior.model,
+            prompt_version=PROMPT_VERSION,
+            status="completed",
+            created_at=now,
+            assessed_at=now,
+            materiality=prior.materiality,
+            probabilities=prior.probabilities,
+            result={**prior.result, "reused_assessment_id": prior.id},
+            cost_usd=ZERO,
+            reserved_usd=ZERO,
+        )
+    )
+    return "cached"
 
 
 class ResearchScoringService:
@@ -282,17 +352,9 @@ class ResearchScoringService:
                 return "ineligible"
             payload = inputs.payload
             digest = input_digest(payload)
-            existing = await session.scalar(
-                select(EventAssessment).where(
-                    EventAssessment.event_revision_id == event.id,
-                    EventAssessment.input_digest == digest,
-                    EventAssessment.provider == "openai",
-                    EventAssessment.model == OPENAI_DECISION_MODEL,
-                    EventAssessment.prompt_version == PROMPT_VERSION,
-                )
-            )
-            if existing is not None:
-                return "cached" if existing.status == "completed" else existing.status
+            cached = await _cached_assessment(session, event, payload, digest, now)
+            if cached is not None:
+                return cached
             period = now.strftime("%Y-%m")
             await session.execute(
                 insert(ResearchBudget)

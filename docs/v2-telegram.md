@@ -1,9 +1,19 @@
 # V2 Telegram cutover
 
-`V2_TELEGRAM_ENABLED` and `V2_REPORTS_ENABLED` default off. Interactive v2 reads
-require a matching private user ID configured as `TELEGRAM_OWNER_USER_ID` or a
-positive report or alert destination. Only the owner can invoke the supervisor.
-The owner defaults to zero and must be configured for administration or general chat.
+Hello Stock supports one private Telegram user. Set `TELEGRAM_OWNER_USER_ID`
+to your positive user ID. The sender and private chat must match that ID, including
+for V2 reads and feedback. Groups are excluded. Configure delivery separately.
+Daily, market and runtime destinations must each match the owner when used.
+A mismatched channel is blocked. A zero market target can reuse the explicit daily
+target. Neither the owner ID nor an incoming conversation opts you into messages.
+
+For existing installations with the owner unset, all positive delivery IDs must
+agree. A single daily or market recipient can access enabled V2 research. A
+runtime-only recipient cannot. Conflicting positive IDs block access and
+delivery, even if one channel is disabled. Only the configured owner can invoke
+the supervisor, including general chat and administration.
+
+`V2_TELEGRAM_ENABLED` and `V2_REPORTS_ENABLED` default off.
 Memory listings and administrative replies are excluded from new conversational
 context. Forgetting a saved fact preserves independently authored conversation history. With both switches enabled, `/research`, `/candidates` and
 `/researchstatus` read completed changes. `/signals MU` and `/research MU`

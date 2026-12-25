@@ -8,7 +8,6 @@ import time
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import or_, select, text
@@ -24,6 +23,9 @@ from news_agent.alerts.decision import (
 )
 from news_agent.alerts.destination import resolve_alert_destination
 from news_agent.alerts.evidence import (
+    ASSESSMENT_TEXT_LIMIT,
+    ASSESSMENT_TITLE_LIMIT,
+    EVENT_TEXT_LIMIT,
     ArticleEvidence,
     event_identity,
     latest_evidence,
@@ -63,7 +65,9 @@ from news_agent.harness.config import load_harness_config
 from news_agent.harness.contracts import CapabilitySpec, ToolCall
 from news_agent.harness.executor import Executor
 from news_agent.harness.registry import CapabilityRegistry
+from news_agent.ingestion.dedupe import exact_content_key
 from news_agent.research.extraction import MentionExtractor
+from news_agent.research.source_health import is_primary_article
 from news_agent.settings import Settings
 from news_agent.storage.models import Article, Source
 from news_agent.storage.queries import distinct_on
@@ -77,6 +81,16 @@ class AssessmentInput(BaseModel):
 
 def _digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _model_state(state: dict[str, Any]) -> dict[str, Any]:
+    """Keep internal copy keys out of prompts, paid decision identity and token estimates."""
+    return state | {
+        "evidence": [
+            {key: value for key, value in row.items() if key != "copy_key"}
+            for row in state["evidence"]
+        ]
+    }
 
 
 def assessment_state(
@@ -99,8 +113,12 @@ def build_evidence_state(
 ) -> dict[str, Any]:
     rows = []
     for item in latest_evidence(evidence)[-6:]:
-        row = item.model_dump(mode="json", exclude={"provider_metadata"})
-        row.update(text=item.text[:500], title=item.title[:300])
+        row = item.model_dump(mode="json", exclude={"provider_metadata", "copy_key"})
+        row.update(
+            text=item.text[:ASSESSMENT_TEXT_LIMIT], title=item.title[:ASSESSMENT_TITLE_LIMIT]
+        )
+        if len(item.text) >= ASSESSMENT_TEXT_LIMIT or len(item.title) >= ASSESSMENT_TITLE_LIMIT:
+            row["copy_key"] = item.copy_key
         rows.append(row)
     return {
         "evidence": rows,
@@ -235,20 +253,14 @@ class MarketAlertService:
             text=f"{article.title}\n{article.extracted_text or ''}",
             related_tickers=article.related_tickers or (),
         )
-        host = (urlsplit(article.url).hostname or "").lower()
-        source_host = (urlsplit(source.url).hostname or "").lower()
-        config = source.config or {}
-        primary = source.trust_score >= 0.85 and host == source_host and (
-            host.endswith(".gov") or config.get("primary_source") is True
-            or source.category == "company_ir"
-        )
         try:
             return ArticleEvidence(
                 article_id=str(article.id),
                 revision=getattr(article, "revision", 1),
                 url=article.url,
                 title=article.title,
-                text=(article.extracted_text or "")[:4000],
+                text=(article.extracted_text or "")[:EVENT_TEXT_LIMIT],
+                copy_key=exact_content_key(article.title, article.extracted_text),
                 published_at=article.published_at,
                 first_seen_at=(
                     article.updated_at
@@ -259,7 +271,7 @@ class MarketAlertService:
                 source_name=source.name,
                 provider=source.provider,
                 trust_score=source.trust_score,
-                primary_source=primary,
+                primary_source=is_primary_article(article, source),
                 category=article.category,
                 content_hash=article.content_hash,
                 provider_metadata=article.provider_metadata or {},
@@ -359,6 +371,16 @@ class MarketAlertService:
             ),
             None,
         )
+        revision_key = identity.revision_key
+        if existing and evidence.copy_key and revision_key not in existing.revision_history:
+            # Older revisions included the URL in their hash. A repost after upgrade
+            # must not reopen a completed alert or supersede an in-flight delivery.
+            if any(
+                "copy_key" not in row
+                and ArticleEvidence.model_validate(row).copy_key == evidence.copy_key
+                for row in existing.evidence
+            ):
+                revision_key = existing.revision_key
         event = await repo.register_event(
             existing.event_key if existing else identity.key,
             scope=identity.scope,
@@ -366,7 +388,7 @@ class MarketAlertService:
             tickers=evidence.tickers,
             evidence=[evidence.model_dump(mode="json")],
             payload=identity.to_dict(),
-            revision_key=identity.revision_key,
+            revision_key=revision_key,
             now=now,
             aliases=[identity.key],
         )
@@ -378,7 +400,7 @@ class MarketAlertService:
         state = self._state(items)
         await repo.prepare_decision(
             event.id,
-            input_digest=_digest(state),
+            input_digest=_digest(_model_state(state)),
             kind="shock",
             model_revision=self.revision,
             input_payload={"state": state, "tickers": event.tickers[:10]},
@@ -547,6 +569,7 @@ class MarketAlertService:
                 ],
             )
             item.input_payload = payload
+            model_payload = payload | {"state": _model_state(payload["state"])}
             records = [ArticleEvidence.model_validate(row) for row in payload["state"]["evidence"]]
             expired = not records or all(
                 row.published_at + timedelta(minutes=self.settings.market_alert_max_age_minutes)
@@ -556,7 +579,7 @@ class MarketAlertService:
             blocked = None
             if expired:
                 blocked = ("evidence_expired", "expired")
-            elif len(json.dumps(payload["state"], ensure_ascii=False)) > 12000:
+            elif len(json.dumps(model_payload["state"], ensure_ascii=False)) > 12000:
                 blocked = ("input_too_large", "input_too_large")
             elif not self.allowed or not self._has_decision_key:
                 blocked = ("capability_unavailable", "unavailable")
@@ -576,7 +599,7 @@ class MarketAlertService:
             if blocked is None and not await repo.reserve_budget(
                 decision_id,
                 token,
-                amount_usd=self._reservation(payload),
+                amount_usd=self._reservation(model_payload),
                 monthly_limit_usd=self.settings.jev_monthly_budget_usd,
                 now=now,
             ):
@@ -600,7 +623,9 @@ class MarketAlertService:
         )
         result = await self.executor.execute(
             ToolCall(
-                id=str(decision_id), capability_id=ALERT_ASSESS_CAPABILITY.id, arguments=payload
+                id=str(decision_id),
+                capability_id=ALERT_ASSESS_CAPABILITY.id,
+                arguments=model_payload,
             ),
             context,
         )
@@ -843,8 +868,12 @@ class MarketAlertService:
                             )
             for (ticker, provider, model), observations in sorted(groups.items()):
                 await self._lock(session, f"sentiment:{ticker}:{provider}:{model}")
+                # A later repost cannot supply an extra publisher or confirmation batch.
+                records = [by_id[key] for key in {item.article_id for item in observations}]
+                selected = {item.article_id for item in latest_evidence(records)}
                 windows = aggregate_windows(
-                    observations, ticker=ticker, provider=provider, model_version=model, as_of=now
+                    (item for item in observations if item.article_id in selected),
+                    ticker=ticker, provider=provider, model_version=model, as_of=now,
                 )
                 previous = await repo.latest_sentiment(ticker, provider, model)
                 state = SentimentChangeState.model_validate(previous.state) if previous else None
@@ -874,11 +903,7 @@ class MarketAlertService:
                 )
                 if not change.eligible:
                     continue
-                latest = sorted(
-                    (row for row in evidence if ticker in row.tickers),
-                    key=lambda row: row.published_at,
-                    reverse=True,
-                )[:6]
+                latest = latest_evidence([row for row in evidence if ticker in row.tickers])[-6:]
                 if not latest or max(row.first_seen_at for row in latest) < self.started_at:
                     continue
                 state_payload = self._state(latest, windows=windows.model_dump(mode="json"))
@@ -903,7 +928,7 @@ class MarketAlertService:
                 )
                 await repo.prepare_decision(
                     event.id,
-                    input_digest=_digest(state_payload),
+                    input_digest=_digest(_model_state(state_payload)),
                     kind="sentiment",
                     model_revision=self.revision,
                     input_payload={"state": state_payload, "tickers": [ticker]},

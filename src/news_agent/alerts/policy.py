@@ -105,7 +105,7 @@ def guard_delivery(
         return DeliveryGuard(False, "low_confidence")
     fresh = [
         item
-        for item in evidence
+        for item in latest_evidence(evidence)
         if (
             timedelta(0) <= now - item.published_at <= timedelta(minutes=config.max_age_minutes)
             and item.first_seen_at <= now

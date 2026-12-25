@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from telegram import Bot
 from telegram.error import TelegramError
 
+from news_agent.bot.access import private_target_allowed
 from news_agent.settings import Settings
 from news_agent.storage.repositories import (
     RuntimeAlertRepository,
@@ -127,15 +128,13 @@ class RuntimeAlertService:
         message_text: str,
         error_id: int | None = None,
     ) -> None:
-        target = str(self.settings.runtime_alert_telegram_chat_id or "")
+        chat_id = self.settings.runtime_alert_telegram_chat_id
+        target = str(chat_id or "")
         delivered_at: datetime | None = None
         status = "skipped"
-        if self.bot and self.settings.runtime_alert_telegram_chat_id:
+        if self.bot and private_target_allowed(self.settings, chat_id):
             try:
-                await self.bot.send_message(
-                    chat_id=self.settings.runtime_alert_telegram_chat_id,
-                    text=message_text,
-                )
+                await self.bot.send_message(chat_id=chat_id, text=message_text)
             except TelegramError as exc:
                 logger.warning(
                     "runtime alert delivery failed target=%s error=%s",

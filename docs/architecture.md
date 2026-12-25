@@ -67,6 +67,9 @@ memory and shared tables remain supported independently.
 
 ## Deferred work
 
+- Keep Telegram single-user for now. Before adding another user, separate operator
+  and reader permissions, require per-user delivery consent and test isolation of
+  memory, private sources, reply history, feedback and delivery retries across users.
 - Configure Tailscale before connecting Codex. Assess a private proxy only if needed.
 - Add a cost-control dashboard to observability. Track monthly limits, actual and
   reserved spend, cost per useful result and overruns by service.

@@ -44,15 +44,17 @@ async def test_feedback_idempotent_insert_and_invalid_rating_never_writes():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "enabled,chat_type,user_id",
+    "enabled,chat_type,user_id,owner,daily",
     [
-        (False, "private", 42),
-        (True, "group", 42),
-        (True, "private", 99),
+        (False, "private", 42, 42, 0),
+        (True, "group", 42, 42, 0),
+        (True, "private", 99, 42, 0),
+        (True, "private", 42, 99, 0),
+        (True, "private", 42, 0, 99),
     ],
 )
 async def test_callback_acknowledges_but_does_not_access_unauthorized_data(
-    enabled, chat_type, user_id
+    enabled, chat_type, user_id, owner, daily
 ):
     factory = Mock()
     query = SimpleNamespace(
@@ -62,7 +64,10 @@ async def test_callback_acknowledges_but_does_not_access_unauthorized_data(
         message=SimpleNamespace(chat=SimpleNamespace(id=42, type=chat_type), message_id=11),
     )
     settings = SimpleNamespace(
-        v2_feedback_enabled=enabled, market_alert_chat_id=42, daily_research_report_chat_id=0
+        v2_feedback_enabled=enabled,
+        telegram_owner_user_id=owner,
+        market_alert_chat_id=42,
+        daily_research_report_chat_id=daily,
     )
     context = SimpleNamespace(
         application=SimpleNamespace(bot_data={"settings": settings, "session_factory": factory})

@@ -1,11 +1,39 @@
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import SupportsFloat, SupportsIndex, TypedDict
 
+from news_agent.ingestion.dedupe import exact_content_key
 from news_agent.research.schemas import CandidateExplanation, EvidenceStrength
-from news_agent.storage.models import MarketSignalSnapshot
+from news_agent.research.source_health import is_primary_article
+from news_agent.storage.models import Article, MarketMention, MarketSignalSnapshot, Source
 
 HIGH_TRUST_DIRECT_SOURCE_THRESHOLD = 0.95
+MentionRow = tuple[MarketMention, Article | None, Source | None]
+
+
+def independent_mentions(rows: Iterable[MentionRow]) -> list[MentionRow]:
+    """Choose one citation per verbatim article per signal, before scoring or clipping."""
+    selected: dict[tuple[str | None, str | None, str | int], MentionRow] = {}
+    keys: dict[int, str | None] = {}
+    for row in rows:
+        mention, article, _ = row
+        copy_key = None
+        if article:
+            if article.id not in keys:
+                keys[article.id] = exact_content_key(article.title, article.extracted_text)
+            copy_key = keys[article.id]
+        key = (mention.ticker, mention.theme, copy_key or mention.id)
+        previous = selected.get(key)
+        if previous is None or _citation_priority(row) > _citation_priority(previous):
+            selected[key] = row
+    return sorted(selected.values(), key=lambda row: row[0].created_at, reverse=True)
+
+
+def _citation_priority(row: MentionRow) -> tuple[bool, float, int]:
+    mention, article, source = row
+    primary = bool(article and source and is_primary_article(article, source))
+    return primary, mention.trust_score, -mention.id
 
 
 class _EvidenceProfile(TypedDict):

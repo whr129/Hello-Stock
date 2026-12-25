@@ -196,11 +196,17 @@ async def test_timeline_shows_latest_withdrawal_and_pins_older_superseded_page(m
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("chat_type,user_id", [("group", 42), ("private", 99)])
-async def test_v2_requires_configured_private_chat(monkeypatch, chat_type, user_id):
-    query = AsyncMock()
+@pytest.mark.parametrize(
+    "chat_type,user_id,owner,market",
+    [("group", 42, 42, 0), ("private", 99, 42, 0), ("private", 42, 99, 0), ("private", 42, 0, 99)],
+)
+async def test_v2_requires_configured_private_chat(monkeypatch, chat_type, user_id, owner, market):
+    query = AsyncMock(return_value=view())
     monkeypatch.setattr("news_agent.v2.telegram.query_view", query)
     update, context = update_context(chat_type=chat_type, user_id=user_id)
+    settings = context.application.bot_data["settings"]
+    settings.telegram_owner_user_id = owner
+    settings.market_alert_chat_id = market
     assert await handle_v2(update, context)
     query.assert_not_awaited()
 
@@ -210,6 +216,9 @@ async def test_changes_uses_read_view_and_themes_require_publish(monkeypatch):
     query = AsyncMock(return_value=view())
     monkeypatch.setattr("news_agent.v2.telegram.query_view", query)
     update, context = update_context()
+    settings = context.application.bot_data["settings"]
+    settings.telegram_owner_user_id = 42
+    settings.daily_research_report_chat_id = 99
     assert await handle_v2(update, context)
     assert query.await_args.args[2] == "get_market_changes"
     update.message.text = "/themes"

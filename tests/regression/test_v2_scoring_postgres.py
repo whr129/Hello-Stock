@@ -13,6 +13,7 @@ from test_alert_storage_postgres import URL, sessions  # noqa: F401
 from news_agent.alerts.decision import JevDecision, JevUsage
 from news_agent.alerts.openai_decision import OPENAI_DECISION_MODEL
 from news_agent.storage.models import Source
+from news_agent.v2.capture import capture_item, event_key
 from news_agent.v2.models import (
     EventAssessment,
     EventEvidence,
@@ -26,6 +27,7 @@ from news_agent.v2.models import (
 )
 from news_agent.v2.projection import publish_projection
 from news_agent.v2.scoring import ResearchScoringService, reconcile_assessment
+from news_agent.v2.telegram import event_text
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
 
@@ -162,6 +164,102 @@ def service(factory, client):
         ),
         client=client,
     )
+
+
+@pytest.mark.asyncio
+async def test_reprints_keep_citations_but_count_once_until_corrected(sessions):  # noqa: F811
+    _, now, key = await seed(sessions)
+    original = "Synthetic " + key + "x" * 8000
+    seen = []
+    for i, suffix in [(0, "10%"), (1, "10%"), (1, "15%")]:
+        url = f"https://publisher{i}.example.com/{key}"
+        async with sessions.begin() as db:
+            source = await db.scalar(select(Source).where(Source.url == url))
+            if source is None:
+                source = Source(name="Publisher", url=url, external_account="", enabled=True)
+                db.add(source)
+                await db.flush()
+            observation = await capture_item(
+                db, source, url=url, title="Synthetic earnings", text=original + suffix,
+                published_at=now, metadata={"copy_key": "untrusted"},
+            )
+            assert observation.metadata_json["copy_key"] != "untrusted"
+            seen.append(observation.id)
+        if len(seen) == 1:
+            continue
+        run_id = await publish_projection(sessions, cutoff=datetime.now(UTC))
+        async with sessions() as db:
+            projection = await db.get(ProjectionRun, run_id)
+            event = next(
+                e for e in projection.payload["events"]
+                if any(o["id"] == observation.id for o in e["evidence"])
+            )
+            assert {o["id"] for o in event["evidence"]} == {seen[0], seen[-1]}
+            if len(seen) == 2:
+                assert event["independent_sources"] == 1
+                assert event_text(event).startswith("Reprint")
+            else:
+                assert event["independent_sources"] == 2
+                assert event_text(event).startswith("Corrected")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["reprint", "unknown", "different_input", "revoked"])
+async def test_reprint_rechecks_input_before_reusing_assessment(sessions, scenario):  # noqa: F811
+    unknown = scenario == "unknown"
+    ids, now, key = await seed(sessions)
+    title, body = "Synthetic earnings", f"Revenue rose at {key}."
+    url = f"https://mirror.example.com/{key}"
+    async with sessions.begin() as db:
+        event = await db.get(EventRevision, ids[0])
+        event.event_key = event_key({}, url, title, body)
+        original = await db.scalar(
+            select(MarketObservation).join(EventEvidence)
+            .where(EventEvidence.event_revision_id == event.id)
+        )
+        original.excerpt = body
+    client = FakeClient(unknown=unknown)
+    engine = service(sessions, client)
+    assert await engine.assess(ids[0], now=now) == ("unknown" if unknown else "completed")
+    async with sessions.begin() as db:
+        source = Source(name="Mirror", url=url, external_account="", enabled=True)
+        db.add(source)
+        await db.flush()
+        metadata = {"event_type": "other"} if scenario == "different_input" else {}
+        mirror = await capture_item(
+            db, source, url=url, title=title, text=body, published_at=now, metadata=metadata
+        )
+        revision = await db.scalar(
+            select(EventRevision).join(EventEvidence)
+            .where(EventEvidence.observation_id == mirror.id)
+        )
+        assert revision.prior_revision_id == ids[0]
+        if scenario == "revoked":
+            official = await db.get(Source, original.source_id)
+            official.config = {}
+    if scenario == "different_input":
+        # The first call spent part of the budget. Changed requests still need a reservation.
+        assert await engine.assess(revision.id) == "budget_exhausted"
+        return
+    if scenario == "revoked":
+        assert await engine.assess(revision.id) == "ineligible"
+        return
+    assert await engine.assess(revision.id) == ("unknown" if unknown else "cached")
+    assert client.calls == 1
+    async with sessions() as db:
+        prior = await db.scalar(
+            select(EventAssessment).where(EventAssessment.event_revision_id == ids[0])
+        )
+        cached = await db.scalar(
+            select(EventAssessment).where(EventAssessment.event_revision_id == revision.id)
+        )
+        if unknown:
+            assert prior.reserved_usd > 0 and cached is None
+        else:
+            assert cached.result["reused_assessment_id"] == prior.id
+            assert cached.cost_usd == cached.reserved_usd == 0
+            assert cached.materiality == prior.materiality
+            assert cached.input_payload == prior.input_payload
 
 
 @pytest.mark.asyncio
@@ -336,7 +434,6 @@ async def test_publication_rechecks_scored_inputs_when_source_loses_approval(ses
 
 
 async def test_withdrawal_round_trip_preserves_previous_window(sessions):  # noqa: F811
-    from news_agent.v2.capture import capture_item
     from news_agent.v2.replay import replay
     from news_agent.v2.replay_export import export_replay
 

@@ -15,6 +15,10 @@ and distinct issuer IDs. It includes all nine feed owners and MU. It is neither
 the Nasdaq-100 index nor a market-cap ranking. The research group uses dated
 issuer disclosures. Its single industry limits what the test can establish.
 
+Use the issuer's release for what the company announced. Keep separate reporting
+for context, verification and leads outside the nine direct feeds. A discovery
+headline cannot stand in for a missing official release or mark a company covered.
+
 ### Full ranking contract
 
 The original top-500 importer remains available separately. It requires dated
@@ -55,6 +59,10 @@ Migration `0008_versioned_research` adds these tables. Migration `0009_alert_fee
 adds private feedback. Migration `0010_source_articles` scopes article URLs to a source
 and marks legacy rows unverified. Re-poll the configured sources before evaluating
 coverage. Old snapshots remain historical artifacts and may need independent review.
+Migration `0011_schema_integrity` enforces required timestamps and parent IDs for
+embeddings and removes the duplicate memory ID index. Both migrations retain
+per-source articles and their references. Copies are discounted when weighing
+evidence, so a future correction can still be traced to its publisher.
 See the [upgrade and rollback limits](ci-cd.md#failure-and-application-only-rollback).
 The application preserves revisions and completed snapshots. SQL constraints enforce
 identity and references; the privileged application role can still modify records.

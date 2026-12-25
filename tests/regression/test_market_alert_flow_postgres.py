@@ -17,6 +17,7 @@ from news_agent.alerts.delivery import MarketAlertDispatcher
 from news_agent.alerts.openai_decision import OPENAI_DECISION_PROMPT_VERSION
 from news_agent.alerts.service import MarketAlertService
 from news_agent.alerts.storage import AlertRepository, MarketAlertDecision, MarketAlertDelivery
+from news_agent.ingestion.dedupe import content_hash
 from news_agent.ingestion.providers import NormalizedIngestItem
 from news_agent.settings import Settings
 from news_agent.storage.models import Article, Source, User
@@ -153,6 +154,59 @@ async def test_fresh_ingestion_decision_delivery_daily_context_and_poll_dedup(fl
         assert len(decisions) == len(deliveries) == 1
         assert decisions[0].status == "completed"
         assert deliveries[0].status == "delivered"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_mirror_keeps_both_audit_rows_without_new_revision_payment_or_alert(flow, legacy):
+    from news_agent.alerts.storage import MarketAlertEvent
+
+    assert (await flow.service.process_once())["queued"] == 1
+    assert await flow.dispatcher.dispatch_once() == 1
+    mirror_url = "https://mirror.example/" + uuid4().hex
+    flow.service.started_at = datetime.now(UTC)
+    async with flow.sessions.begin() as session:
+        if legacy:
+            event = (await session.scalars(select(MarketAlertEvent))).one()
+            event.revision_key = "old-url-specific-digest"
+            event.revision_history = [event.revision_key]
+            event.evidence = [
+                {key: value for key, value in row.items() if key != "copy_key"}
+                for row in event.evidence
+            ]
+        original = await session.scalar(select(Article).where(Article.url == flow.url + "/story"))
+        mirror = Source(
+            url=mirror_url, name="Wire mirror", external_account=mirror_url, trust_score=0.99
+        )
+        session.add(mirror)
+        await session.flush()
+        mirror_id = mirror.id
+        await ArticleRepository(session).upsert_article(
+            source_id=mirror_id,
+            url=mirror_url + "/story",
+            title=original.title,
+            extracted_text=original.extracted_text,
+            content_hash=content_hash(original.title, original.extracted_text, mirror_url),
+            published_at=original.published_at,
+            category=original.category,
+            related_tickers=original.related_tickers,
+        )
+    try:
+        assert (await flow.service.process_once())["evidence"] == 1  # Only the new mirror.
+        assert flow.client.assess.await_count == 1
+        assert await flow.dispatcher.dispatch_once() == 0
+        context = await flow.service.report_context(datetime.now(UTC))
+        assert flow.url + "/story" in context and mirror_url not in context
+        async with flow.sessions() as session:
+            event = (await session.scalars(select(MarketAlertEvent))).one()
+            assert event.revision == 1 and len(event.revision_history) == 1
+            assert {item["url"] for item in event.evidence} == {
+                flow.url + "/story", mirror_url + "/story",
+            }
+            assert len((await session.scalars(select(MarketAlertDecision))).all()) == 1
+    finally:
+        async with flow.sessions.begin() as session:
+            await session.execute(delete(Article).where(Article.source_id == mirror_id))
+            await session.execute(delete(Source).where(Source.id == mirror_id))
 
 
 @pytest.mark.parametrize("private_first", [False, True])

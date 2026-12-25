@@ -7,10 +7,12 @@ from news_agent.alerts.decision import JevDecision, JevUsage
 from news_agent.alerts.evidence import (
     ArticleEvidence,
     event_identity,
+    latest_evidence,
     provider_observations,
     same_event,
 )
 from news_agent.alerts.policy import DeliveryPolicyConfig, format_alert, guard_delivery
+from news_agent.alerts.service import build_evidence_state
 
 NOW = datetime(2026, 10, 30, 16, tzinfo=UTC)
 
@@ -138,8 +140,58 @@ def test_freshness_and_independent_corroboration():
         guard_delivery(decision(), [secondary, duplicate], config=config(), now=NOW).reason
         == "insufficient_corroboration"
     )
-    independent = article(url="https://independent.com/story", primary_source=False)
+    independent = article(
+        article_id="3",
+        url="https://independent.com/story",
+        text="An independent account of the factory closure.",
+        primary_source=False,
+    )
     assert guard_delivery(decision(), [secondary, independent], config=config(), now=NOW).allowed
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_cross_host_copies_have_one_vote_and_one_attributed_citation(reverse):
+    first = article(primary_source=False, content_hash="wire-url")
+    mirror = article(
+        article_id="2",
+        url="https://mirror.example/story",
+        title=first.title.upper(),
+        text=" EVIDENCE  ",
+        content_hash="mirror-url",
+        primary_source=False,
+    )
+    rows = [mirror, first] if reverse else [first, mirror]
+    assert event_identity(first).revision_key == event_identity(mirror).revision_key
+    assert build_evidence_state(rows) == build_evidence_state([first])
+    assert guard_delivery(decision(), rows, config=config(), now=NOW).reason == (
+        "insufficient_corroboration"
+    )
+    assert mirror.url not in format_alert(decision(), rows)
+    primary = article(
+        article_id="3", url="https://issuer.example/release", trust_score=0.9,
+        source_name="Issuer IR",
+    )
+    rows.insert(0 if reverse else 2, primary)
+    assert latest_evidence(rows) == [primary]
+    assert guard_delivery(decision(), rows, config=config(), now=NOW).allowed
+    assert build_evidence_state(rows) == build_evidence_state([primary])
+    assert primary.url in format_alert(decision(), rows)
+    assert first.url not in format_alert(decision(), rows)
+    assert len(rows) == 3
+
+
+def test_identical_prompt_excerpts_do_not_hide_distinct_full_articles():
+    prefix = "company reported results " * 210
+    first = article(text=prefix + "revenue fell 10%", primary_source=False)
+    second = article(
+        article_id="2", url="https://independent.example/story",
+        text=prefix + "revenue fell 20%", primary_source=False,
+    )
+    assert event_identity(first).revision_key != event_identity(second).revision_key
+    state = build_evidence_state([first, second])
+    records = [ArticleEvidence.model_validate(item) for item in state["evidence"]]
+    assert len(records) == 2 and records[0].text == records[1].text
+    assert guard_delivery(decision(), records, config=config(), now=NOW).allowed
 
 
 def test_defer_until_all_limits_clear_and_critical_only_overrides_quiet():
@@ -246,8 +298,6 @@ def test_material_revision_bypasses_only_cooldown_after_jev_confirmation():
 
 
 def test_latest_revision_is_formatted_without_mutating_evidence_audit():
-    from news_agent.alerts.evidence import latest_evidence
-
     old = article(title="Initial headline", revision=1)
     corrected = article(
         title="Corrected new headline", revision=2, first_seen_at=NOW + timedelta(seconds=1)
@@ -260,3 +310,7 @@ def test_latest_revision_is_formatted_without_mutating_evidence_audit():
     assert "Initial headline" not in message
     alias = corrected.model_copy(update={"article_id": "alias", "first_seen_at": NOW})
     assert latest_evidence([alias, old, corrected]) == [corrected]
+    repost = article(
+        article_id="2", title=old.title, url="https://mirror.example/story", primary_source=False
+    )
+    assert latest_evidence([old, repost, corrected]) == [corrected]
