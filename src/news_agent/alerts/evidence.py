@@ -14,7 +14,12 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
 from news_agent.alerts.sentiment import SentimentObservation
+from news_agent.ingestion.dedupe import exact_content_key
 from news_agent.research.web_search import canonicalize_public_url
+
+EVENT_TEXT_LIMIT = 4000
+ASSESSMENT_TITLE_LIMIT = 300
+ASSESSMENT_TEXT_LIMIT = 500
 
 
 class ArticleEvidence(BaseModel):
@@ -35,6 +40,7 @@ class ArticleEvidence(BaseModel):
     primary_source: bool = False
     category: str = ""
     content_hash: str = ""
+    copy_key: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
     provider_metadata: dict[str, JsonValue] = Field(default_factory=dict)
 
     @field_validator("url")
@@ -64,25 +70,53 @@ class ArticleEvidence(BaseModel):
         # Vendor/source IDs are not independent corroborating publishers.
         host = (urlsplit(self.url).hostname or "").removeprefix("www.")
         object.__setattr__(self, "source_id", host)
+        # Older audits only retained bounded excerpts. Never infer equality at a cutoff.
+        if (
+            self.copy_key is None
+            and len(self.title) != ASSESSMENT_TITLE_LIMIT
+            and len(self.text) not in (ASSESSMENT_TEXT_LIMIT, EVENT_TEXT_LIMIT)
+        ):
+            object.__setattr__(self, "copy_key", exact_content_key(self.title, self.text))
         return self
 
 
 def latest_evidence(evidence: Sequence[ArticleEvidence]) -> list[ArticleEvidence]:
     """Current presentation view; the caller's full revision audit is never mutated."""
-    selected = []
-    article_ids: set[str] = set()
-    urls: set[str] = set()
+    by_url: dict[str, ArticleEvidence] = {}
+    revisions: dict[str, int] = {}
+    superseded: set[str] = set()
     for item in sorted(
         evidence,
         key=lambda row: (row.revision, row.first_seen_at, row.content_hash, row.article_id),
         reverse=True,
     ):
-        if item.article_id in article_ids or item.url in urls:
+        if item.article_id in revisions:
+            if item.primary_source and item.copy_key and item.revision < revisions[item.article_id]:
+                superseded.add(item.copy_key)
             continue
-        selected.append(item)
-        article_ids.add(item.article_id)
-        urls.add(item.url)
-    return sorted(selected, key=lambda row: (row.published_at, row.article_id))
+        revisions[item.article_id] = item.revision
+        current = by_url.get(item.url)
+        if current is None or (
+            item.copy_key
+            and item.copy_key == current.copy_key
+            and (item.primary_source, item.trust_score)
+            > (current.primary_source, current.trust_score)
+        ):
+            by_url[item.url] = item
+
+    # Choose a whole row so trust, timestamp and citation always belong together.
+    representatives: dict[str, ArticleEvidence] = {}
+    for item in sorted(
+        by_url.values(),
+        key=lambda row: (
+            not row.primary_source, row.trust_score < 0.7, row.first_seen_at, row.article_id
+        ),
+    ):
+        # A stale repost must not reintroduce a claim the primary source corrected.
+        if not item.primary_source and item.copy_key in superseded:
+            continue
+        representatives.setdefault(item.copy_key or item.url, item)
+    return sorted(representatives.values(), key=lambda row: (row.published_at, row.article_id))
 
 
 class EventIdentity(BaseModel):
@@ -150,7 +184,8 @@ def event_identity(evidence: ArticleEvidence) -> EventIdentity:
         key=_digest(identity),
         scope=scope,
         event_type=event_type,
-        revision_key=_digest([evidence.title, evidence.text, evidence.content_hash]),
+        revision_key=evidence.copy_key
+        or _digest([evidence.title, evidence.text, evidence.content_hash]),
         occurred_at=evidence.published_at,
         tokens=tokens,
         identifiers=identifiers,

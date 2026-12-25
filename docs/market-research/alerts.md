@@ -7,6 +7,12 @@ model classifies the evidence. Application policy decides whether an immediate m
 may be sent. The daily research report and operator error notifications have separate
 switches.
 
+Syndicated copies of the same title and body count once within an event.
+Comparison ignores case and whitespace. A matching headline alone is insufficient.
+A verified primary source takes priority when selecting a citation for identical
+text. The alert audit retains the source rows. Independent reporting can still
+corroborate the event under the normal trust and freshness rules.
+
 ## Start in shadow mode
 
 1. Apply `alembic upgrade head` before starting the scheduler. Migration
@@ -93,7 +99,8 @@ reservation conservatively. These limits exclude research calls and other provid
 
 ## Enable delivery or roll back
 
-Set `MARKET_ALERT_CHAT_ID` to a positive private chat ID and confirm bot access.
+Set `MARKET_ALERT_CHAT_ID` to the private owner's ID and confirm bot access.
+The [single-user rule](../v2-telegram.md) also applies to queued deliveries.
 Zero reuses a positive `DAILY_RESEARCH_REPORT_CHAT_ID`. Negative targets and missing
 destinations disable sending. Conversation history never selects a recipient.
 

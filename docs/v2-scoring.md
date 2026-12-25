@@ -36,7 +36,10 @@ policy has its own `MARKET_ALERT_STRICT_SOURCES` switch.
 Each request carries at most three qualifying excerpts of 2,000 characters each.
 Reserve the greater of the estimated cost and `RESEARCH_REQUEST_RESERVE_USD`
 before network access. Cache by event revision, input digest, provider, model and
-prompt version. Leave uncertain reservations in place pending verified cost,
+prompt version. For additional reporting on the same event, an identical eligible
+request can reuse a completed assessment. The new revision records the original
+assessment ID and zero additional cost. A pending or uncertain request with those
+same inputs blocks a second call. Leave uncertain reservations in place pending verified cost,
 request ID and operator reconciliation. Do not automatically retry ambiguous calls.
 
 | Level | Rule |
@@ -53,13 +56,18 @@ window. An explicit previous run sets the window start to that cutoff instead.
 Daily message comparison uses the last confirmed compatible delivery. Report stale
 sources after two hours. A revoked observation withholds the affected snapshot.
 
-Snapshot version `materiality-v3` builds the same bounded evidence payload for
+Snapshot version `materiality-v3.1` builds the same bounded evidence payload for
 assessment and publication. Match the input digest, provider, model, prompt and
 revision at the cutoff. An earlier assessment loses its place if its inputs no
 longer qualify. Each issuer can use only its own qualifying sources for ordering.
+After eligibility checks, identical copies for the same issuer set occupy one
+of the three evidence slots. Each issuer counts the report once. Snapshots keep
+every permitted citation, putting distinct reports before copies. A second copy
+of the same report appears as a reprint in Telegram. The first delivery under
+this version establishes a new comparison baseline.
 With no model scores, qualifying releases lead by independent origin count and
 recency. Unqualified mentions stay visible as unscored fallbacks. Event and
-issuer IDs break remaining ties. The first compatible delivery starts a new baseline.
+issuer IDs break remaining ties.
 The probability formula, prompts, thresholds, and budget settings are unchanged.
 
 As in v2, coverage counts only issuer feeds with a clean poll

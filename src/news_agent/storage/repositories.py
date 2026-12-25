@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -8,6 +9,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from news_agent.research.analysis import MentionRow, independent_mentions
 from news_agent.research.source_health import update_source_health_metrics
 from news_agent.settings import Settings
 from news_agent.storage.models import (
@@ -653,19 +655,26 @@ class MarketMentionRepository:
         )
         return list(result.all())
 
-    async def aggregate(self, *, since: datetime) -> list[MentionAggregate]:
-        result = await self.session.execute(
+    async def _independent_rows(
+        self, *, since: datetime, tickers_only: bool = False
+    ) -> list[MentionRow]:
+        statement = (
             select(MarketMention, Article, Source)
             .outerjoin(Article, Article.id == MarketMention.article_id)
             .outerjoin(Source, Source.id == MarketMention.source_id)
             .where(MarketMention.created_at >= since)
             .where(or_(Article.id.is_(None), Article.source_verified.is_(True)))
             .where(or_(Article.id.is_(None), MarketMention.article_revision == Article.revision))
-            .order_by(MarketMention.created_at.desc())
         )
+        if tickers_only:
+            statement = statement.where(MarketMention.ticker.is_not(None))
+        result = await self.session.execute(statement)
+        return independent_mentions(result.all())
+
+    async def aggregate(self, *, since: datetime) -> list[MentionAggregate]:
         grouped: dict[tuple[str | None, str | None], list[MarketMention]] = {}
         evidence_by_mention_id: dict[int, dict[str, object]] = {}
-        for mention, article, source in result.all():
+        for mention, article, source in await self._independent_rows(since=since):
             key = (mention.ticker, mention.theme)
             if key == (None, None):
                 continue
@@ -699,18 +708,11 @@ class MarketMentionRepository:
         return aggregates
 
     async def top_tickers(self, *, since: datetime, limit: int = 25) -> list[str]:
-        result = await self.session.execute(
-            select(MarketMention.ticker, func.sum(MarketMention.mention_count).label("mentions"))
-            .outerjoin(Article, Article.id == MarketMention.article_id)
-            .where(MarketMention.created_at >= since)
-            .where(or_(Article.id.is_(None), Article.source_verified.is_(True)))
-            .where(or_(Article.id.is_(None), MarketMention.article_revision == Article.revision))
-            .where(MarketMention.ticker.is_not(None))
-            .group_by(MarketMention.ticker)
-            .order_by(func.sum(MarketMention.mention_count).desc())
-            .limit(limit)
-        )
-        return [ticker for ticker, _ in result.all() if ticker]
+        counts: Counter[str] = Counter()
+        for mention, _, _ in await self._independent_rows(since=since, tickers_only=True):
+            if mention.ticker:
+                counts[mention.ticker] += mention.mention_count
+        return [ticker for ticker, _ in counts.most_common(limit)]
 
     async def delete_created_before(self, cutoff: datetime) -> int:
         result = await self.session.execute(

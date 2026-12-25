@@ -55,6 +55,8 @@ def event_text(event: dict, *, detailed: bool = False, unchanged: bool = False) 
         change = "Withdrawn"
     elif unchanged:
         change = "Unchanged"
+    elif event.get("change") == "reprint":
+        change = "Reprint"
     elif event.get("change") == "corroborated":
         change = "Additional reporting"
     else:

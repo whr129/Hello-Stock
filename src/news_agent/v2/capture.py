@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
 
-from news_agent.ingestion.dedupe import content_hash
+from news_agent.ingestion.dedupe import content_hash, exact_content_key
 from news_agent.storage.models import Article, ArticleEmbedding, Source
 from news_agent.storage.queries import distinct_on
 from news_agent.v2.event_status import EventStatus
@@ -161,6 +161,10 @@ async def capture_item(
         )
         if prior.fingerprint == imported_digest:
             return prior
+    # Derive this locally, outside the revision fingerprint. Older observations
+    # must remain idempotent when a provider repeats an unchanged item.
+    if len(text) >= 8000:
+        safe_metadata["copy_key"] = exact_content_key(title, text)
     observation = MarketObservation(
         source_id=source.id,
         source_identity=identity,
@@ -213,10 +217,13 @@ async def capture_item(
         .order_by(EventRevision.revision.desc())
         .limit(1)
     )
+    # A mirror with no classification must not reset a filing or earnings
+    # classification to generic news and produce a different scoring request.
+    fallback_type = current.event_type if current and prior is None else "news"
     event = EventRevision(
         event_key=key,
         revision=current.revision + 1 if current else 1,
-        event_type=str(metadata.get("event_type") or metadata.get("filing_form") or "news"),
+        event_type=str(metadata.get("event_type") or metadata.get("filing_form") or fallback_type),
         known_at=now,
         status=EventStatus.WITHDRAWN if metadata.get("withdrawn") else EventStatus.ACTIVE,
         prior_revision_id=current.id if current else None,
