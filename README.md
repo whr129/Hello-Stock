@@ -138,6 +138,7 @@ news-agent-eval --cases tests/evaluation/market_research_cases.jsonl
 
 ## Documentation
 
+- [Product proposal for earlier discovery of investment themes and suppliers](docs/opportunity-discovery.md)
 - [Architecture and design decisions](docs/architecture.md) and [interactive review](reports/hello-stock-architecture.html)
 - [Harness profiles, CLI, and remote tools](docs/harness.md)
 - [Research behavior and source setup](docs/market-research/index.md) and [evidence rules](docs/market-research/evidence-grounding.md)
