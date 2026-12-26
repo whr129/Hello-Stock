@@ -138,6 +138,7 @@ news-agent-eval --cases tests/evaluation/market_research_cases.jsonl
 
 ## Documentation
 
+- [Investment discovery product plan](docs/opportunity-discovery.md) · [P0](docs/discovery-p0.md) · [P1](docs/discovery-p1.md) · [Codex and MCP](docs/discovery-mcp.md) · [Evaluation](docs/discovery-pilot.md)
 - [Architecture and design decisions](docs/architecture.md) and [interactive review](reports/hello-stock-architecture.html)
 - [Harness profiles, CLI, and remote tools](docs/harness.md)
 - [Research behavior and source setup](docs/market-research/index.md) and [evidence rules](docs/market-research/evidence-grounding.md)
