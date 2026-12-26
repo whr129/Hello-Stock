@@ -6,7 +6,11 @@
 business developments did the investor learn about sooner or discover only
 with Hello Stock? Report discovery, evidence quality, attention burden, costs
 and subsequent market performance separately. All thresholds are proposed.
-No live comparison has run.
+No live comparison has run. The owner set a shared $10 ceiling for isolated
+evaluation calls and a $5 monthly ceiling for new production Decisions and
+embedding calls after release approval. Existing alert spending stays separate.
+Use free authorized data. [Budget enforcement](discovery-data-design.md#spending-and-calibration)
+applies before every request.
 
 | Decision | Required test | What a pass permits |
 | --- | --- | --- |
@@ -76,7 +80,7 @@ cannot move an earlier timestamp. Never infer delivery from a completed run.
    neither side surfaced. A missed cancellation or correction that reverses a
    published conclusion is critical. Record out-of-scope leads separately.
    Keep reviews private and separate from [confirmed alert feedback](v2-feedback.md).
-5. If the same owner approved a theme and rates its usefulness, record prior
+5. If the owner has already seen, intervened in or approved a theme, record prior
    exposure. Show results with and without those cases. Do not claim a blinded
    result for an item the reviewer recognized. Audit and report the human work
    needed to move from a proposed theme to a verified brief.
@@ -156,9 +160,18 @@ experience.
 | --- | --- | --- |
 | Passage selection | Keyword-only, hybrid, then reranked passages at equal input limits. Check the top five against manually identified facts, negations, units and denominators. | More complete answers at equal cost, or equal completeness with fewer tokens. No newly lost critical qualification. |
 | Attention comparisons | Reproduce each displayed peer measure from its dated source. Include thin groups, missing contributors and conflicting measures. | Every directional label is reproducible and missing data never earns a low-attention label. |
-| AI decision support | Compare the P0 ordering and optional Decisions judgments with identical events and slots. Examine errors and the extra cost per useful idea. | More net useful discoveries or greater useful share at equal budget, with no additional critical miss or loss of support. |
+| AI decision support | Hold the mandatory P0 approval vote fixed. Compare factual ordering and optional P1 Decisions judgments with identical events and slots. Examine errors and extra cost per useful idea. | More net useful discoveries or greater useful share at equal budget, with no additional critical miss or loss of support. |
 | Research follow-ups | Give the investor matched repeat questions with saved Codex notes versus a dated comparison. Time the path to the first correct, cited answer. | Both methods recover all critical reversals and the new method reduces median active research time. Aim for 50% less time and 40% less input. |
-| Notifications | Replay the same changes in private previews with and without grouping. Count all interruptions, quiet days, repeats, skipped items and delayed corrections. | Fewer interruptions or repeats, zero unauthorized messages, no missed critical correction and compliance with the daily cap. |
+| Notifications | Replay grouped summaries against ungrouped summaries. Separately replay 20 distinct approvals, duplicated releases, a pause and a reversal. Count interruptions and delay across channels. | Fewer summary interruptions or repeats. One notice per eligible new theme when enabled, no low-confidence or duplicate notices, no unauthorized messages and no missed critical correction. |
+
+Test a withdrawal and an owner veto separately. Both must survive new
+evidence, a renamed candidate, restart and general resume until an explicit
+owner restoration with qualifying evidence. There is no daily research
+message ceiling. Measure approval precision, false
+merges and splits, owner reversals and messages per day separately from the
+two-slot shortlist. An approval or ping alone earns no discovery credit.
+Compare automatic and manual decisions on the same frozen evidence before
+release. A manual seed still earns no autonomous credit.
 
 Record actual input and output tokens, cache usage where available, paid
 requests, failed attempts and human minutes. Separate measured bills from

@@ -1,5 +1,10 @@
 # Hello Stock architecture
 
+This page describes the existing V2 application. The [discovery engineering
+plan](discovery-engineering.md) and [migration checklist](discovery-migration.md)
+describe the next release path. Its automatic approvals and notification policy
+are design decisions, not active V2 settings.
+
 [Migration and operating status](v2-migration-report.md) · [Evaluation protocol](v2-benchmark.md) ·
 [Data infrastructure review](../reports/eval/data-infrastructure-20261225.md)
 · [Collection reliability and next experiments](collection-reliability.md)

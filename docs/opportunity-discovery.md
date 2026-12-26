@@ -1,6 +1,16 @@
 # Hello Stock product plan
 
-**Proposed P0 and P1 scope** · [P0 discovery](discovery-p0.md) · [P1 research and delivery](discovery-p1.md) · [Codex and MCP](discovery-mcp.md) · [Evaluation](discovery-pilot.md)
+**P0 and P1 requirements** · [P0 discovery](discovery-p0.md) · [P1 research and delivery](discovery-p1.md) · [Codex and MCP](discovery-mcp.md) · [Evaluation](discovery-pilot.md) · [Engineering plan](discovery-engineering.md)
+
+**Owner revision to PR #50.** Automatic approval requires three independent
+developments from three issuers plus a high-confidence OpenAI Decisions vote
+under the [evidence rules](discovery-p0.md#how-a-theme-progresses). Once the owner enables
+delivery, send one private Telegram notice per new approval, with no daily
+research message ceiling. Keep low-confidence candidates private. Allow the owner
+to revert an approval or pause automation. Supporting withdrawals and owner
+reverts both require explicit owner restoration. The two daily ideas and five weekly
+themes limit the size of those summaries. Existing immediate alerts keep their
+own policy. This document changes no live settings.
 
 > What changed in the US economy this month, which less obvious companies stand
 > to benefit, and what evidence would make me change my mind?
@@ -26,6 +36,7 @@ Passing earns a second industry trial. It does not enable notifications.
 
 | Moment | Investor experience |
 | --- | --- |
+| A new theme qualifies | Once opted in, see the mechanism, why it qualified, the strongest challenge and how to undo it. Reprints and routine updates produce no new approval message. |
 | Monday morning | Read the latest completed review. See at most two new ideas across all industries, the evidence cutoff and any coverage gaps. A quiet day can be empty. |
 | During research | Ask why a supplier matters. Follow the product from end demand to an order. Inspect the exact passage, the weakest link in the inference and contrary evidence. |
 | After earnings | Reopen an idea from months ago. See which assumption changed, what is still unknown and which milestone would settle it. |
@@ -54,6 +65,11 @@ Passing earns a second industry trial. It does not enable notifications.
 >
 > **Inspect evidence** — A's May 6 release, B's May 9 release and B's prior-quarter
 > comparison.
+
+With only A and B, this is a **private evidence preview**. It cannot produce
+a published theme or a new selection. In the separate positive test, a third
+issuer C independently discloses its own production milestone on May 10 and
+the model approves. Neither case establishes a contract between A and B.
 
 On May 12 the supplier withdraws the figure. The next view leads with
 **“B withdrew the $12m order figure. Production demand at B is unconfirmed.
@@ -98,11 +114,14 @@ needs to know which claims we can verify before a ranking is useful.
 | Milestone | What to deliver | Decision before advancing |
 | --- | --- | --- |
 | A · Walkthrough | Demonstrate one full lifecycle in optical networking and test equipment. | Can a reviewer reproduce every claim and see a reversal without hindsight? |
-| B · Private P0 | Complete all six P0 requirements for buyers and suppliers across both exchanges. Include the [four P0 Codex tasks](discovery-mcp.md#p0-research-tasks). | Verify sources and history. Run the [20-session comparison](discovery-pilot.md#paired-discovery-trial) against scheduled Codex Finance. |
+| B · Private P0 | Exercise all six P0 requirements in one field with buyers and suppliers across both exchanges. Include the [four P0 Codex tasks](discovery-mcp.md#p0-research-tasks). | Verify sources and history. Run the [20-session comparison](discovery-pilot.md#paired-discovery-trial) against scheduled Codex Finance. |
 | C · Broader discovery | Repeat in grid equipment, then energy infrastructure including LNG and nuclear fuel. Test all covered industries together, with an additional unseen industry. | Require useful discoveries with no supplied sector, theme or ticker. Expand toward 200–500 reviewed issuers in stages as source access and cost allow. |
 | D · P1 research | Compare passage retrieval, peer attention, optional AI assessment and review-to-review changes individually against the frozen P0 experience. | Keep only improvements that pass their [individual tests](discovery-pilot.md#p1-comparisons). Do not tune on the final test period. |
 | E · Opt-in delivery | Preview the approved experience privately, including failures, corrections and quiet days. | Require the [release review](discovery-pilot.md#delivery-and-longer-term-outcomes) and explicit owner opt-in. |
 
+Plan for 12–20 optical issuers across the supply chain initially. Keep the
+combined live company count below 150 until an expansion passes review.
+The 200–500 range is a later conditional target, never a launch minimum.
 The first private release covers one field. P0 is complete once we also test
 discovery across industries in C. P1 research can proceed against frozen
 examples after B without changing an active comparison. Delivery depends on
@@ -116,7 +135,7 @@ existing Telegram, alerts, research, administration and memory available.
 | Rights to a filing or transcript | Approved releases and an explicit coverage gap | Claims or comparisons that rely on the missing document |
 | Reliable historical periods | Current observations, exact citations and a baseline for future comparisons | Claims of acceleration or earlier discovery |
 | Adequate peer data | Beneficiary evidence and a named research question | The “potentially overlooked” label |
-| Paid scoring or semantic search | Evidence-based ordering and keyword lookup | Any claimed gain from the optional method |
+| Decisions approval unavailable | Existing permitted themes, evidence, corrections, private proposals and keyword lookup | New automatic approvals. Optional P1 ranking and semantic search can independently fall back. |
 | Remote access or Telegram approval | Local read-only review and a permitted evidence export | Remote connection and outbound delivery, each under its own review |
 
 ## First engineering milestone
@@ -127,9 +146,9 @@ No remote connection, production write, model spend or Telegram send is needed.
 1. Map the candidate buyers and suppliers to dated identities, exchanges,
    verified sources and missing history. Propose up to five additional feeds
    based on the biggest coverage gaps. Keep the current six-company test intact.
-2. Produce three dated previews from the example above. May 6 has one lead and
-   no selection. May 9 has independent evidence and a reviewed theme. May 12
-   changes the conclusion. Reopen May 9 and recover its permitted sources.
+2. Preserve the May 6 lead, May 9 two-issuer hold and May 12 supplier withdrawal.
+   Run a separate branch with C on May 10 and a fixture approval. Reopen both
+   prior views and recover their permitted sources. A fixture is no proof of live quality.
 3. Repeat with unfamiliar names and vocabulary, no ticker prompt, syndicated
    copies, a late import, a lost source and an outage. Verify both positive
    results and abstentions against [P0 acceptance checks](discovery-p0.md).
@@ -137,8 +156,9 @@ No remote connection, production write, model spend or Telegram send is needed.
    estimate and live pilot blockers. The engineering proposal should identify
    reusable capabilities and any necessary changes to the [current system](architecture.md).
 
-The product owner reviews source rights, the company set, theme definitions,
-budget and launch decisions. Engineering owns the implementation, tests,
+The product owner reviews source rights, the company set, approval policy,
+budget and launch decisions. Individual qualifying themes need no human vote.
+Engineering owns the implementation, tests,
 operational safeguards and rollback. The investor judges usefulness. In this
 single-user pilot the owner and investor may be the same person. Record any
 prior exposure when judging novelty.
@@ -146,7 +166,7 @@ prior exposure when judging novelty.
 ## Outside P0 and P1
 
 Defer trading, portfolio management, a general dashboard, a universal stock
-score, autonomous theme approval and multi-user access. Leave valuation models
+score, autonomous policy changes and multi-user access. Leave valuation models
 and deep financial research to Codex Finance. Lower token expenditure is a
 secondary benefit. Do not revive retired news recaps, watchlists, standalone
 quote commands or topic personalization.

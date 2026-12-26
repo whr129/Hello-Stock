@@ -90,6 +90,8 @@ assessments on ambiguous cases only after establishing that baseline.
 | Attention gap | Dated peer measures from section 2 | Lower analyst coverage, mixed media attention |
 | Contradiction | Evidence against the current claim and its timing | Customer postponed deployment |
 
+The required P0 theme vote is a separate decision. Freeze the same approved
+themes for both arms of the optional P1 ordering experiment.
 For each dimension show the observation, uncertainty and effect on priority.
 A material contradiction can move a previous idea to reassessment even when
 other evidence is strong. Do not average away a withdrawal. Keep unassessed
@@ -106,8 +108,9 @@ must be reconciled before another charge.
 
 **Accept when** a reviewer can explain a selection and the strongest excluded
 alternative without reading a single composite score. A timeout, missing score
-or exhausted budget preserves the evidence and labels the fallback. No model
-can publish an unreviewed theme, authorize spending or send a message.
+or exhausted budget preserves the evidence and labels the fallback. A P1 score
+cannot publish a theme. The P0 Decisions vote is necessary but cannot authorize
+spending, override evidence checks or send a message.
 
 ## 4. Research follow-ups
 
@@ -138,7 +141,8 @@ A dismissed idea can return only after genuinely new evidence.
 **Investor question** — Can I trust an interruption to be worth my time?
 
 Start with private previews and zero sends. After separate release approval,
-offer the single owner an opt-in daily research summary and weekly review.
+offer the single owner separate opt-ins for new theme approvals, a daily
+research summary and a weekly review.
 Keep the weekly review available on request. Prefer one compact message with
 the change, affected company, risk and next question. The owner can request
 sources or the dated comparison, then continue in Codex.
@@ -153,11 +157,14 @@ sources or the dated comparison, then continue in Codex.
 - **Corrections** — Put material withdrawals first, linked to the original
   idea. They consume no new-idea slot. Bundle them where possible. A correction
   remains visible on the next read even when messaging is disabled.
-- **Ceiling** — Propose zero to three proactive research notifications per
-  owner-local day, including scheduled summaries and correction messages.
-  Count each sent message. Use the remaining allowance for corrections before
-  new ideas. At the cap, queue unresolved changes for the next permitted review.
-  On-demand replies and operational notices are separate.
+- **New themes** — Send one message for each distinct high-confidence theme
+  when first approved, even if 20 qualify in one day. No daily research cap.
+  Include the mechanism, qualifying evidence, uncertainty, **Revert** and
+  **Pause all**. Keep low-confidence leads silent. Prioritize material
+  corrections, respect quiet hours and revalidate pending notices before sending.
+  A rewording, reprint or additional supporting event earns no second approval ping.
+  A supporting withdrawal or Revert requires an explicit owner **Restore**.
+  Resuming automation cannot clear an individual lock.
 - **Urgency** — Existing [immediate market alerts](market-research/alerts.md#what-reaches-telegram)
   retain their own rules, budget and limits. Research priority cannot override
   them. Avoid repeating an already delivered fact as a new research idea.
@@ -179,7 +186,9 @@ negative rating from silence. Review aggregate misses, repeats and attention
 burden before proposing a policy change. No automatic tuning or public ratings.
 
 **Accept when** a week of previews includes a quiet day, combined daily and
-weekly output, four corrections near the cap, a duplicated story, an ambiguous
+weekly output, four corrections during a burst, a duplicated story, an ambiguous
 send, a revoked source and a reply from the wrong chat. Show what was withheld
 and why. Only the authorized owner can rate the correct confirmed item once.
+Twenty distinct eligible approvals produce twenty distinct notice intents.
+Twenty reprints produce none. Test pausing mid-burst and reverting one theme.
 Disabling delivery stops new sends without losing the evidence history.

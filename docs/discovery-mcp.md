@@ -24,7 +24,7 @@ inspect its evidence. There is no requirement for seven additional endpoints.
 **Ask** — “What business trends accelerated over the last 30 days, and what
 weakened?” A date and scope are optional. Neither a ticker nor a theme is required.
 
-**Return** — Up to five reviewed, published themes with the cutoff, population
+**Return** — Up to five approved, published themes with the cutoff, population
 checked, commercial milestones, changed issuer counts, contrary events and
 first known dates. Explain the 7-day comparison and 30/90-day context where
 available. Show a clear gap for a partial baseline. Distinguish zero qualifying
@@ -94,22 +94,28 @@ must state the period actually covered. A longer-term history is a P0 outcome.
 
 ## One complete research session
 
-1. **Discover** — With no names supplied, the May 9 review shows a shift from
-   optical trials to production. Codex sees the same cutoff for the results
-   and related questions.
+1. **Discover** — With no names supplied, May 9 has no approved theme. In the
+   positive branch, May 10 adds C’s independent production milestone and a
+   qualifying vote. Codex sees the same cutoff for results and follow-ups.
 2. **Trace** — Module maker A shipped modules and supplier B reported orders.
    They participate in the same market. No direct contract is established.
-3. **Verify** — Recover A's release, B's $12m order statement and the earlier
-   $3m trial figure. The evidence does not establish revenue growth.
+3. **Verify** — Recover A's release, B's $12m order statement, the earlier
+   $3m trial figure and C’s distinct disclosure. The evidence does not establish revenue growth.
 4. **Challenge** — Ask whether cancellations, equipment reuse or customer
    concentration could undermine demand. Hand the remaining margin and
    valuation questions to Codex Finance.
-5. **Return** — With May 9 as the baseline and May 12 as the new cutoff, B's
+5. **Return** — With May 10 as the baseline and May 12 as the new cutoff, B's
    withdrawal invalidates the order figure. A's original shipment still stands.
    A request for the May 9 source continues to resolve that exact permitted
-   revision. The current answer carries the correction.
+   revision. The current answer carries the correction and the theme remains
+   suspended until the owner explicitly restores it outside MCP.
 
 ## Conditions for access and release
+
+Automatic approval is an audited policy decision. Pending, low-confidence and
+rejected candidates stay private. A revert removes the theme from current
+recommendations and marks its permitted historical appearance as reversed.
+Owner actions and notification history stay outside the read service.
 
 - For completed research, keep the selected run and revision across navigation.
   For new evidence search, pin a cutoff through every page. Never silently move

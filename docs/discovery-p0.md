@@ -99,12 +99,27 @@ Missing or incompatible periods make the comparison unavailable.
 | Stage | Evidence needed | Investor experience |
 | --- | --- | --- |
 | Emerging | One credible, new business development | Retain privately and identify what would confirm it. |
-| Developing | At least two independent developments from two different issuers within 30 days | Submit for human review. Once approved and published, include in the weekly theme review. |
-| Ready to research | A reviewed, published theme, fresh material change and a beneficiary meeting section 4 | Eligible for the daily shortlist with the next research question. |
+| Developing | At least two independent developments from two different issuers within 30 days | Test the approval policy. Keep uncertain candidates private. |
+| Approved | At least three independent business events from three distinct issuers with their own primary disclosures within 30 days, plus a high-confidence Decisions approval | Publish to the private research reader. Once delivery is enabled, notify the owner once per new theme. |
+| Ready to research | An approved, published theme, fresh material change and a beneficiary meeting section 4 | Eligible for the daily shortlist with the next research question. |
 | Weakening | Negative evidence challenges a prior assumption | Identify the affected claim and reassess related companies. A correction can bypass the new-idea criteria. |
 
-A reviewer can approve, revise, merge, reject or defer a proposal. Preserve the
-evidence and decision time. Unreviewed candidates stay private. Distinguish a
+Use a one-to-one match between distinct issuers and independent events.
+Three companies discussing one project do not qualify. Require a common
+economic mechanism and no unresolved material contradiction. Run [the
+approval checks](discovery-data-design.md#6-discover-and-approve-themes) and
+[calibrated vote thresholds](discovery-data-design.md#spending-and-calibration) before
+publication. If the model is unavailable or the budget exhausted, hold privately.
+
+Owner intervention is optional. The owner can revise, merge, reject or defer
+proposals, revert a published theme or pause automation. A manual edit cannot
+bypass the evidence and model gates. Preserve the evidence, policy version,
+decision time and any override. Never republish unchanged rejected evidence.
+**A supporting withdrawal or an owner Revert locks the affected theme.**
+Suspend current use immediately. Require fresh qualifying evidence, a valid
+Decisions vote and explicit owner restoration before it can return. Neither
+a renamed theme nor a general resume may clear the lock.
+Unapproved candidates stay private. Distinguish a
 stale theme from a disproven one. A lapse in coverage is never a bearish signal.
 Theme support by two issuers does not qualify an industry for the separate
 [scored breadth calculation](v2-scoring.md#budget-and-scoring).
@@ -112,7 +127,8 @@ Theme support by two issuers does not qualify an industry for the separate
 **Accept when** a blind example finds a new subtheme without a supplied ticker
 or phrase, suppresses a wave of reprints and shows a negative revision. Adding
 an issuer cannot create artificial momentum. No hidden proposal appears in a
-reader response.
+reader response. Two issuers never trigger an approval call. Three eligible
+issuers with a low-confidence vote produce no publication or ping.
 
 ## 4. Beneficiaries
 
@@ -167,7 +183,8 @@ history. Expose any truncation and verify the required periods.
 
 **Investor question** — Where should I spend the next hour?
 
-Select zero to two new ideas across the entire daily review. Require a material
+Select zero to two new ideas across the entire daily review. This limit applies
+only to the brief. It never caps new theme notices. Require a material
 change since the previous compatible review, the support above and a specific
 financial question. On first observation establish the baseline and label it.
 Prioritize commercial scale, independent confirmation and clarity of exposure.
