@@ -1,170 +1,152 @@
-# Which supplier deserves a closer look this week?
+# Hello Stock product plan
 
-**Hello Stock product plan · Proposed for review**
+**Proposed P0 and P1 scope** · [P0 discovery](discovery-p0.md) · [P1 research and delivery](discovery-p1.md) · [Codex and MCP](discovery-mcp.md) · [Evaluation](discovery-pilot.md)
 
-[First engineering milestone](#first-engineering-milestone) · [Pilot scorecard](discovery-pilot.md) · [Current system](architecture.md)
+> What changed in the US economy this month, which less obvious companies stand
+> to benefit, and what evidence would make me change my mind?
 
-Help one investor notice a change in demand, identify a less obvious US-listed
-company exposed to it and decide whether to spend the next hour researching it.
-Hello Stock should remember the evidence across quarters. Codex Finance can then
-test the economics, valuation and alternative explanations.
+Build a standing research service for one investor who has time to investigate
+one or two ideas a day. It should find developments the investor did not think
+to search for, remember the original case and surface the next fact that changes
+it. **Success means the investor discovers useful ideas earlier or finds more
+of them within the same research budget.**
 
-**The decision after 20 trading sessions** is whether to test a second industry.
-Look for four additional useful discoveries or a week of median lead time on
-shared ideas versus scheduled Codex Finance with saved notes. The
-[scorecard](discovery-pilot.md) also requires quality, safety and cost checks.
-Leave live delivery, spending and ranking policy unchanged.
+Hello Stock follows events across time. Codex Finance examines the business,
+competitors, valuation and alternative explanations. The investor decides what
+to investigate and how to act. The product makes no trade recommendations.
 
-## What the investor sees
+**First decision** — After 20 trading sessions against scheduled Codex Finance
+with saved notes, look for four net additional useful discoveries or a median
+lead of seven calendar days on at least five shared discoveries with no loss
+in useful ideas. Require at least 60% useful selections, fewer than 10% repeats
+and the [evidence, safety and budget checks](discovery-pilot.md#scorecard).
+Passing earns a second industry trial. It does not enable notifications.
 
-At the end of a trading day, review up to **two** new ideas across the entire
-pilot. At the weekend, ask what strengthened or weakened since the last review.
-Show the most consequential change first, even when it undermines a previous idea.
+## What a good week looks like
+
+| Moment | Investor experience |
+| --- | --- |
+| Monday morning | Read the latest completed review. See at most two new ideas across all industries, the evidence cutoff and any coverage gaps. A quiet day can be empty. |
+| During research | Ask why a supplier matters. Follow the product from end demand to an order. Inspect the exact passage, the weakest link in the inference and contrary evidence. |
+| After earnings | Reopen an idea from months ago. See which assumption changed, what is still unknown and which milestone would settle it. |
+| At the weekend | Ask for up to five themes across the covered US market over 30 days. Compare breadth, commercial progress, potential beneficiaries and reasons to doubt each. Show fewer when evidence runs out. |
+| When a case breaks | See the withdrawal or cancellation before a fresh positive idea. Preserve what was known at the time and explain why the prior conclusion changed. |
+
+### Example research brief
 
 > **Optical testing · Supplier B moved from trials to production orders**
 >
-> *Illustrative private brief. Both companies and the figures are fictional.*
+> *Fictional companies and figures, as of May 9.*
 >
 > **What changed** — On May 6, module maker A reported its first volume shipments.
 > On May 9, test equipment supplier B disclosed $12m in production orders.
 > Last quarter B had reported only $3m in trial orders.
 >
-> **Why look at B?** Testing demand may be moving into factories. B reports orders
-> for the same class of modules. Neither company identifies the other as a customer
+> **Why B?** Testing demand may be moving into factories. B reports orders for
+> the same class of modules. Neither company identifies the other as a customer
 > or vendor.
 >
-> **What could weaken the case?** One installation could explain the orders.
-> Orders can be cancelled. Analyst coverage is unknown.
+> **Why hesitate?** One installation could explain the orders. Orders can be
+> cancelled. Analyst coverage is unknown.
 >
-> **Ask Codex Finance** — How much of B's backlog converts to revenue next quarter,
-> at what margin, and what growth does today's valuation already assume?
+> **Ask Codex Finance** — How much of B's backlog converts to revenue next
+> quarter, at what margin, and what growth does today's valuation already assume?
 >
 > **Inspect evidence** — A's May 6 release, B's May 9 release and B's prior-quarter
-> comparison. **As of May 9.**
+> comparison.
 
-In a real brief, each fact opens the dated source passage and original link when
-available. The reader can inspect the earlier version, see later corrections
-separately and take the question plus the cited evidence into Codex. No manual
-reconstruction of last quarter's research should be necessary.
+On May 12 the supplier withdraws the figure. The next view leads with
+**“B withdrew the $12m order figure. Production demand at B is unconfirmed.
+A's shipments still stand. Check B's corrected order disclosure.”** A correction
+changes the supplier case without erasing unrelated evidence for the theme.
 
-If nothing qualifies, say **“No new idea met the evidence requirements.”** If
-coverage failed, say **“Review incomplete”** and name the gap. Neither state
-should generate a new opportunity notification.
+## P0 and P1 priorities
 
-## Why start here
+P0 is the complete private discovery and research experience. P1 improves how
+well it finds less obvious ideas, how quickly an investor can revisit them and
+when it deserves to interrupt the investor. The examples and thresholds below
+are proposals. This plan changes no production settings.
 
-The earlier five-stock research exercise recovered useful evidence from older
-earnings calls after the themes and companies were known. None of the five
-belonged to the current ranking pilot. That exercise showed that a historical
-search could find clues. It did not establish when Hello Stock first saw them,
-whether a blind search would select them or whether the stocks were cheap.
+| Priority | Investor outcome | Detailed requirements |
+| --- | --- | --- |
+| P0 | Know what is actually covered on Nasdaq and NYSE, including gaps | [1. Coverage and source quality](discovery-p0.md#1-coverage-and-source-quality) |
+| P0 | Follow a business development from announcement to correction | [2. Business events](discovery-p0.md#2-business-events) |
+| P0 | Discover emerging and weakening themes without entering a ticker | [3. Theme discovery](discovery-p0.md#3-theme-discovery) |
+| P0 | Identify direct and indirect beneficiaries and challenge the link | [4. Beneficiaries](discovery-p0.md#4-beneficiaries) |
+| P0 | Remember each thesis, its evidence, risks and next test | [5. Thesis history](discovery-p0.md#5-thesis-history) |
+| P0 | Choose what to research and hand the evidence to Codex | [6. Research brief](discovery-p0.md#6-research-brief) |
+| P1 | Retrieve precise passages even when companies use different terminology | [1. Evidence retrieval](discovery-p1.md#1-evidence-retrieval) |
+| P1 | Assess whether a beneficiary gets relatively little attention | [2. Attention gaps](discovery-p1.md#2-attention-gaps) |
+| P1 | Understand why a development deserves attention and what argues against it | [3. Decision support](discovery-p1.md#3-decision-support) |
+| P1 | See changes since a specific review and revisit prior assumptions | [4. Research follow-ups](discovery-p1.md#4-research-follow-ups) |
+| P1 | Receive selective private Telegram updates and rate their usefulness | [5. Delivery and feedback](discovery-p1.md#5-delivery-and-feedback) |
 
-The [coverage policy](v2-data.md#coverage-policy) distinguishes 100 companies
-screened for headlines, nine direct issuer feeds and six issuers in the ranking
-test. In one [24-hour audit](../reports/eval/data-infrastructure-20261225.md#what-the-live-pipeline-delivered),
-2,819 discovery leads coincided with just one original issuer release. We need to
-know which business developments we can verify before tuning a score.
+## Why start with coverage
 
-Start in **optical networking and test equipment**. Production trials, orders,
-shipments and cancellations give us observable changes on both sides of a supply
-chain. The investor supplies no ticker or search term. The pilot must identify
-the narrower trend and a beneficiary within this field. A successful pilot
-would justify testing another industry. Market-wide discovery remains unproven.
+The earlier five-stock exercise found older earnings evidence after the themes
+and companies were known. None of the five belonged to the six-company ranking
+pilot. Historical search was promising. We still lack proof of earlier automatic
+discovery, lower total cost or superior returns.
 
-## How a lead becomes a research question
+The [current coverage policy](v2-data.md#coverage-policy) separates 100 headline
+names, nine direct feeds and six ranked issuers. One [24-hour audit](../reports/eval/data-infrastructure-20261225.md#what-the-live-pipeline-delivered)
+recorded 2,819 discovery leads and just one original issuer release. An investor
+needs to know which claims we can verify before a ranking is useful.
 
-1. **Notice a change.** Scan for new commercial milestones without a ticker
-   prompt. Compare the last seven days with the previous seven and show how
-   many distinct companies contributed. Check 30 days for corroboration and
-   up to 90 days for context. Show only comparable periods.
-2. **Investigate the supplier.** Follow the product or spending category to a
-   supplier's own disclosures. If a plausible beneficiary sits outside coverage,
-   send it to private source review. Record why it could not be evaluated.
-3. **Review the theme.** Show the operator the proposed theme, supporting and
-   conflicting events and the missing evidence. Record the first proposal and
-   the approval time separately. A proposal alone earns no discovery credit.
-4. **Revisit the idea.** Keep the original question, next observable milestone
-   and dated evidence together. Reopen only for a new milestone or reversal.
-   An unanswered question remains open even after a quiet week.
+## Release sequence
 
-## What earns a place in the brief
+| Milestone | What to deliver | Decision before advancing |
+| --- | --- | --- |
+| A · Walkthrough | Demonstrate one full lifecycle in optical networking and test equipment. | Can a reviewer reproduce every claim and see a reversal without hindsight? |
+| B · Private P0 | Complete all six P0 requirements for buyers and suppliers across both exchanges. Include the [four P0 Codex tasks](discovery-mcp.md#p0-research-tasks). | Verify sources and history. Run the [20-session comparison](discovery-pilot.md#paired-discovery-trial) against scheduled Codex Finance. |
+| C · Broader discovery | Repeat in grid equipment, then energy infrastructure including LNG and nuclear fuel. Test all covered industries together, with an additional unseen industry. | Require useful discoveries with no supplied sector, theme or ticker. Expand toward 200–500 reviewed issuers in stages as source access and cost allow. |
+| D · P1 research | Compare passage retrieval, peer attention, optional AI assessment and review-to-review changes individually against the frozen P0 experience. | Keep only improvements that pass their [individual tests](discovery-pilot.md#p1-comparisons). Do not tune on the final test period. |
+| E · Opt-in delivery | Preview the approved experience privately, including failures, corrections and quiet days. | Require the [release review](discovery-pilot.md#delivery-and-longer-term-outcomes) and explicit owner opt-in. |
 
-| Decision | Proposed rule |
-| --- | --- |
-| Is demand changing? | Group distinct business events such as a contract, shipment, capacity commitment or guidance revision. One announcement and its reprints count once. A burst of headlines alone stays a lead. |
-| Is it a theme? | Require a reviewed theme and independent developments from at least two issuers in the last 30 days. Two parties describing one deal supply one event. Keep unreviewed candidates private. |
-| Why this company? | Require dated evidence from the beneficiary itself that connects a product or segment to the development. Distinguish a disclosed relationship from an inferred benefit. Explain the chain in one sentence. |
-| Why now? | Require a material change since the previous compatible review, such as a trial becoming an order. Preserve the prior fact and date. With no baseline, label the initial observation and withhold growth claims. |
-| Is it overlooked? | Report attention separately. Show the dated measure, comparable peer group and limitation, or say unknown. Sparse mentions, little coverage and low valuation are different claims. |
-| What would change our mind? | Include a contrary fact or an explicit unresolved risk and one question that could settle it. A cancellation or correction can lead the brief. |
+The first private release covers one field. P0 is complete once we also test
+discovery across industries in C. P1 research can proceed against frozen
+examples after B without changing an active comparison. Delivery depends on
+a successful broader test and a separate review. A failed experiment leaves
+existing Telegram, alerts, research, administration and memory available.
 
-Apply these rules to new ideas. Always flag a material correction to a previous
-brief even if it removes the original basis for inclusion. Keep that correction
-attached to the original idea and separate from the two new research slots.
+### Dependencies and fallback decisions
 
-Among qualifying ideas, prefer changes with clear financial scale and independent
-confirmation. Break ties by when the change became known. Combine competing
-stories about the same underlying development. Never fill a spare slot with a
-repeat. Preserve the existing [growth rules](v2-capture.md#operator-review) for
-seven-day comparisons. Use older evidence for context and label gaps in history.
+| If this is missing | What can still ship privately | What waits |
+| --- | --- | --- |
+| Rights to a filing or transcript | Approved releases and an explicit coverage gap | Claims or comparisons that rely on the missing document |
+| Reliable historical periods | Current observations, exact citations and a baseline for future comparisons | Claims of acceleration or earlier discovery |
+| Adequate peer data | Beneficiary evidence and a named research question | The “potentially overlooked” label |
+| Paid scoring or semantic search | Evidence-based ordering and keyword lookup | Any claimed gain from the optional method |
+| Remote access or Telegram approval | Local read-only review and a permitted evidence export | Remote connection and outbound delivery, each under its own review |
 
 ## First engineering milestone
 
-**Deliver a private, reproducible walkthrough of one theme from first evidence
-to reversal.** Start with existing V2 reads and isolated examples. Keep the work
-independent of remote Codex access, paid calls and Telegram sends.
+Start with A. Use isolated examples and existing V2 reads wherever possible.
+No remote connection, production write, model spend or Telegram send is needed.
 
-1. **Show the coverage gaps.** Map candidate module makers and test suppliers
-   to their dated identities, exchanges, verified sources and missing history.
-   Include both Nasdaq and NYSE candidates. Flag the current Nasdaq-only roster
-   constraint. Recommend up to five additional issuer feeds based on gaps in the
-   chain. Keep the existing six-company benchmark intact.
-2. **Produce three dated previews.** Use the illustrative case above. On May 6
-   there is one lead and no brief. On May 9 two independent events and a theme
-   review support one item. On May 12 B withdraws the figure. Show how the
-   withdrawal changes the case while preserving the May 9 record.
-3. **Demonstrate the handoff.** From the May 9 item, recover each precise
-   passage, the company timeline, uncertainty and the follow-up question.
-   Reopening it returns the same permitted revision or an explicit unavailable
-   result. A new search can show the withdrawal separately.
-4. **Return a review package.** Include the coverage table, previews, failed
-   cases and estimated cost of a live comparison. Identify which missing sources,
-   data rights, access controls or roster changes would prevent the pilot.
+1. Map the candidate buyers and suppliers to dated identities, exchanges,
+   verified sources and missing history. Propose up to five additional feeds
+   based on the biggest coverage gaps. Keep the current six-company test intact.
+2. Produce three dated previews from the example above. May 6 has one lead and
+   no selection. May 9 has independent evidence and a reviewed theme. May 12
+   changes the conclusion. Reopen May 9 and recover its permitted sources.
+3. Repeat with unfamiliar names and vocabulary, no ticker prompt, syndicated
+   copies, a late import, a lost source and an outage. Verify both positive
+   results and abstentions against [P0 acceptance checks](discovery-p0.md).
+4. Hand back the coverage map, previews, cited Codex handoff, failures, cost
+   estimate and live pilot blockers. The engineering proposal should identify
+   reusable capabilities and any necessary changes to the [current system](architecture.md).
 
-### Acceptance checks
+The product owner reviews source rights, the company set, theme definitions,
+budget and launch decisions. Engineering owns the implementation, tests,
+operational safeguards and rollback. The investor judges usefulness. In this
+single-user pilot the owner and investor may be the same person. Record any
+prior exposure when judging novelty.
 
-| Given | Expected result |
-| --- | --- |
-| Ten syndicated copies, or a supplier linked only by text similarity | No second confirmation and no asserted customer relationship. |
-| A second example with different companies, unfamiliar wording and no ticker prompt | Surface the supported beneficiary and explain its exposure. Do not reuse the walkthrough's company or keywords as a required input. |
-| A headline-only issuer outside approved coverage | Record a private source gap. Do not rank it or claim coverage. |
-| A release published last week but first captured today | Earlier reviews stay unchanged. A backfill cannot earn early-discovery credit. |
-| A date edit, a genuine negative revision and a revoked source | Suppress the cosmetic repeat, surface the material correction and withhold inaccessible evidence and dependent results. |
-| A failed poll, no comparable baseline or missing attention data | Identify the specific gap. Do not infer quiet demand, growth or neglect. |
-| A user asks whether to buy | Supply evidence, uncertainty and next research steps. Give no trading instruction or return guarantee. |
+## Outside P0 and P1
 
-## What follows the walkthrough
-
-| Order | Product outcome | Condition to advance |
-| --- | --- | --- |
-| 1. Evidence coverage | A separately reviewed group includes both buyers and suppliers across exchanges. Reconcile eligible releases and corrections against issuer archives. | Verify ownership, usage rights, dates, completeness and cost. Resolve blockers before starting the comparison. |
-| 2. Private discovery | Produce the short daily comparison and a weekly summary of changes, including reversals. | Apply the [20-session scorecard](discovery-pilot.md). Keep unsupported relationships and unpublished themes out of reader results. |
-| 3. Codex handoff | Answer “show the evidence” and “what changed since my last review?” from the same history. | Demonstrate correct sourcing, bounded retrieval and identical permitted evidence across readers. Review remote access separately. |
-| 4. Expansion | Test grid equipment, then energy infrastructure such as LNG and nuclear fuel. Hold back an unseen industry for validation. | Replicate usefulness on fresh evidence before testing broader coverage of 200–500 companies or opt-in delivery. |
-
-### Use the existing research interface
-
-Keep the [five current MCP tools](v2-mcp.md). Use `get_themes` and
-`get_market_changes` for reviewed developments, `get_company_timeline` and
-`get_signal_history` for context, and `get_event_evidence` for exact references.
-Check where they fall short for indirect beneficiaries and comparisons with a
-specific prior review. The first proposed addition is
-[`search_evidence`](v2-mcp.md#planned-evidence-search) for a new question before
-a completed report exists. Keep reads private, bounded and free of model calls
-or writes. Keep personal notes, review decisions and feedback outside MCP.
-
-**Deferred** — Automatic theme approval, a general market dashboard, portfolio
-tracking, trading, a universal stock score and private thesis editing. Evaluate
-paid scoring and semantic retrieval against simpler alternatives only after
-measuring the actual misses. Existing [Telegram](v2-telegram.md) commands,
-urgent alerts and [release checks](architecture.md#release-checks) stay in force.
+Defer trading, portfolio management, a general dashboard, a universal stock
+score, autonomous theme approval and multi-user access. Leave valuation models
+and deep financial research to Codex Finance. Lower token expenditure is a
+secondary benefit. Do not revive retired news recaps, watchlists, standalone
+quote commands or topic personalization.
