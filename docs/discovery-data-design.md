@@ -362,6 +362,46 @@ can weaken one company case while unrelated links remain valid. Deny revoked
 passages and dependent claims immediately. Restored permissions alone cannot
 unlock a suspension.
 
+### Offline proposal and vote rehearsal
+
+[One disposable pass](../src/news_agent/discovery/proposals.py) scans the
+current 30-day primary evidence by exact product, without caller-supplied
+product, sector, ticker or theme hints. Capture still supplies each product
+field. The runner holds ambiguous groups, adverse disclosures and groups
+without three independent developments before simulating spend. The
+[request contracts](../src/news_agent/discovery/proposal_contracts.py) accept
+a structured proposal or abstention and a separate Decisions classification.
+Names are constrained to the product and the extracted commercial milestone.
+Words such as “pre-production” cannot establish production activity.
+The independent verifier checks all citations and stances again. The current
+writer tracks exactly three independent witnesses for withdrawal. If a larger
+group has additional citations, the runner holds it as `untracked_support`
+before either request. The vote records the lowest reported confidence across
+verdict, shared mechanism and contradiction. All three must reach 0.90 in
+addition to the [probability thresholds](#spending-and-calibration).
+
+Replay **forward only**. Load events through the cutoff, run the pass, then
+load later revisions. The current-rights reader excludes superseded facts.
+Preloading a day-11 withdrawal before running day 10 can therefore produce
+`incomplete_census` and suppress the earlier approval. Use a fresh disposable
+database for each replay that moves the cutoff backwards.
+
+The pass defaults off. Tests supply a virtual clock, recorded responses
+and a simulated evaluation allowance on local `news_agent_alert_tests`.
+Each stage reserves once per material input and rights version. A changed
+revision, permission or pause epoch discards an in-flight result while
+retaining its charge. Unrepresentable charges or impossible output counts
+leave an unknown liability that blocks distinct requests until reconciliation.
+There is no transport, scheduler, live key, new migration or delivery.
+Reproduce the [regression cases](../tests/regression/test_discovery_proposals_postgres.py)
+on a migrated [disposable database](../tests/README.md) with
+`PYTHONPATH=src .venv/bin/pytest tests/unit/test_discovery_proposal_contracts.py tests/regression/test_discovery_proposals_postgres.py`.
+
+This rehearsal measures control flow. Live wire compatibility, pricing,
+model precision and recall, cross-product grouping and recovery of interrupted
+attempts still require separate validation. Run the
+[approval benchmark](discovery-verification.md#approval-quality) before launch.
+
 ### Momentum and comparison windows
 
 Freeze the eligible source and issuer intersection for two adjacent seven-day
