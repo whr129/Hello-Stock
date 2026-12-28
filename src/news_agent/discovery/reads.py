@@ -142,7 +142,13 @@ def _facts(
 ) -> list[dict]:
     rows = conn.execute(
         text("""
-        SELECT f.* FROM discovery_read_facts f
+        SELECT f.*, score.materiality, score.policy AS assessment_policy
+        FROM discovery_read_facts f
+        LEFT JOIN LATERAL (
+            SELECT materiality, policy FROM discovery_read_assessments a
+            WHERE a.event_id=f.event_id AND a.generation<=:g AND a.known_at<=:at
+            ORDER BY a.generation DESC LIMIT 1
+        ) score ON true
         WHERE generation<=:g AND citation_generation<=:g
           AND known_at<=:at AND observed_at<=:at AND published_at<=:at
           AND (NOT :export OR exportable)
@@ -181,7 +187,8 @@ def _event(row: dict) -> dict:
         precision=row["precision"],
         recency=row["known_at"].isoformat(),
         origins=1,
-        materiality=None,
+        materiality=float(row["materiality"]) if row["materiality"] is not None else None,
+        assessment_policy=row["assessment_policy"],
         current_warning="superseded" if row["superseded"] else None,
         withdrawn=row["validity"] == "withdrawn",
         eligible=not row["superseded"]
@@ -320,10 +327,67 @@ def _cases(
                     developments=len(ids),
                     disclosed=row.disclosed,
                     scale="commitment" if fact["action"] == "order" else "unknown",
-                    materiality=None,
+                    materiality=fact["materiality"],
                 )
             )
     return themes, companies, corrections, scope
+
+
+def _industries(
+    conn: Connection, facts: list[dict], q: Query, gen: int, start: datetime, end: datetime
+) -> tuple[list, list, list[str]]:
+    # Include checked issuers even when they reported no event. Never count a missing
+    # assessment as zero or shrink the denominator to make a partial period rankable.
+    if any((q.issuer, q.company, q.theme, q.role, q.event_ids, q.product, q.event_type)):
+        raise ValueError("industry breadth needs an unfiltered denominator")
+    records = conn.execute(
+        text("""
+        WITH active AS (
+          SELECT roster FROM discovery_read_coverage WHERE roster_generation<=:g
+          AND registered_at<=:end AND effective<=:end ORDER BY roster_generation DESC LIMIT 1
+        )
+        SELECT issuer,industry,
+          range_agg(tstzrange(start_at,end_at)) FILTER (
+            WHERE permitted AND generation<=:g AND complete AND end_at<=:end
+          ) @> tstzrange(:start,:end) AS checked
+        FROM discovery_read_coverage JOIN active USING (roster)
+        WHERE status='verified' GROUP BY industry,issuer
+    """),
+        dict(g=gen, start=start, end=end),
+    )
+    roster = defaultdict(dict)
+    for r in records:
+        if not q.industry or q.industry.casefold() == r.industry.casefold():
+            roster[r.industry][r.issuer] = r.checked
+    items = []
+    gaps = set()
+    for name, members in roster.items():
+        events = [f for f in facts if f["industry"] == name and f["issuer"] in members]
+        if len(members) < 5 or not all(members.values()):
+            gaps.add("insufficient_industry_coverage")
+            continue
+        if not events:
+            continue
+        if (
+            any(e["materiality"] is None for e in events)
+            or len({e["assessment_policy"] for e in events}) > 1
+        ):
+            gaps.add("insufficient_assessments")
+            continue
+        items.append(
+            dict(
+                id=name,
+                title=name,
+                checked=len(members),
+                complete=True,
+                eligible=True,
+                material=len({f["issuer"] for f in events if f["materiality"] >= 2}),
+                materiality=max(f["materiality"] for f in events),
+                refs=list(dict.fromkeys(ref for f in events for ref in f["refs"])),
+                assessment_policy=events[0]["assessment_policy"],
+            )
+        )
+    return rank_research(items, "industries", q.rank_by), [], sorted(gaps)
 
 
 def _select(
@@ -402,26 +466,10 @@ def _select(
     if tool != "rank_research":
         items = {"get_events": visible, "get_themes": themes, "get_companies": companies}[tool]
         return [item for item in items if within(item)], [], []
-    industries = {}
-    for fact in visible:
-        if fact["industry"] and within(fact) and fact["eligible"]:
-            key = fact["industry"]
-            industries.setdefault(
-                key,
-                dict(
-                    id=key,
-                    title=key,
-                    refs=[],
-                    complete=False,
-                    checked=0,
-                    material=0,
-                    materiality=None,
-                    eligible=True,
-                ),
-            )
-            industries[key]["refs"].extend(fact["refs"])
     if q.target == "industries":
-        return [], [], ["insufficient_assessments"] if industries else []
+        return _industries(
+            conn, [f for f in visible if within(f) and f["eligible"]], q, gen, start, end
+        )
     ranked = [
         r
         for r in {"events": visible, "themes": themes, "companies": companies}[q.target]

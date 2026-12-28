@@ -19,13 +19,14 @@ pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL r
 def restricted(conn):
     role = "ds_reader_" + uuid4().hex
     conn.execute(text(f"CREATE ROLE {role} NOLOGIN"))
-    for suffix in ("coverage", "facts", "boundary", "support"):
+    for suffix in ("coverage", "facts", "boundary", "support", "assessments"):
         conn.execute(text(f"GRANT SELECT ON discovery_read_{suffix} TO {role}"))
     conn.execute(text(f"SET LOCAL ROLE {role}"))
     for table in (
         "projection_runs",
         "runtime_runs",
         "discovery_event_revisions",
+        "discovery_assessments",
         "discovery_owner_actions",
         "discovery_reservations",
         "discovery_ratings",
@@ -216,3 +217,65 @@ def test_pin_cannot_see_later_committed_approval_at_same_virtual_time(conn):
     assert replay_vote(conn, packet, VOTE, day(10)) == "approved"
     assert not get("get_themes", read_pin=original["read_pin"])["items"]
     assert len(get("get_themes", as_of=day(11))["items"]) == 1
+
+
+def test_industry_denominator_is_frozen_including_silent_issuers(conn):
+    from test_discovery_walkthrough_postgres import PACK, document
+
+    from news_agent.alerts.decision import JevDecision, JevUsage
+    from news_agent.alerts.openai_decision import OPENAI_DECISION_MODEL
+    from news_agent.discovery.coverage import Policy, Roster
+    from news_agent.discovery.publication import replay_assessment
+    from news_agent.discovery.writer import capture, register
+
+    companies = [dict(c, status="verified") for c in PACK["companies"][:5]]
+    sources = [
+        Policy(
+            source=i,
+            issuer=i,
+            publisher="Fictional " + i,
+            host=f"{i.lower()}.invalid",
+            path="/releases/",
+            rights_ref="fixture",
+            valid_from=day(2),
+            expires=day(2).replace(year=2099),
+            uses={"fetch", "store", "index", "quote", "model"},
+            quote_limit=250,
+        )
+        for i in "ABCDE"
+    ]
+    register(
+        conn, Roster(version="five", effective=day(2), companies=companies, sources=sources), day(2)
+    )
+    for i, source in enumerate("ABCDE"):
+        gen, _ = capture(conn, source, [document(i)] if i < 3 else [], start=day(4), now=day(12))
+        capture(conn, source, [], start=day(12), now=day(13), expected=gen)
+    args = dict(target="industries", start=day(4), end=day(13))
+    get = reader(conn)
+    first = get("rank_research", **args)
+    assert "insufficient_assessments" in first["gaps"] and not first["items"]
+    scores = conn.execute(text("SELECT issuer,event_id FROM discovery_read_facts")).all()
+    assert len(scores) == 3
+    for issuer, event in scores:
+        score = {"A": 0, "B": 3, "C": 2}[issuer]
+        decision = JevDecision(
+            delivery="ignore",
+            confidence=0.8,
+            materiality=score,
+            event_type="earnings",
+            reason_code="routine_update",
+            sentiments={},
+            provider="openai",
+            model=OPENAI_DECISION_MODEL,
+            attempts=1,
+            usage=JevUsage(input_tokens=10, output_tokens=0, cost=0.0),
+            probabilities={"materiality": {str(i): float(i == score) for i in range(4)}},
+        )
+        replay_assessment(conn, event, decision, day(14))
+    restricted(conn)
+    assert not get("rank_research", **args, read_pin=first["read_pin"])["items"]
+    assert not get("rank_research", **args, as_of=day(13))["items"]
+    item = get("rank_research", **args)["items"][0]
+    assert item["material"] == 2 and item["checked"] == 5
+    assert item["sort_keys"] == {"breadth": 0.4, "materiality": 3.0}
+    assert not get("rank_research", **dict(args, start=day(3)))["items"]

@@ -6,6 +6,7 @@ from typing import Literal
 
 from sqlalchemy import Connection, select, text
 
+from news_agent.alerts.decision import JevDecision
 from news_agent.discovery import models as db
 from news_agent.discovery.approval import (
     Eligibility,
@@ -323,3 +324,37 @@ def replay_vote(
     if result.notice:
         conn.execute(db.notices.insert().values(mechanism=name, generation=gen, status="pending"))
     return result.reason
+
+
+def replay_assessment(
+    conn: Connection, event_id: str, decision: "JevDecision", now: datetime
+) -> None:
+    """Record a validated fixture result for exactly one permitted event revision."""
+    from news_agent.v2.scoring import PROMPT_VERSION, validated_materiality
+
+    if conn.scalar(text("SELECT current_database()")) != "news_agent_alert_tests":
+        raise PermissionError("only disposable recorded assessments")
+    value, _ = validated_materiality(decision)
+    lock(conn)
+    allowed = conn.scalar(
+        text("""
+            SELECT EXISTS (
+                SELECT 1 FROM discovery_read_facts f
+                JOIN discovery_passages x ON x.id=f.ref
+                JOIN discovery_article_revisions a ON a.id=x.article_id
+                JOIN discovery_source_policies p ON p.id=a.policy
+                WHERE f.event_id=:event AND f.stance='support' AND NOT f.superseded
+                AND f.known_at<=:at AND p.uses ? 'model'
+                AND p.valid_from<=:at AND p.expires>:at
+            )
+        """),
+        dict(event=event_id, at=now),
+    )
+    if not allowed:
+        raise PermissionError("event unavailable for assessment")
+    gen = publish(conn, now, "fixture-assessment")
+    conn.execute(
+        db.assessments.insert().values(
+            event_id=event_id, generation=gen, policy=PROMPT_VERSION, materiality=value
+        )
+    )

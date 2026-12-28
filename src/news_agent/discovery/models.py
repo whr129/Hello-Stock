@@ -213,6 +213,14 @@ decisions = table(
     col("model"),
     col("vote", JSONB),
 )
+assessments = table(
+    "assessments",
+    key("event_id", "event_revisions"),
+    generation(primary=True),
+    col("policy"),
+    col("materiality", Numeric(10, 8)),
+    CheckConstraint("materiality BETWEEN 0 AND 3"),
+)
 reservations = table(
     "reservations",
     key(),
