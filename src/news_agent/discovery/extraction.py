@@ -19,15 +19,48 @@ ACTIONS = {
     "order": r"orders?|awarded",
 }
 MONEY = re.compile(
-    r"(?P<currency>USD |EUR |[$€])(?P<number>\d+(?:\.\d+)?)\s*"
-    r"(?P<unit>billion|million|bn|[mbk])?\b",
+    r"(?<![\w$€])(?P<currency>USD |EUR |US\$|[$€])(?P<number>\d+(?:\.\d+)?)"
+    r"(?:\s*(?P<unit>billion|million|bn|[mbk]))?\b",
     re.I,
 )
 PERIOD = re.compile(r"\b(?:Q[1-4] |FY ?)\d{4}\b", re.I)
 NEGATIVE = {"cancellation", "delay", "withdrawal"}
 DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?"
 MAY_DATE = re.compile(rf"\b(?:May\s+(?:{DAY}|(?:19|20)\d{{2}})|{DAY}\s+May)\b", re.I)
-UNCERTAIN = re.compile(r"\b(?:no|not|never|might|may|expects?|if|could|unless)\b|n['’]t\b", re.I)
+UNCERTAIN = re.compile(
+    r"\b(?:no|not|never|might|may|expects?|if|could|unless|den(?:y|ies|ied)|"
+    r"(?:has|have|had) yet to)\b|n['’]t\b",
+    re.I,
+)
+PROSPECTIVE = re.compile(
+    r"\b(?:anticipates?|plans? to|will|would|conditional|subject to|pending approval)\b", re.I
+)
+# One bounded or approximate figure cannot establish a precise quantity.
+AMBIGUOUS_AMOUNT = re.compile(
+    r"\d,\d|[~≈<>]|\d\s*[-–—]\s*\d|\b(?:about|around|roughly|approximately|nearly|"
+    r"over|under|between|up to|at (?:least|most)|(?:less|more|greater|fewer) than|"
+    r"exceed(?:s|ed|ing)?|CAD|AUD|HKD|NZD|SGD|TWD|JPY|CNY|GBP)\b",
+    re.I,
+)
+MULTIPLIERS = {"k": 1000, "million": 10**6, "m": 10**6, "bn": 10**9, "billion": 10**9, "b": 10**9}
+
+
+def _amount(line: str) -> dict[str, str]:
+    matches = list(MONEY.finditer(line))
+    if len(matches) != 1 or AMBIGUOUS_AMOUNT.search(line):
+        return {}
+    money = matches[0]
+    # Reject a partial match at the start of a range, unsupported scale or rate.
+    if line[: money.start()].rstrip().endswith(("-", "−", "–", "—", "+", "(")):
+        return {}
+    tail = line[money.end() :].strip()
+    if tail and not re.match(r"(?:[.!?]$|(?:in|for|of|during)\b)", tail, re.I):
+        return {}
+    currency = "USD" if money["currency"].strip().upper() in {"$", "US$", "USD"} else "EUR"
+    multiplier = MULTIPLIERS.get((money["unit"] or "").lower(), 1)
+    return dict(
+        amount=str(Decimal(money["number"]) * multiplier), currency=currency, original=money[0]
+    )
 
 
 @dataclass(frozen=True)
@@ -70,32 +103,22 @@ def extract(body: str, *, product: str, limit: int = 2000) -> list[Passage]:
             len(actions) > 1 and actions[0] not in NEGATIVE | {"trial", "correction"}
         ):
             continue
-        attributes = {}
-        amounts = list(MONEY.finditer(line))
-        if len(amounts) == 1 and not re.search(r"\d,\d|~|\d\s*[-–]\s*\d", line):
-            money = amounts[0]
-            unit = (money["unit"] or "").lower()
-            currency = "USD" if money["currency"].strip().upper() in {"$", "USD"} else "EUR"
-            multiplier = {
-                "k": 1000,
-                "million": 10**6,
-                "m": 10**6,
-                "bn": 10**9,
-                "billion": 10**9,
-                "b": 10**9,
-            }.get(unit, 1)
-            attributes = dict(
-                amount=str(Decimal(money["number"]) * multiplier),
-                currency=currency,
-                original=money[0],
-            )
+        # "Withdrew a conditional order" still reverses the earlier claim.
+        # "Plans to withdraw" cannot establish that a reversal took place.
+        prospect = PROSPECTIVE.search(line)
+        if prospect:
+            action = actions[0]
+            if action not in NEGATIVE | {"correction"} or not re.search(
+                rf"\b(?:{ACTIONS[action]})\b", line[: prospect.start()], re.I
+            ):
+                continue
         rows.append(
             Passage(
                 fragment.start() + len(fragment[0]) - len(fragment[0].lstrip()),
                 line,
                 actions[0],
                 periods[0].upper(),
-                attributes,
+                _amount(line),
             )
         )
     return rows
@@ -109,7 +132,8 @@ def comparable_share(amount: Passage, total: Passage, *, same_scope: bool) -> De
         or amount.action != total.action
         or a.get("currency") != b.get("currency")
         or not a.get("amount")
-        or Decimal(b.get("amount", "0")) <= 0
+        or not a.get("currency")
+        or not 0 < Decimal(a["amount"]) <= Decimal(b.get("amount", "0"))
     ):
         return None
     return Decimal(a["amount"]) / Decimal(b["amount"])

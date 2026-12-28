@@ -19,7 +19,7 @@ from news_agent.discovery.dedup import Match, Record, postgres_match_sync
 from news_agent.discovery.extraction import NEGATIVE, Passage, extract
 from news_agent.v2.discovery import valid_embedding
 
-_EXTRACTOR = "local-v1"
+_EXTRACTOR = "local-v2"
 
 
 def fingerprint(*parts: str) -> str:
