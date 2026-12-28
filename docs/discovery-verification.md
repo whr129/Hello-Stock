@@ -106,6 +106,29 @@ Allow at most 10% regression in urgent alert p95 under matched load. Charge
 evaluation to the remaining shared $10 and project total discovery cost under
 the $5 monthly ceiling before release. Report fallback runs separately.
 
+### Cross-publisher capture diagnostic
+
+Pass a `shadow` list to the [isolated writer](../src/news_agent/discovery/writer.py)
+to compare the latest known revision of each commitment across reviewed
+sources for the same verified issuer, product and period. An unbound publisher
+stays within its own policy. A matching name, origin or order number never
+establishes issuer identity. Keep general reporting outside primary coverage.
+
+Both the original grant and the source's current grant must permit the text,
+including its full excerpt length. A change of publisher, host, path or issuer
+excludes the older source. Require precise publication and observation times,
+exclude imports and reprints as anchors, and never substitute an older revision
+when the latest is withdrawn or inaccessible. Use vectors only with compatible
+models, extraction, timestamps and embedding rights on both sides.
+
+The [PostgreSQL cases](../tests/regression/test_discovery_cross_source_postgres.py)
+use fictional publishers and recorded vectors. The diagnostic checks exact IDs
+first within a pool of up to 500 anchors, prioritizes the incoming commitment
+and flags truncation. The writer still requires an explicit commitment ID.
+Hybrid retrieval can surface a paraphrase but cannot override a different ID.
+These tests give no holdout result for unidentified deals or buyer–seller
+linkage. Shadow output changes no event decisions, issuer credit or delivery.
+
 ### Future improvement (Dedup E)
 
 If D leaves a recurring class of ambiguous pairs, compare **D plus a Decisions
