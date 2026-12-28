@@ -26,6 +26,23 @@ def database_reader(engine: AsyncEngine, cipher: Fernet, *, export: bool = False
         async with engine.connect() as conn, conn.begin():
             await conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
             await conn.execute(text("SET LOCAL statement_timeout='10s'"))
+            await conn.execute(text("SET LOCAL search_path=pg_catalog,public,pg_temp"))
+            # Refuse an accidental application or owner DSN even on the local fallback.
+            overprivileged = await conn.scalar(
+                text("""
+                SELECT has_schema_privilege('public','CREATE') OR EXISTS (
+                    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                    WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','f')
+                      AND (has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE')
+                        OR (has_any_column_privilege(c.oid,'SELECT') AND c.relname NOT IN
+                            ('discovery_read_boundary','discovery_read_facts',
+                             'discovery_read_support','discovery_read_coverage',
+                             'discovery_read_assessments')))
+                )
+            """)
+            )
+            if overprivileged:
+                return {"status": "denied", "items": [], "corrections": []}
             return await conn.run_sync(
                 lambda sync: read(sync, tool, args, cipher=cipher, export=export)
             )

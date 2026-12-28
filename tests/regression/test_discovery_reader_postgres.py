@@ -306,3 +306,37 @@ def test_seven_dimensions_explain_only_frozen_evidence(conn):
     with pytest.raises(ValueError, match="frozen"):
         explain_selection(ranked, themes, opposition, selected=ids[2], displayed=(ids[2],))
     assert ids == [r["id"] for r in ranked["items"]]
+
+
+async def test_async_transaction_rejects_an_application_role():
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from test_alert_storage_postgres import safe_url
+
+    from news_agent.discovery.mcp_server import database_reader
+
+    admin = create_async_engine(safe_url())
+    role = "ds_async_" + uuid4().hex
+    readonly = create_async_engine(safe_url(), connect_args={"server_settings": {"role": role}})
+    cipher = Fernet(Fernet.generate_key())
+    try:
+        assert (await database_reader(admin, cipher)("get_events", {}))["status"] == "denied"
+        async with admin.begin() as connection:
+            await connection.execute(text(f"CREATE ROLE {role} NOLOGIN"))
+            for suffix in ("boundary", "coverage", "facts", "support", "assessments"):
+                await connection.execute(text(f"GRANT SELECT ON discovery_read_{suffix} TO {role}"))
+        try:
+            fetch = database_reader(readonly, cipher)
+            answer = await fetch("get_events", {})
+            assert answer["status"] == "partial" and "no_roster" in answer["gaps"]
+            async with admin.begin() as connection:
+                await connection.execute(text(f"GRANT SELECT ON discovery_receipts TO {role}"))
+            assert (await fetch("get_events", {"read_pin": answer["read_pin"]}))[
+                "status"
+            ] == "denied"
+        finally:
+            await readonly.dispose()
+            async with admin.begin() as connection:
+                await connection.execute(text(f"DROP OWNED BY {role}"))
+                await connection.execute(text(f"DROP ROLE {role}"))
+    finally:
+        await admin.dispose()
