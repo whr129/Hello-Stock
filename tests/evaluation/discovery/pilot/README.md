@@ -83,9 +83,10 @@ are invalid. Keep the other file's corresponding row even when a run failed.
 A useful discovery requires an eligible, fully supported first appearance with
 a Useful rating. Repeats consume slots and cannot repair a missing rating.
 Useful share is confirmed first discoveries divided by **all displayed slots**.
-It is a lower bound while ratings are pending and unavailable without a
-qualifying census or slots. Only unrated first appearances block the rating
-check. Unrated slots include repeats. Evidence support uses all
+It is a lower bound while ratings are pending. It requires displayed slots and
+at least one eligible development from a complete, gap-free audit. Provisional
+IDs still contribute to the census counts. Only unrated first appearances
+block the rating check. Unrated slots include repeats. Evidence support uses all
 material claims and is unavailable until reviewed. The unique eligible census
 includes missed developments. Only fully reviewed appearances at the relevant
 cutoff can count as verified. Unknown bills leave known subtotals visible.

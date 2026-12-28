@@ -184,6 +184,23 @@ def test_missing_information_is_inconclusive_even_with_good_ratios(tmp_path, tri
         assert m["useful_share"] is m["repeat_share"] is m["cost_per_useful_usd"] is None
 
 
+@pytest.mark.parametrize("gap", [{"complete": False}, {"coverage_gaps": 1}])
+def test_provisional_census_cannot_establish_useful_share(tmp_path, trial, gap):
+    _, _, audits = trial
+    for audit in audits:
+        audit.update(gap)
+    report = evaluate(tmp_path, record(tmp_path, *trial))
+    m = report["metrics"]
+    assert report["screen"] == "inconclusive"
+    assert m["eligible_developments"] == m["eligible_not_verified"] == 20
+    assert m["useful_discoveries"] == 0 and m["useful_share"] is None
+
+    audits[0].update(complete=True, coverage_gaps=0, eligible=[])
+    assert evaluate(tmp_path, record(tmp_path, *trial))["metrics"]["useful_share"] is None
+    audits[0]["eligible"] = ["unseen"]
+    assert evaluate(tmp_path, record(tmp_path, *trial))["metrics"]["useful_share"] == 0.0
+
+
 def test_fee_limit_is_exact_and_failed_cost_is_kept(tmp_path, trial):
     _, rows, _ = trial
     rows[0]["provider_usd"] = "0.05000001"

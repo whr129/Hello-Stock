@@ -135,6 +135,9 @@ def _score(
 ) -> dict:
     counts = Counter(s.status for s in sessions.values())
     census = {key for a in audits.values() for key in a.eligible}
+    qualified = {
+        cutoff: a.eligible for cutoff, a in audits.items() if a.complete and not a.coverage_gaps
+    }
     surfaced: set[str] = set()
     seen: set[str] = set()
     cards: dict[str, str] = {}
@@ -149,7 +152,7 @@ def _score(
                 counts["unexpected_reversals"] += len(set(session.reversals) - set(audit.reversals))
         if session is None:
             continue
-        eligible = audit.eligible if audit and audit.complete and not audit.coverage_gaps else None
+        eligible = qualified.get(cutoff)
         if session.status in ("quiet", "complete") and not session.slots:
             counts["abstentions"] += 1
             if session.status == "quiet" and eligible == ():
@@ -206,7 +209,7 @@ def _score(
         "unrated_first_appearances": counts["unrated"],
         "useful_ratings": counts["useful"],
         "useful_discoveries": useful,
-        "useful_share": useful / slots if slots and census else None,
+        "useful_share": useful / slots if slots and any(qualified.values()) else None,
         "repeats": counts["repeats"],
         "repeat_share": counts["repeats"] / slots if slots else None,
         "material_claims": material,
@@ -227,8 +230,7 @@ def _score(
 def _screen(metrics: dict, dataset: str) -> str:
     if (
         dataset == "synthetic"
-        or not metrics["eligible_developments"]
-        or not metrics["displayed_slots"]
+        or metrics["useful_share"] is None
         or not metrics["material_claims"]
         or any(
             metrics[key]
