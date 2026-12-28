@@ -265,6 +265,7 @@ WITHDRAWAL = replace(
     text="CFO: We withdraw this estimate.",
     vector=axis(8),
 )
+WITHDRAWN_ORDER = replace(OLD, superseded_by=WITHDRAWAL.key)
 SUPPLIER = replace(
     RAMP,
     publisher="SIM-S Gauges",
@@ -273,7 +274,8 @@ SUPPLIER = replace(
 # Freeze grouping across methods and limits. The withdrawal drops the query
 # terms and the buyer uses a different action from the order announcement.
 PACK = (
-    *(row for row in ROWS if row not in (RAMP, TOTAL, DENIAL, REVISED)),
+    *(row for row in ROWS if row not in (RAMP, TOTAL, DENIAL, OLD, REVISED)),
+    WITHDRAWN_ORDER,
     WITHDRAWAL,
     SUPPLIER,
     replace(TOTAL, permitted=False),
@@ -324,19 +326,19 @@ def test_matched_byte_limits(
 
 def test_order_filter_preserves_withdrawal_without_reopening_restricted_history() -> None:
     query = TASKS[0][0]
-    rows = (OLD, WITHDRAWAL)
+    rows = (WITHDRAWN_ORDER, WITHDRAWAL)
     before = select_passages(rows, replace(query, as_of=PIN), method="hybrid")
     assert [p.key for p in before.passages] == ["old"]
     after = select_passages(rows, query, method="hybrid", k=1)
     assert [p.text for p in after.passages] == [WITHDRAWAL.text]
-    assert OLD.text.encode() not in after.packet()
+    assert WITHDRAWN_ORDER.text.encode() not in after.packet()
     assert exact(rows, "old", as_of=AFTER).superseded
     for restricted in (
-        (replace(OLD, permitted=False), WITHDRAWAL),
-        (OLD, replace(WITHDRAWAL, permitted=False)),
-        (OLD, replace(WITHDRAWAL, complete=False)),
-        (OLD, replace(WITHDRAWAL, known_at=AFTER + timedelta(days=1))),
-        (OLD, replace(WITHDRAWAL, event="unrelated")),
+        (replace(WITHDRAWN_ORDER, permitted=False), WITHDRAWAL),
+        (WITHDRAWN_ORDER, replace(WITHDRAWAL, permitted=False)),
+        (WITHDRAWN_ORDER, replace(WITHDRAWAL, complete=False)),
+        (WITHDRAWN_ORDER, replace(WITHDRAWAL, known_at=AFTER + timedelta(days=1))),
+        (WITHDRAWN_ORDER, replace(WITHDRAWAL, event="unrelated")),
     ):
         assert not select_passages(restricted, query, method="hybrid").passages
 
@@ -381,3 +383,63 @@ def test_packet_counts_utf8_and_never_serializes_private_links() -> None:
     assert amount.text.encode() in packet and len(packet) > len(packet.decode())
     tight = select_passages(rows, query, method="lexical", max_bytes=len(packet.decode()))
     assert not tight.passages and tight.truncated and not tight.missing_context
+
+
+def test_earlier_order_establishes_family_without_becoming_an_in_window_hit() -> None:
+    query = replace(TASKS[0][0], start=PIN, text="withdraw")
+    rows = (WITHDRAWN_ORDER, WITHDRAWAL)
+    direct = select_passages(rows, query, method="lexical")
+    assert [p.key for p in direct.passages] == ["withdrawn"]
+    assert direct.candidates == 1 and WITHDRAWN_ORDER.text.encode() not in direct.packet()
+    historical = replace(query, text="FX backlog")
+    assert not select_passages(rows, historical, method="hybrid").passages
+    for unavailable in (
+        replace(WITHDRAWN_ORDER, permitted=False),
+        replace(WITHDRAWN_ORDER, known_at=AFTER + timedelta(days=1)),
+        replace(WITHDRAWN_ORDER, published_at=AFTER + timedelta(days=1)),
+        replace(WITHDRAWN_ORDER, complete=False),
+    ):
+        assert not select_passages((unavailable, WITHDRAWAL), query, method="lexical").passages
+
+
+@pytest.mark.parametrize("method", ["lexical", "vector", "hybrid"])
+def test_historical_hit_cannot_route_to_an_unrelated_same_event_revision(method: Method) -> None:
+    buyer = replace(
+        WITHDRAWAL,
+        key="buyer",
+        fact="delivery",
+        release="shipping",
+        publisher="Buyer",
+        issuer_id="B",
+        text="We withdraw this delivery date.",
+    )
+    query = TASKS[0][0]
+    rows = (WITHDRAWN_ORDER, replace(WITHDRAWAL, permitted=False), buyer)
+    result = select_passages(rows, query, method=method)
+    assert not result.passages
+    assert (
+        b"withdrawn" not in result.packet() and WITHDRAWN_ORDER.text.encode() not in result.packet()
+    )
+
+    # With the actual revision available, another same-event revision can
+    # accompany the match but cannot displace it under a one-passage limit.
+    rows = (WITHDRAWN_ORDER, WITHDRAWAL, buyer)
+    paired = select_passages(rows, query, method=method)
+    assert [p.key for p in paired.passages] == ["withdrawn", "buyer"]
+    limited = select_passages(rows, query, method=method, k=1)
+    assert [p.key for p in limited.passages] == ["withdrawn"]
+    assert limited.opposition_incomplete
+
+
+def test_historical_match_requires_an_explicit_link_to_a_revision() -> None:
+    query = replace(TASKS[0][0], family=None)
+    for rows in (
+        (OLD, WITHDRAWAL),
+        (WITHDRAWN_ORDER, replace(WITHDRAWAL, role="challenge")),
+        (WITHDRAWN_ORDER, replace(WITHDRAWAL, role="support")),
+    ):
+        assert not select_passages(rows, query, method="hybrid").passages
+    before = select_passages(
+        (WITHDRAWN_ORDER, WITHDRAWAL), replace(query, as_of=PIN), method="hybrid"
+    )
+    assert b"withdrawn" not in before.packet()

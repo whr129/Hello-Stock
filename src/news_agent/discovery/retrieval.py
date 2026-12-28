@@ -26,8 +26,9 @@ class Evidence(Record):
     """A fact groups reprints, while an event also groups opposing accounts.
 
     Set superseded_at on the original at the time a correction became known,
-    independently of whether the replacement can be quoted. A neighbor names
-    a reviewed adjacent citation, e.g. the comparison total in the same release.
+    independently of whether the replacement can be quoted. Set superseded_by
+    only for the reviewed replacement passage key. A neighbor names a reviewed
+    adjacent citation, e.g. the comparison total in the same release.
     """
 
     event: str
@@ -41,6 +42,7 @@ class Evidence(Record):
     direct: bool = True
     neighbor: str | None = None
     superseded_at: datetime | None = None
+    superseded_by: str | None = None
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -194,16 +196,16 @@ def select_passages(
     terms = _terms(query.text)
     if not terms or (query.start and query.start > query.as_of):
         raise ValueError("Invalid query")
-    scope = [
+    history = [
         row
         for row in _authorized(rows, query.as_of).values()
-        if (query.start is None or query.start <= row.published_at)
-        and (query.issuer is None or row.issuer_id == query.issuer)
+        if (query.issuer is None or row.issuer_id == query.issuer)
         and (query.source_type is None or row.source_type == query.source_type)
     ]
-    # An order can be withdrawn. Keep linked opposition in the event family
-    # even when its action changes, without broadening any other filter.
-    family = {r.event for r in scope if r.action == query.family}
+    # An older order can establish the family of a withdrawal in this window.
+    # Only in-window evidence may score, supply context or be quoted.
+    family = {r.event for r in history if r.action == query.family}
+    scope = [r for r in history if query.start is None or query.start <= r.published_at]
     pool = {
         row.key: row
         for row in scope
@@ -227,24 +229,24 @@ def select_passages(
             )
             semantic[key] = max(semantic.get(key, 0), cosine)
 
-    revisions = defaultdict(list)
     for key, row in pool.items():
         if row.origin_id:
             origins[row.identity].add(row.origin_id)
-        if row.role == "revision":
-            revisions[row.event].append(key)
         score(key, row)
 
-    # A withdrawal may say only "we retract that figure". An authorized
-    # historical hit can locate a current revision, never supply the quote.
+    # A terse withdrawal can inherit a match only through a reviewed link.
+    # An event can contain unrelated revisions from several parties.
     for row in scope:
+        successor = pool.get(row.superseded_by) if row.superseded_by else None
         if (
-            row.superseded_at is not None
+            successor
+            and successor.role == "revision"
+            and successor.event == row.event
+            and row.superseded_at is not None
             and row.superseded_at <= query.as_of
             and (query.family is None or row.action == query.family)
         ):
-            for key in revisions.get(row.event, ()):
-                score(key, row)
+            score(successor.key, row)
 
     def priority(key: str) -> tuple:
         row = pool[key]
@@ -273,9 +275,10 @@ def select_passages(
     # Search linked opposition separately, even if it shares no query terms.
     anchors = [pool[representatives[i]] for i in ranked[:k]]
     events = {row.event for row in anchors}
+    lead = anchors[0].key if anchors else None
     linked = sorted(
         (r for r in pool.values() if r.role in ("revision", "challenge") and r.event in events),
-        key=lambda r: priority(r.key),
+        key=lambda r: (r.key != lead, priority(r.key)),
     )
     return _bounded_selection(
         pool,

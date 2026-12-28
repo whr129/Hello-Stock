@@ -65,9 +65,13 @@ and gap flags. The question and internal search diagnostics are excluded.
 | 512 | Vector | 354 | 385 | 404 | 3/4 |
 | 512 | Fusion | 354 | 385 | 403 | 3/4 |
 
-All methods found the withdrawal through the permitted original terms. Only
-the withdrawal appeared in current results. All retained the $350m order and
-flagged the unavailable total, so no percentage is supported. At 512 bytes
+All methods found the withdrawal using a reviewed link from the original
+order to its replacement. Only the withdrawal appeared in current results.
+An authorized order from before the search window can establish the event
+family. Only passages inside the window contribute matches or quotations.
+
+All methods retained the $350m order and flagged the unavailable total,
+so no percentage is supported. At 512 bytes
 every method dropped the buyer’s denial and set `opposition_incomplete`.
 Hold the conclusion until the challenge can be reviewed. Text alone returned
 boilerplate for “production ramp” and missed the unfamiliar supplier.
