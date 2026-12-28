@@ -106,6 +106,68 @@ Allow at most 10% regression in urgent alert p95 under matched load. Charge
 evaluation to the remaining shared $10 and project total discovery cost under
 the $5 monthly ceiling before release. Report fallback runs separately.
 
+### Run the four matching methods
+
+Run the [frozen controls](../tests/unit/test_discovery_derivation_benchmark.py)
+from the repository root. The Python run uses a lexical approximation. Set
+`NEWS_AGENT_TEST_DATABASE_URL` for a [disposable migrated PostgreSQL database](../tests/README.md)
+to include the read-only full-text and pgvector run.
+
+```bash
+PYTHONPATH=src .venv/bin/pytest -qs tests/unit/test_discovery_derivation_benchmark.py
+```
+
+Both backends reproduced these **synthetic** results at K = 10. Each of 14
+queries had one reviewed prior and 12 distractors. Seven queried the same
+commitment, four were distinct and three were unresolved. Four same-event
+pairs qualified for direct matching, including both updates.
+
+| Method | Candidates found | Links correct / predicted | Links correct / expected | Updates preserved |
+| --- | ---: | ---: | ---: | ---: |
+| A · Direct and V2 keys | 0/3 | 4/4 | 4/7 | 2/2 |
+| B · Text | 2/3 | 6/6 | 6/7 | 2/2 |
+| C · Vector | 2/3 | 6/6 | 6/7 | 2/2 |
+| D · Hybrid | 3/3 | 7/7 | 7/7 | 2/2 |
+
+B missed the paraphrase. C lacked one query vector. D recovered that case
+using text. No method joined a distinct or unresolved pair. A has no
+ranked shortlist. Hand-authored vectors and known commitments limit what
+this comparison can establish.
+
+For a new recording use the [comparison API](../src/news_agent/evaluation/discovery/dedup.py)
+in an isolated environment. Freeze the input and label hashes independently.
+Keep the private packets and reviewer notes out of Git.
+
+1. For each incoming [Record](../src/news_agent/discovery/dedup.py) build a
+   `Packet(incoming, tuple(history))` with 1–500 unique, authorized prior
+   anchors at that cutoff. Use opaque keys. Verify rights before each run,
+   including embedding permissions. Preserve actual model names and vector
+   availability times. A vector dated before its own passage invalidates the
+   pack. Only use identifiers observable from the passages.
+2. Independently adjudicate each query. Use
+   `Label(query, relation, prior, direct=False)` for a canonical prior and
+   `copy`, `same` (independent account), `update` or `conflict`. Mark
+   `direct=True` for a complete normalized body match or a shared scoped
+   order ID. A period mismatch can still lose the update. That miss counts
+   against end-to-end recall and stays outside candidate recall. Use
+   `Label(query, "distinct")` or `Label(query, "unresolved")` when no link
+   is justified. Reject an incomplete census or missing anchor.
+3. Pass the two lists to `compare(packets, labels, dataset="development", conn=conn, k=10)`.
+   Supply a SQLAlchemy connection in a read-only transaction on isolated
+   pgvector with SQL logging off and hidden parameters. Freeze K and code
+   before the later `holdout`. Each matcher receives only the query and its
+   full history. The report contains aggregates.
+
+`arms` includes every query. `complete_vectors` and `vector_gaps` split
+the same queries across all methods. One unavailable prior vector marks
+a gap even if another vector was usable. `hybrid_fallback` is the subset
+where D actually fell back. Never add these rows twice. A wrong anchor incurs
+both a false merge and a miss. A correct link can still lose an update
+or confuse a copy with independent coverage. Undefined rates remain null.
+Durations cover the matcher call only. The output is always diagnostic.
+Measure downstream citations, votes, alerts, load and cost separately before
+any promotion.
+
 ### Cross-publisher capture diagnostic
 
 Pass a `shadow` list to the [isolated writer](../src/news_agent/discovery/writer.py)

@@ -1,19 +1,17 @@
 """Frozen synthetic same-commitment pairs. No holdout, feeds or provider calls."""
 
+import json
 import os
-from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from functools import partial
-from statistics import median
-from time import perf_counter_ns
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from news_agent.discovery.dedup import Match, Record, match, postgres_match_sync
+from news_agent.discovery.dedup import Record, match
+from news_agent.evaluation.discovery.dedup import Label, Packet, compare
 
 NOW = datetime(2026, 5, 10, 12, tzinfo=UTC)
 X, Y = (1.0, 0.0) + (0.0,) * 1534, (0.0, 1.0) + (0.0,) * 1534
@@ -33,86 +31,190 @@ BASE = Record(
     model="fixture",
     embedded_at=NOW,
 )
-REPRINT = replace(BASE, key="reprint", known_at=NOW + timedelta(days=1))
+ARRIVAL = NOW + timedelta(days=1)
+REPRINT = replace(BASE, key="reprint", known_at=ARRIVAL, embedded_at=ARRIVAL)
 ORDER = replace(BASE, order_id="AW-1")
 COPY = replace(REPRINT, order_id="AW-1")
-#: id, prior, new, same commitment, exact (omit from candidate recall)
+#: id, prior, incoming. Label these separately from the observed evidence.
 PAIRS = (
-    ("copy", BASE, REPRINT, True, True),
-    ("wire", BASE, replace(REPRINT, title="Wire service"), True, True),
-    ("amend", ORDER, replace(COPY, action="correction", text="Amended price"), True, True),
-    ("cancel", ORDER, replace(COPY, action="cancellation", text="Project cancelled"), True, True),
-    ("text", BASE, replace(REPRINT, text="Analyzer orders", vector=None), True, False),
-    ("vector", BASE, replace(REPRINT, text="Tester bookings", origin_id="wire"), True, False),
-    ("both", BASE, replace(REPRINT, text="Production orders", origin_id="buyer"), True, False),
-    ("different order", ORDER, replace(COPY, order_id="AW-2"), False, False),
+    ("q01", BASE, REPRINT),
+    ("q02", BASE, replace(REPRINT, title="Wire service")),
+    ("q03", ORDER, replace(COPY, action="correction", text="Amended price")),
+    ("q04", ORDER, replace(COPY, action="cancellation", text="Project cancelled")),
+    ("q05", BASE, replace(REPRINT, text="Analyzer orders", vector=None)),
+    ("q06", BASE, replace(REPRINT, text="Tester bookings", origin_id="wire")),
+    ("q07", BASE, replace(REPRINT, text="Production orders", origin_id="buyer")),
+    ("q08", ORDER, replace(COPY, order_id="AW-2")),
     (
-        "unrelated",
+        "q09",
         BASE,
         replace(REPRINT, text="Medical supplies", product="IV", vector=Y),
-        False,
-        False,
     ),
-    ("buyer", BASE, replace(REPRINT, text="Analyzer orders", buyer="B"), False, False),
-    ("period", BASE, replace(REPRINT, text="Analyzer orders", period="Q2"), False, False),
+    ("q10", BASE, replace(REPRINT, text="Analyzer orders", buyer="B")),
+    ("q11", BASE, replace(REPRINT, text="Analyzer orders", period="Q2")),
     (
-        "opposite",
+        "q12",
         BASE,
         replace(REPRINT, text="Postponed", action="delay", commitment_id=None),
-        False,
-        False,
     ),
-    ("no proof", BASE, replace(REPRINT, text="Analyzer orders", commitment_id=None), False, False),
+    ("q13", BASE, replace(REPRINT, text="Analyzer orders", commitment_id=None)),
     (
-        "prefix",
+        "q14",
         replace(BASE, complete=False),
         replace(REPRINT, complete=False, commitment_id=None),
-        False,
-        False,
     ),
 )
 
 
-def _benchmark(matcher: Callable[..., Match]) -> None:
+LABELS = (
+    Label("q01", "copy", "issuer", direct=True),
+    Label("q02", "copy", "issuer", direct=True),
+    Label("q03", "update", "issuer", direct=True),
+    Label("q04", "update", "issuer", direct=True),
+    Label("q05", "copy", "issuer"),
+    Label("q06", "same", "issuer"),
+    Label("q07", "same", "issuer"),
+    Label("q08", "distinct"),
+    Label("q09", "distinct"),
+    Label("q10", "distinct"),
+    Label("q11", "distinct"),
+    Label("q12", "unresolved"),
+    Label("q13", "unresolved"),
+    Label("q14", "unresolved"),
+)
+
+
+def _benchmark(conn: Connection | None = None) -> None:
     distractors = [
         replace(BASE, key=f"other{i}", buyer=str(i), text="Unrelated imports", vector=Y)
         for i in range(12)
     ]
+    packets = [Packet(replace(new, key=name), (prior, *distractors)) for name, prior, new in PAIRS]
+    report = compare(packets, LABELS[::-1], dataset="synthetic", conn=conn)
+    assert report["status"] == "diagnostic_only" and report["k"] == 10
+    assert report["backend"] == ("postgresql" if conn else "python")
     expected = {"A": (4, 0, 3, 0), "B": (6, 0, 1, 2), "C": (6, 0, 1, 2), "D": (7, 0, 0, 3)}
-    for mode in "ABCD":
-        tp = fp = hit = miss = fallback = 0
-        times = []
-        for label, prior, incoming, same, direct in PAIRS:
-            start = perf_counter_ns()
-            result = matcher(incoming, [prior, *distractors], mode=mode)
-            times.append((perf_counter_ns() - start) / 1e6)
-            assert result.key in (None, prior.key), label
-            linked = result.key is not None
-            tp += linked and same
-            fp += linked and not same
-            miss += not linked and same
-            hit += same and not direct and prior.key in result.candidates
-            fallback += result.fallback
-            if mode == "D":
-                assert linked is same, label
-                if label in {"amend", "cancel"}:
-                    assert result.kind == "update"
-        print(
-            mode,
-            "tp fp fn recall_hits vector_gaps p50_ms p95_ms",
-            tp,
-            fp,
-            miss,
-            hit,
-            fallback,
-            median(times),
-            max(times),
-        )
-        assert (tp, fp, miss, hit) == expected[mode]
+    for mode, result in report["arms"].items():
+        print(report["backend"], mode, json.dumps(result, sort_keys=True))
+        assert result["queries"] == 14 and result["labelled_links"] == 7
+        assert result["candidate_queries"] == 3
+        assert result["updates"] == 2 and result["missed_updates"] == 0
+        assert result["distinct_queries"] == 4 and result["unresolved_queries"] == 3
+        assert result["fallbacks"] == int(mode in "CD")
+        assert (
+            result["correct_links"],
+            result["false_merges"],
+            result["missed_duplicates"],
+            result["candidate_hits"],
+        ) == expected[mode]
+    assert report["arms"]["D"]["relationship_errors"] == 0
+    assert report["vector_gaps"]["C"]["missed_duplicates"] == 1
+    assert report["vector_gaps"]["D"]["candidate_hits"] == 1
+    assert report["complete_vectors"]["D"]["candidate_queries"] == 2
+    assert report["hybrid_fallback"]["B"]["candidate_hits"] == 1
+    assert BASE.text not in json.dumps(report) and "plant-west" not in json.dumps(report)
+    _adverse_controls(conn)
+    _clock_and_stratum_controls(conn)
+
+
+def _clock_and_stratum_controls(conn: Connection | None) -> None:
+    # A vector cannot predate the passage it represents on either side of q06.
+    query = replace(REPRINT, key="q06", text="Tester bookings", origin_id="wire")
+    label = Label(query.key, "same", BASE.key)
+    for invalid in (
+        Packet(query, (replace(BASE, embedded_at=NOW - timedelta(days=1)),)),
+        Packet(replace(query, embedded_at=NOW), (BASE,)),
+    ):
+        with pytest.raises(ValueError, match="predate"):
+            compare([invalid], [label], dataset="synthetic", conn=conn)
+
+    # An extracted period error can block the link, but it must never
+    # reclassify the scoped order or a complete verbatim copy as a search.
+    withdrawn = replace(COPY, action="withdrawal", text="Withdrawn order AW-1", period="Q2")
+    for packet, relation in (
+        (Packet(withdrawn, (ORDER,)), "update"),
+        (Packet(replace(REPRINT, text="  " + BASE.text.upper(), period="Q2"), (BASE,)), "copy"),
+    ):
+        label = Label(packet.incoming.key, relation, BASE.key, direct=True)
+        report = compare([packet], [label], dataset="synthetic", conn=conn)
+        for row in report["arms"].values():
+            assert row["labelled_links"] == row["missed_duplicates"] == 1
+            assert row["candidate_queries"] == 0 and row["candidate_recall"] is None
+            assert row["missed_updates"] == int(relation == "update")
+
+
+def _adverse_controls(conn: Connection | None) -> None:
+    # Independent review can disagree with identifiers extracted into a packet.
+    # Deliberately include a wrong link, a missing vector and a lost correction.
+    prior = replace(BASE, key="prior", text="Other booking", buyer="B", vector=None)
+    query = replace(REPRINT, text="Tester bookings", origin_id="wire")
+    wrong = Packet(query, (BASE, prior))
+    label = Label(query.key, "update", prior.key)
+    result = compare([wrong], [label], dataset="synthetic", conn=conn, k=1)
+    d = result["arms"]["D"]
+    assert d["false_merges"] == d["wrong_anchors"] == d["missed_duplicates"] == 1
+    assert d["candidate_hits"] == d["merge_precision"] == d["merge_recall"] == 0
+    assert d["missed_updates"] == 1
+    assert result["vector_gaps"]["D"]["queries"] == 1
+    assert result["hybrid_fallback"]["D"]["queries"] == 0
+
+    # Retrieval without sufficient identity proof must still miss end to end.
+    ambiguous = Packet(replace(query, text="Analyzer orders", commitment_id=None), (BASE,))
+    positive = Label(query.key, "same", BASE.key)
+    report = compare([ambiguous], [positive], dataset="synthetic", conn=conn)
+    d = report["arms"]["D"]
+    assert d["candidate_recall"] == 1 and d["abstentions"] == 1
+    assert d["merge_recall"] == 0 and d["merge_precision"] is None
+
+    # Even a verbatim copy can be disputed. No linked unresolved item earns credit.
+    packet = Packet(REPRINT, (BASE,))
+    uncertain = Label(REPRINT.key, "unresolved")
+    report = compare([packet], [uncertain], dataset="synthetic", conn=conn)
+    for row in report["arms"].values():
+        assert row["unresolved_links"] == row["false_merges"] == 1
+        assert row["merge_recall"] is None and row["candidate_recall"] is None
+    independent = replace(positive, direct=True)
+    report = compare([packet], [independent], dataset="synthetic", conn=conn)
+    assert report["arms"]["D"]["origin_errors"] == 1
+
+    # Ambiguous direct anchors still count in the end-to-end denominator.
+    collision = Packet(REPRINT, (BASE, replace(BASE, key="another")))
+    report = compare([collision], [independent], dataset="synthetic", conn=conn)
+    d = report["arms"]["D"]
+    assert d["abstentions"] == 1 and d["candidate_queries"] == 0 and d["merge_recall"] == 0
+
+
+def test_require_separate_complete_labels_and_known_permitted_anchors() -> None:
+    packet = Packet(REPRINT, (BASE,))
+    label = Label(REPRINT.key, "copy", BASE.key, direct=True)
+    for packets, labels in [
+        ([], []),
+        ([packet], []),
+        ([packet, packet], [label]),
+        ([packet], [label, label]),
+        ([packet], [replace(label, prior="missing")]),
+        ([packet], [replace(label, query="other")]),
+        ([packet], [replace(label, relation="distinct")]),
+        ([packet], [replace(label, direct=False)]),
+        ([Packet(replace(COPY, order_scope="other", text="Booked"), (ORDER,))], [label]),
+        ([Packet(replace(REPRINT, complete=False), (BASE,))], [label]),
+        ([replace(packet, history=(BASE, BASE))], [label]),
+        ([replace(packet, history=(REPRINT,))], [label]),
+        ([replace(packet, history=(replace(BASE, permitted=False),))], [label]),
+        ([replace(packet, incoming=replace(REPRINT, permitted=False))], [label]),
+        ([replace(packet, incoming=replace(REPRINT, text=REPRINT.title))], [label]),
+        ([replace(packet, history=(replace(BASE, known_at=NOW + timedelta(days=2)),))], [label]),
+    ]:
+        with pytest.raises(ValueError):
+            compare(packets, labels, dataset="synthetic")
+    with pytest.raises(ValueError, match="PostgreSQL"):
+        compare([packet], [label], dataset="holdout")
+    with pytest.raises(ValueError, match="shortlist"):
+        compare([packet], [label], dataset="synthetic", k=True)
 
 
 def test_synthetic_dedup_benchmark() -> None:
-    _benchmark(match)
+    _benchmark()
 
 
 @pytest.mark.skipif(not os.getenv("NEWS_AGENT_TEST_DATABASE_URL"), reason="Disposable PG required")
@@ -122,8 +224,11 @@ async def test_synthetic_dedup_benchmark_pgvector() -> None:
     engine = create_async_engine(url)
     try:
         async with engine.begin() as conn:
+            with pytest.raises(ValueError, match="Read-only"):
+                await conn.run_sync(_benchmark)
+        async with engine.begin() as conn:
             await conn.execute(text("SET TRANSACTION READ ONLY"))
-            await conn.run_sync(lambda sync: _benchmark(partial(postgres_match_sync, sync)))
+            await conn.run_sync(_benchmark)
     finally:
         await engine.dispose()
 
