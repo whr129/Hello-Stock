@@ -122,7 +122,10 @@ The disposable suite also allows `news_agent_alert_tests`.
    product. The adapter ignores any observations file and constructs records
    in memory. The 2,000-row limit fails the run without truncating the audit.
 2. Use the original canonical release URL for the archive provider key.
-   Independently verify each revision and publication time. Without this
+   Independently verify each revision and publication time. The V2 adapter
+   rejects a pack if an archive URL is outside the allowed issuer path or
+   its publication predates source enrollment. Generic replay can use opaque
+   keys and counts permission exclusions separately. Without this
    file the run measures observed timing and extraction activity only.
 3. Run with a dedicated read-only connection configured outside Git.
 
