@@ -1,0 +1,183 @@
+"""Public V2 history is never a substitute for an independently labelled archive."""
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.engine import make_url
+from test_alert_storage_postgres import URL, safe_url
+
+from news_agent.evaluation.discovery import v2_history
+from news_agent.storage.models import Source
+from news_agent.v2.models import MarketObservation
+from news_agent.v2.pilot_sources import ISSUER_FEEDS
+
+FEED, PREFIX, ISSUER = ISSUER_FEEDS["AMD"]
+RELEASE = "https://ir.amd.com" + PREFIX + "123/fictional"
+DAY = datetime(2025, 1, 2, tzinfo=UTC)
+pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
+
+
+@pytest.fixture
+def conn(tmp_path):
+    policy = dict(
+        source="fixture",
+        issuer=ISSUER,
+        host="ir.amd.com",
+        path=PREFIX,
+        valid_from="2024-01-01T00:00:00Z",
+        expires="2099-01-01T00:00:00Z",
+        rights_ref="fictional",
+        publisher="mock",
+        quote_limit=250,
+        uses=["fetch", "store", "index", "quote"],
+    )
+    manifest = dict(
+        dataset="development",
+        policies=[policy],
+        reviewed_at="2025-02-01T00:00:00Z",
+        cutoffs=["2025-01-02T01:00:00Z", "2025-01-04T01:00:00Z"],
+    )
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    engine = create_engine(make_url(safe_url()).set(drivername="postgresql+psycopg"))
+    try:
+        with engine.connect() as c:
+            for table in ("sources", "market_observations"):
+                c.execute(
+                    text(f"CREATE TEMP TABLE {table} AS SELECT * FROM public.{table} LIMIT 0")
+                )
+            c.execute(
+                Source.__table__.insert().values(
+                    id=1,
+                    url=FEED,
+                    name="mock",
+                    external_account=FEED,
+                    provider="issuer_rss",
+                    enabled=True,
+                    config=dict(
+                        issuer_id=ISSUER,
+                        issuer_ticker="AMD",
+                        research_review_kind="issuer_release",
+                        research_enabled=True,
+                        pipeline_tier="v2_issuer",
+                        alert_enabled=False,
+                    ),
+                )
+            )
+            yield c
+    finally:
+        engine.dispose()
+
+
+def insert(conn, index, *, meta=None, **changes):
+    fields = dict(
+        id=index,
+        source_id=1,
+        source_identity="source:1",
+        provider_key=RELEASE,
+        url=RELEASE,
+        origin="ir.amd.com",
+        revision=index,
+        public=True,
+        observed_at=DAY + timedelta(minutes=5),
+        published_at=DAY,
+        excerpt="Private fixture optical orders in Q1 2025.",
+        metadata_json=dict(
+            issuer_id=ISSUER,
+            issuer_ticker="AMD",
+            release_id=RELEASE,
+            event_type="issuer_release",
+            historical_partial=False,
+            partial_history=False,
+        )
+        | (meta or {}),
+    )
+    conn.execute(MarketObservation.__table__.insert().values(fields | changes))
+
+
+def readonly(conn):
+    conn.commit()
+    conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+
+
+def test_replay_preserves_original_time_and_late_corrections(conn, tmp_path):
+    insert(conn, 1)
+    insert(
+        conn,
+        2,
+        observed_at=DAY + timedelta(days=2),
+        eligible=False,
+        excerpt="B withdrew optical orders in Q1 2025.",
+    )
+    insert(conn, 3, meta={"historical_partial": True})
+    insert(conn, 4, public=False)
+    insert(conn, 5, meta={"issuer_id": "other"})
+    insert(conn, 6, observed_at=DAY + timedelta(days=4))
+    insert(conn, 7, meta={"publication_time_recovered": True})
+    label = dict(source="fixture", provider_key=RELEASE, revision=1, published_at=DAY.isoformat())
+    (tmp_path / "archive.jsonl").write_text(json.dumps(label))
+    readonly(conn)
+    report = v2_history.score(conn, tmp_path, "optical")
+    first, last = report["snapshots"]
+    assert [first["current_reversals"], last["current_reversals"]] == [0, 1]
+    assert last["captured_revisions"] == 2
+    assert last["lag_seconds_median"] == 300
+    assert last["usable_lag_seconds_median"] is None
+    assert last["by_primary"][0]["usable_lag_seconds_p95"] is None
+    assert report["v2_snapshot"] == dict(
+        clock="capture_only",
+        excluded=dict(import_or_time=2, identity_or_scope=1),
+        originals=1,
+        lag_seconds_median=300,
+        lag_seconds_p95=300,
+    )
+    assert "Private fixture" not in json.dumps(report) and RELEASE not in json.dumps(report)
+    assert conn.scalar(select(MarketObservation.id).limit(1)) is not None
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        path = tmp_path / "manifest.json"
+        path.write_text(
+            json.dumps(json.loads(path.read_text()) | {"observations_sha256": "0" * 64})
+        )
+        v2_history.score(conn, tmp_path, "optical")
+
+
+@pytest.mark.parametrize("changes", [{"enabled": False}, {"owner_user_id": 8}, {"config": {}}])
+def test_requires_verified_current_public_feed(conn, tmp_path, changes):
+    conn.execute(Source.__table__.update().values(**changes))
+    readonly(conn)
+    with pytest.raises(ValueError, match="unverified"):
+        v2_history.score(conn, tmp_path, "optical")
+
+
+@pytest.mark.parametrize("changes", [{"meta": {"withdrawn": True}}, {"excerpt": "x" * 8000}])
+def test_ambiguous_revision_cannot_leave_old_claim_current(conn, tmp_path, changes):
+    insert(conn, 1)
+    insert(conn, 2, **changes)
+    readonly(conn)
+    with pytest.raises(ValueError, match="withdrawal|clipped"):
+        v2_history.score(conn, tmp_path, "optical")
+
+
+def test_no_partial_sample_or_writable_connection(conn, tmp_path, monkeypatch):
+    with pytest.raises(ValueError, match="Read-only"):
+        v2_history.score(conn, tmp_path, "optical")
+    insert(conn, 1)
+    readonly(conn)
+    monkeypatch.setattr(v2_history, "CAP", 0)
+    with pytest.raises(ValueError, match="smaller"):
+        v2_history.score(conn, tmp_path, "optical")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql://localhost/production",
+        "postgresql://external.invalid/news_agent_discovery_replay",
+        "postgresql://localhost/news_agent_discovery_replay?host=external.invalid",
+    ],
+)
+def test_refuse_unisolated_snapshot(tmp_path, monkeypatch, url):
+    monkeypatch.setenv("DISCOVERY_REPLAY_DATABASE_URL", url)
+    with pytest.raises(ValueError, match="loopback"):
+        v2_history.run(tmp_path, "optical")

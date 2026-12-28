@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
 from math import ceil
@@ -289,13 +290,15 @@ def _replay(
     return results
 
 
-def evaluate(folder: Path) -> dict:
+def evaluate(
+    folder: Path, *, capture: Callable[[Manifest, datetime], bytes] | None = None
+) -> dict:
     """Score one local data pack. Return aggregate results without source text."""
     digests = {}
 
-    def read(name: str, expected: str | None = None) -> bytes:
+    def read(name: str, expected: str | None = None, supplied: bytes | None = None) -> bytes:
         try:
-            raw = (folder / name).read_bytes()
+            raw = supplied if supplied is not None else (folder / name).read_bytes()
         except OSError:
             raise ValueError(f"Cannot read {name}") from None
         digests[name] = hashlib.sha256(raw).hexdigest()
@@ -307,7 +310,11 @@ def evaluate(folder: Path) -> dict:
     now = manifest.reviewed_at if manifest.dataset == "synthetic" else datetime.now(UTC)
     if manifest.reviewed_at > now:
         raise ValueError("Future review time")
-    observations = read("observations.jsonl", manifest.observations_sha256)
+    observations = read(
+        "observations.jsonl",
+        manifest.observations_sha256,
+        capture(manifest, now) if capture else None,
+    )
     rows = [
         _parse(Observation, line, f"observations.jsonl:{i}")
         for i, line in enumerate(observations.splitlines(), 1)
