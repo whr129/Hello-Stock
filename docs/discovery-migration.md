@@ -243,11 +243,11 @@ revalidating permissions, policy and owner state.
    parity. Confirm a compatible forward repair exists before a schema change.
    Test indexes on representative volumes and defer large builds from the short
    writer pause. Keep costly population out of Alembic.
-3. **Protect.** Follow [encrypted backup handoff](ci-cd.md#encrypted-backup-handoff).
-   Use the existing host lock, stop writers, leave PostgreSQL online, create a fresh
-   dump, read the archive and verify the approved encrypted off-host copy by
-   checksum before changing the schema. A checksum is separate from a restore
-   rehearsal. Halt on failure.
+3. **Protect.** Follow the [VPS-only backup procedure](ci-cd.md#vps-only-backups).
+   Hold the host lock, stop writers and leave PostgreSQL online. Read the fresh
+   dump, restore it into an isolated container and verify the schema revision
+   and checksum before migrating. Halt on failure. All new copies share the
+   VPS failure risk.
 4. **Promote.** Use the published main digest at the matching revision. Apply
    migrations once. Verify a single expected head, identical database and volume,
    service revisions, fresh scheduler progress, authorized MCP read and rejection
