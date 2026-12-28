@@ -109,6 +109,10 @@ model hindsight and incomplete source archives visible as limitations.
 
 ### Scorecard
 
+[Score the 20-session pilot offline](../tests/evaluation/discovery/pilot/README.md)
+against its predeclared calendar and separate audit. Keep the approval benchmark,
+miss review and release decision independent.
+
 Show counts and denominators, including abstentions, failures, coverage gaps
 and unrated cards. A complete quiet period is valid. Missing data and zero
 eligible cases make the corresponding metric unavailable.
