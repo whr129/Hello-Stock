@@ -1,6 +1,7 @@
 """Conservative local rules for structured release passages. Reject ambiguous facts."""
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -33,7 +34,7 @@ UNCERTAIN = re.compile(
     re.I,
 )
 PROSPECTIVE = re.compile(
-    r"\b(?:anticipates?|plans? to|will|would|conditional|subject to|pending approval)\b", re.I
+    r"\b(?:anticipates?|plans? to|will|would|subject to|pending approval)\b", re.I
 )
 # One bounded or approximate figure cannot establish a precise quantity.
 AMBIGUOUS_AMOUNT = re.compile(
@@ -47,9 +48,13 @@ MULTIPLIERS = {"k": 1000, "million": 10**6, "m": 10**6, "bn": 10**9, "billion": 
 
 def _amount(line: str) -> dict[str, str]:
     matches = list(MONEY.finditer(line))
-    if len(matches) != 1 or AMBIGUOUS_AMOUNT.search(line):
+    if len(matches) != 1 or AMBIGUOUS_AMOUNT.search(" ".join(line.split())):
         return {}
     money = matches[0]
+    # An unsupported currency still counts as a second figure in the same sentence.
+    outside = line[: money.start()] + " " + line[money.end() :]
+    if any(unicodedata.category(char) == "Sc" for char in outside):
+        return {}
     # Reject a partial match at the start of a range, unsupported scale or rate.
     if line[: money.start()].rstrip().endswith(("-", "−", "–", "—", "+", "(")):
         return {}
@@ -86,13 +91,14 @@ def extract(body: str, *, product: str, limit: int = 2000) -> list[Passage]:
     # across lines rather than dropping a qualifier or joining unrelated rows.
     for fragment in re.finditer(r"(?:[^.!?]|\.(?=\d))+[.!?]?", body):
         line = fragment[0].strip()
+        words = " ".join(line.split())
         if (
             not line
             or len(line.splitlines()) != 1
             or len(line) > min(limit, 2000)
             or not subject.search(line)
             or line.endswith("?")
-            or UNCERTAIN.search(MAY_DATE.sub(" ", line))
+            or UNCERTAIN.search(MAY_DATE.sub(" ", words))
         ):
             continue
         periods = PERIOD.findall(line)
@@ -105,11 +111,13 @@ def extract(body: str, *, product: str, limit: int = 2000) -> list[Passage]:
             continue
         # "Withdrew a conditional order" still reverses the earlier claim.
         # "Plans to withdraw" cannot establish that a reversal took place.
-        prospect = PROSPECTIVE.search(line)
+        if re.search(r"\bconditional\b", words, re.I) and actions[0] not in NEGATIVE:
+            continue
+        prospect = PROSPECTIVE.search(words)
         if prospect:
             action = actions[0]
             if action not in NEGATIVE | {"correction"} or not re.search(
-                rf"\b(?:{ACTIONS[action]})\b", line[: prospect.start()], re.I
+                rf"\b(?:{ACTIONS[action]})\b", words[: prospect.start()], re.I
             ):
                 continue
         rows.append(

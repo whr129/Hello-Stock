@@ -134,3 +134,26 @@ def test_only_compute_shares_of_a_confirmed_total():
     for value in ("$0", "$15m", "€6m", "up to $6m"):
         assert comparable_share(orders(value), total, same_scope=True) is None
     assert comparable_share(orders("$6m"), total, same_scope=True) == 0.5
+
+
+@pytest.mark.parametrize("action", ["withdrawn", "cancelled", "postponed"])
+def test_conditional_order_can_be_reversed_in_passive_voice(action):
+    text = f"B's conditional optical orders of $12m were {action} in Q2 2026."
+    (row,) = extract(text, product="optical")
+    assert row.action in {"withdrawal", "cancellation", "delay"}
+    assert not extract(text.replace("were", "will be"), product="optical")
+
+
+@pytest.mark.parametrize("first", ["C$12m", "₹12m", "£12m", "EUR 12m"])
+def test_unsupported_currency_cannot_disappear_from_a_multiple_amount_check(first):
+    text = f"B received optical orders of {first}, plus unrelated services of $8m in Q2 2026."
+    (row,) = extract(text, product="optical")
+    assert row.attributes == {}
+
+
+def test_irregular_whitespace_in_qualifications():
+    denied = "B received optical orders subject\u00a0to financing in Q2 2026."
+    assert not extract(denied, product="optical")
+    bounded = "B received optical orders of up  to $12m in Q2 2026."
+    (row,) = extract(bounded, product="optical")
+    assert row.attributes == {} and row.excerpt == bounded
