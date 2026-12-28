@@ -173,10 +173,14 @@ if [[ "$action" == rollback ]]; then
 fi
 if [[ "$action" == promote ]]; then
   [[ "${RELEASE_SHA:-}" =~ ^[a-f0-9]{40}$ ]] || fail "expected a release commit"
-  [[ -x "$DEPLOY_DIR/verify-offsite-backup" ]] || fail "configure the verified off-host copy hook first"
   docker pull "$NEWS_AGENT_IMAGE"
   revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$NEWS_AGENT_IMAGE")
   [[ "$revision" == "$RELEASE_SHA" ]] || fail "image and deployment files differ"
+  # Reserve room for both the dump and a disposable restore before pausing writers.
+  db_kib=$(sql 'SELECT pg_database_size(current_database()) / 1024')
+  free_disk_kib=$(df -Pk "$DEPLOY_DIR" | awk 'NR == 2 {print $4}')
+  [[ "$db_kib" =~ ^[0-9]+$ ]] && (( free_disk_kib >= MIN_DISK_KIB + 2 * db_kib )) ||
+    fail "insufficient disk space for local backup and restore check"
   if [[ "$schema" == 000[0-9]* || "$schema" == 0010_source_articles ]]; then
     log "Checking historical values before draining writers"
     docker compose --project-directory "$DEPLOY_DIR" -f "$candidate/docker-compose.yml" \
@@ -237,12 +241,10 @@ check_database
 [[ "$(sql 'SELECT version_num FROM alembic_version')" == "$schema" ]] || fail "revision changed during drain"
 
 if [[ "$action" == promote ]]; then
-  mkdir -p recovery
-  archive=$(env DEPLOY_DIR="$DEPLOY_DIR" BACKUP_DIR="$DEPLOY_DIR/recovery" bash "$candidate/scripts/backup-database.sh")
-  sha256sum "$archive" > "$archive.sha256"
-  "$DEPLOY_DIR/verify-offsite-backup" "$archive" "$archive.sha256" "$schema"
+  archive=$(env DEPLOY_DIR="$DEPLOY_DIR" bash "$candidate/scripts/backup-database.sh" \
+    --release "$schema" "$postgres_id")
   sha256sum -c "$archive.sha256" >/dev/null
-  log "Final backup verified at $archive"
+  log "VPS backup restored and verified at $archive"
 fi
 
 if [[ "$candidate" != "$PWD" ]]; then

@@ -260,9 +260,9 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <figure><div class="flow">
 <div class="node">Pin image<small>CI and digest</small></div><span class="arrow"></span>
 <div class="node">Drain workers<small>Resolve pending sends</small></div><span class="arrow"></span>
-<div class="node core">Verify backup<small>Encrypted Mac copy</small></div><span class="arrow"></span>
+<div class="node core">Verify VPS backup<small>Isolated restore and checksum</small></div><span class="arrow"></span>
 <div class="node read">Upgrade<small>Migrate and check jobs</small></div>
-</div><figcaption>PostgreSQL stays online. A missing backup receipt stops the promotion before migration.</figcaption></figure>
+</div><figcaption>PostgreSQL stays online. A failed restore, revision mismatch or checksum error blocks migration. All new copies remain on the VPS.</figcaption></figure>
 <p>Promote the bot, scheduler and active MCP service together. Verify container digests, the original volume, a fresh scheduler job, authenticated access and database reads. Revert a failed application release against the compatible schema.</p>
 <div class="links"><a href="../docs/ci-cd.md">Release procedure</a><a href="../docs/v1-archive.md">V1 migration archive</a></div>
 </section>

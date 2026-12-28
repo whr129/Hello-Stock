@@ -21,8 +21,8 @@ service stays inactive.
 | Database schema and volume | Read from the live VPS before promotion |
 | Application secrets | Private `.env`, mode `0600` |
 | MCP secrets | Separate private `.env.mcp` for the active service |
-| Recovery | Verified off-host copy and a tested restore procedure |
-| Host | Rootless Docker, Compose v2, `flock`, GNU coreutils and OpenSSL with CMS support |
+| Recovery | Verified VPS dump and a successful isolated restore before migration |
+| Host | Rootless Docker, Compose v2, `flock`, GNU coreutils and space for a temporary PostgreSQL restore |
 
 The application `.env` requires `TELEGRAM_BOT_TOKEN`, `OPENAI_API_KEY` and
 `POSTGRES_PASSWORD`, plus credentials for enabled providers. Keep deployment and
@@ -33,48 +33,29 @@ GitHub's `production` environment supplies `DEPLOY_HOST`, `DEPLOY_PORT`,
 `DEPLOY_USER` must be `prod`. Verify the SSH host key independently. Private GHCR
 packages require an existing read-only registry login on the VPS.
 
-## Encrypted backup handoff
+## VPS-only backups
 
-The VPS hook encrypts each final database dump with the public recipient
-certificate. The Mac receiver downloads ciphertext over SSH, decrypts it into a
-streamed checksum in memory, flushes the encrypted file and receipt to disk, then
-acknowledges the transfer. The private decryption key stays on the Mac. The dump
-contains PostgreSQL data, including private Telegram and memory records.
+The promotion workflow runs entirely on the VPS after GitHub Actions stages
+the release over SSH. It needs no Mac receiver, certificate or external storage.
+The previous transfer hook and any existing copies are left untouched.
 
-Configure local path variables `BACKUP_CERTIFICATE`, `BACKUP_KEY` and
-`BACKUP_DESTINATION` for the existing certificate, private key and backup folder.
-The destination must be private, and the key must exclude access by other users.
-Install the hook from the repository on the Mac.
+| Location under `~/news-agent` | When created | Default retention |
+| --- | --- | --- |
+| `recovery/` | Each promotion, after stopping writers | 14 days |
+| `backups/` | Each standalone run of `scripts/backup-database.sh` | 7 days |
 
-```bash
-scp scripts/verify-offsite-backup.sh prod1:news-agent/verify-offsite-backup
-scp "$BACKUP_CERTIFICATE" prod1:news-agent/backup-recipient.crt
-ssh prod1 'chmod 700 ~/news-agent/verify-offsite-backup; chmod 600 ~/news-agent/backup-recipient.crt'
-```
+Both directories are private (0700). Dumps and SHA-256 files use 0600.
+The dumps contain private Telegram and memory data and are **unencrypted on
+the VPS**. They sit outside the PostgreSQL volume. Losing the VPS, disk or
+account can destroy every new backup. This policy covers migration recovery
+on a surviving host. Independent disaster recovery is deferred.
 
-Start the receiver on the Mac before dispatching promotion. Keep this process
-running through the final backup step.
-
-```bash
-python3 scripts/receive-offsite-backup.py \
-  --host prod1 \
-  --destination "$BACKUP_DESTINATION" \
-  --key "$BACKUP_KEY" \
-  --certificate "$BACKUP_CERTIFICATE" \
-  --openssl /opt/homebrew/bin/openssl
-```
-
-The receiver waits up to 600 seconds for a request. The VPS waits up to 300
-seconds for acknowledgment. Each SSH operation has a 120-second timeout, and the
-receiver accepts dumps up to 2 GiB. The Mac must be awake and reachable through
-its configured SSH connection. A lost acknowledgment can be retried against the
-same pending request using the already verified encrypted file. Expired requests
-require a new promotion attempt. Inspect an incomplete `.partial` file before
-retrying it.
-
-Verification establishes transfer integrity. A separate isolated database restore
-establishes recoverability. The local VPS dump remains a private, unencrypted
-file. Keep the certificate and key recoverable independently of the VPS.
+Before pausing writers the controller requires its normal disk reserve plus
+twice the current database size for the dump and restore. Check Docker's
+storage separately if it uses another filesystem. The restore uses the
+running PostgreSQL image in a disposable container with fresh storage, a
+512 MiB memory limit, no production mounts and no external network. It skips
+ownership and grants. Rehearse role and permission recovery separately.
 
 ## Promote
 
@@ -97,8 +78,9 @@ unfinished jobs, assessments and uncertain sends before restarting writers.
    Compose file, scripts and active service set in `releases/release.*`.
 2. Drain the active application services with a 180-second timeout. Check that
    writers stopped cleanly and PostgreSQL retained its identity.
-3. Dump the database, read the archive with `pg_restore`, verify its checksum and
-   wait for the encrypted off-host acknowledgment.
+3. Dump the database and read every archive block. Restore into the disposable
+   container and match the restored Alembic revision to the pre-migration
+   revision. Recheck SHA-256 before migration. Any failure blocks migration.
 4. Run migrations once and check the resulting schema head.
 5. Recreate the active application services. Require matching running images and
    a completed scheduler job. For MCP, check its database read and rejection of
@@ -190,7 +172,7 @@ df -h .
 ### Routine poll retention
 
 Before upgrading to `0012_poll_retention`, run the [read-only count](../scripts/audit-retention.sql)
-and verify the off-host backup. Build the index during the normal writer pause.
+and verify the VPS backup. Build the index during the normal writer pause.
 The migration creates the index and an empty aggregate table. The scheduler
 starts compaction on its next cleanup tick after restart.
 
@@ -213,14 +195,26 @@ health query. Evidence counts sum poll observations and can count repeated items
 compacted details requires a verified pre-cleanup backup. This policy leaves
 research evidence, conversation settings and backup rotation unchanged.
 
-### Backup retention
+### Routine backups and retention
 
-`backup-database.sh` writes a PostgreSQL custom-format dump and validates every
-archive block before completing the file. Its raw-dump retention defaults to
-14 days through `BACKUP_RETENTION_DAYS`. Running this helper alone does not copy
-the backup off-host. Encrypted transfer directories and Mac copies have no
-automatic retention policy. Review their disk usage separately.
+Run `bash scripts/backup-database.sh` as the deployment user from the
+deployment directory. The helper reads every archive block and verifies the
+checksum. The full isolated restore also runs for pre-migration backups.
 
-Rehearse restores with compatible roles and pgvector in an isolated database with
-outbound access blocked. Check schema, counts, reports, delivery checkpoints and
-budgets. Preserve the tested recovery key and verify restoration periodically.
+For daily backups, configure one timer on the VPS. A cron entry for the
+deployment user can share the deployment lock and wait up to 20 minutes.
+Use the same rootless Docker environment as the production workflow.
+
+```cron
+15 3 * * * cd "$HOME/news-agent" && flock -w 1200 .release.lock bash scripts/backup-database.sh
+```
+
+The helper itself installs no timer. Each successful run removes expired
+dumps and checksums from its own directory. `BACKUP_RETENTION_DAYS` overrides
+the retention for that invocation. Monitor the age of the newest verified
+copy and disk usage. Preserve any files needed for an incident separately.
+
+For recovery, stop writers, run `sha256sum -c "$archive.sha256"` against the
+chosen dump and restore to a separate database with matching roles and
+pgvector. Check schema, counts, reports, delivery checkpoints and budgets
+before switching. Keep the original volume intact until reconciliation.

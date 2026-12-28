@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -34,8 +35,19 @@ case "$*" in
       echo running
     fi;;
   *'.Mounts'*) echo prod-data;;
+  *'{{.Image}}'*) echo postgres-image-id;;
+  *'pg_database_size'*)
+    if [[ $mode == restore_space ]]; then echo 999999999999; else echo 8; fi;;
   *' stop --timeout '*) rm -f "$HOME/active";;
   *'pg_dump '*) echo testdump;;
+  'run --rm -i --network none '*)
+    grep -q testdump || exit 4
+    [[ $* == *postgres-image-id* && $* == *pg_restore* && $* == *alembic_version* ]]
+    if [[ $mode == restore ]]; then exit 23; fi
+    if [[ $mode == corrupt ]]; then
+      printf 'corrupt' >> "$HOME"/news-agent/recovery/.dump.????????
+    fi
+    if [[ $mode == wrong_restore ]]; then echo stale; else echo "${FAKE_SCHEMA:-0007}"; fi;;
   *'pg_restore '*)
     grep -q testdump || exit 4
     if [[ $mode == backup ]]; then exit 23; fi;;
@@ -72,7 +84,6 @@ def deployment(tmp_path: Path, monkeypatch):
     for path, script in [
         (tmp_path / "docker", DOCKER),
         (tmp_path / "flock", '#!/bin/sh\n[ "$MODE" != lock ]\n'),
-        (root / "verify-offsite-backup", '#!/bin/sh\n[ "$MODE" != mirror ] && test -s "$1"\n'),
     ]:
         path.write_text(script)
         path.chmod(0o700)
@@ -97,6 +108,35 @@ def run(path, *args, mode=""):
     )
 
 
+def test_routine_and_release_backups_rotate_only_verified_local_files(deployment):
+    root = deployment / "news-agent"
+    daily = root / "backups"
+    release = root / "recovery"
+    for folder in (daily, release):
+        folder.mkdir()
+        for age in (8, 15):
+            for suffix in (".dump", ".dump.sha256"):
+                path = folder / f"news_agent_{age}{suffix}"
+                path.write_text("old")
+                stamp = time.time() - age * 86400
+                os.utime(path, (stamp, stamp))
+
+    assert run(deployment, mode="restore").returncode
+    assert (release / "news_agent_15.dump").exists()
+    assert run(deployment).returncode == 0
+    assert (release / "news_agent_8.dump").exists()
+    assert not list(release.glob("news_agent_15.*"))
+    assert (daily / "news_agent_15.dump").exists()
+
+    result = subprocess.run(
+        ["bash", str(root / "scripts/backup-database.sh")],
+        text=True, capture_output=True, check=True,
+    )
+    archive = Path(result.stdout.strip())
+    assert list(daily.glob("*.dump")) == [archive]
+    assert list(daily.glob("*.sha256")) == [Path(f"{archive}.sha256")]
+
+
 def test_drains_before_verified_backup_and_can_resume_old_image(deployment):
     path = deployment
     result = run(path)
@@ -106,10 +146,16 @@ def test_drains_before_verified_backup_and_can_resume_old_image(deployment):
     log = calls.read_text()
     assert log.index("0011_schema_integrity.py") < log.index("stop --timeout")
     assert log.index("stop --timeout") < log.index("pg_dump") < log.index("pg_restore")
-    assert log.index("pg_restore") < log.index("run --rm --no-deps migrate") < log.index(" up -d ")
+    restore = log.index("run --rm -i --network none")
+    assert log.index("pg_restore") < restore < log.index("run --rm --no-deps migrate")
+    assert log.index("run --rm --no-deps migrate") < log.index(" up -d ")
     assert "pull postgres" not in log and "up -d --no-build postgres" not in log
     assert (path / "image").read_text().strip() == IMAGE
     root = path / "news-agent"
+    archive, = (root / "recovery").glob("*.dump")
+    assert archive.stat().st_mode & 0o777 == 0o600
+    assert archive.parent.stat().st_mode & 0o777 == 0o700
+    subprocess.run(["sha256sum", "-c", f"{archive}.sha256"], check=True, cwd=archive.parent)
     bundle, = (root / "releases").glob("release.*")
     assert not (bundle / ".env").exists()
     calls.write_text("")
@@ -121,7 +167,7 @@ def test_drains_before_verified_backup_and_can_resume_old_image(deployment):
 
 
 @pytest.mark.parametrize(
-    "mode", ["lock", "busy", "volume", "schema", "disk", "env", "missing_values"]
+    "mode", ["lock", "busy", "volume", "schema", "disk", "restore_space", "env", "missing_values"]
 )
 def test_preflight_failure_leaves_writers_alone(deployment, monkeypatch, mode):
     if mode == "env":
@@ -134,15 +180,17 @@ def test_preflight_failure_leaves_writers_alone(deployment, monkeypatch, mode):
     assert (deployment / "active").exists()
 
 
-@pytest.mark.parametrize("mode", ["backup", "mirror", "migration", "startup", "stalled"])
+@pytest.mark.parametrize(
+    "mode", ["backup", "restore", "corrupt", "wrong_restore", "migration", "startup", "stalled"]
+)
 def test_failed_cutover_stops_at_the_failed_stage(deployment, mode):
     result = run(deployment, mode=mode)
     assert result.returncode
     log = (deployment / "commands").read_text()
     assert not (deployment / "active").exists()
-    assert ("run --rm --no-deps migrate" in log) == (mode not in {"backup", "mirror"})
+    assert ("run --rm --no-deps migrate" in log) == (mode in {"migration", "startup", "stalled"})
     assert (" up -d " in log) == (mode in {"startup", "stalled"})
-    if mode == "backup":
+    if mode in {"backup", "restore", "corrupt", "wrong_restore"}:
         assert not list((deployment / "news-agent/recovery").iterdir())
     if mode == "migration":
         assert result.returncode == 42

@@ -82,6 +82,9 @@ V2 reads require the authorized private chat. The existing supervisor still hand
 
 ## Release and remaining gates
 
-The deployment workflow verifies an encrypted off-host backup before restarting services. The receiver checks the decrypted stream in memory by checksum only. PostgreSQL stays on the existing volume at `0009_alert_feedback`. Validate all three application revisions, pending deliveries and feed health after restart. A checksum verifies integrity. A restore rehearsal tests recovery separately.
+The original V2 migration verified an encrypted off-host copy at
+`0009_alert_feedback`. Subsequent releases use the [current VPS-only backup
+procedure](ci-cd.md#vps-only-backups). Verify the database volume, application
+revisions, pending deliveries and feed health after restart.
 
 Keep daily delivery paused. Resolve coverage gaps, collect at least 20 real sessions, review four weeks of blinded results and seven consecutive delivery cycles. Scheduled scoring needs separate spending approval. Set up Tailscale before testing remote Codex access. The [benchmark](v2-benchmark.md) defines the evidence for those decisions.
