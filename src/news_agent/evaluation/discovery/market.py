@@ -3,6 +3,7 @@
 import argparse
 import json
 from datetime import date, datetime, timedelta
+from fractions import Fraction
 from pathlib import Path
 from statistics import mean, median
 from typing import Literal
@@ -10,7 +11,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from news_agent.evaluation.event_study import NY, load_market
-from news_agent.v2.replay import timestamp
+from news_agent.v2.replay import MAX_FILE_BYTES, number, timestamp
 
 from . import Record
 
@@ -36,12 +37,30 @@ def measure(signals: list[Signal], market: dict, as_of: datetime) -> list[dict]:
     """Account for missing and immature observations separately from measured returns."""
     if as_of.tzinfo is None or len({s.id for s in signals}) != len(signals):
         raise ValueError("Provide an aware cutoff and one signal per mechanism")
-    sessions = market["sessions"]
-    calendar = [
-        (date.fromisoformat(s["session"]), timestamp(s["open_at"]), timestamp(s["close_at"]))
-        for s in sessions
-    ]
-    prices = {(q["issuer_id"], q["session"]): q for q in market["prices"]}
+    calendar = []
+    for session in market["sessions"]:
+        d = date.fromisoformat(session["session"])
+        opened, closed = timestamp(session["open_at"]), timestamp(session["close_at"])
+        if (
+            opened >= closed
+            or any(t.astimezone(NY).date() != d for t in (opened, closed))
+            or (calendar and calendar[-1][0] >= d)
+        ):
+            raise ValueError("Expected one ordered regular session per New York trading date")
+        calendar.append((d, opened, closed))
+    prices = {}
+    for q in market["prices"]:
+        if "known_at" in q and timestamp(q["known_at"]) > as_of:
+            continue
+        key = q["issuer_id"], q["session"]
+        if (
+            key in prices
+            or not number(q["open"])
+            or not number(q["close"])
+            or q.get("adjustment_basis", "adjusted_open_and_close") != "adjusted_open_and_close"
+        ):
+            raise ValueError("Expected one positive adjusted price per issuer and date")
+        prices[key] = q
     benchmark = market["benchmark_issuer_id"]
     results = []
     for signal in signals:
@@ -66,10 +85,13 @@ def measure(signals: list[Signal], market: dict, as_of: datetime) -> list[dict]:
                 target=str(target),
             )
             results.append(row)
+            # Group business reviews by actual session close even for unscored baskets.
+            if end and end[1] <= as_of and day >= calendar[0][0]:
+                row.update(exit=str(end[0]), closed_at=end[1].isoformat())
             if not signal.members or signal.direction == "mixed":
                 row["status"] = "unscored"
                 continue
-            if day < calendar[0][0]:
+            if not calendar or day < calendar[0][0]:
                 row["status"] = "calendar_gap"
                 continue
             if target > as_of.astimezone(NY).date() or (end and end[1] > as_of):
@@ -83,22 +105,25 @@ def measure(signals: list[Signal], market: dict, as_of: datetime) -> list[dict]:
             if any((ticker, str(d)) not in prices for ticker in symbols for d in (start, end[0])):
                 row["status"] = "price_gap"
                 continue
+            # Exact ratios avoid awarding a hit to a flat or benchmark-tied basket.
             returns = [
-                prices[ticker, str(end[0])]["close"] / prices[ticker, str(start)]["open"] - 1
+                Fraction(str(prices[ticker, str(end[0])]["close"]))
+                / Fraction(str(prices[ticker, str(start)]["open"]))
+                - 1
                 for ticker in symbols
             ]
             basket = mean(returns[:-2])
             sign = 1 if signal.direction == "up" else -1
             row.update(
                 status="measured",
-                basket=basket,
-                sector_return=returns[-2],
-                benchmark_return=returns[-1],
-                sector_excess=basket - returns[-2],
-                benchmark_excess=basket - returns[-1],
-                signed_sector_excess=sign * (basket - returns[-2]),
-                signed_benchmark_excess=sign * (basket - returns[-1]),
-                signed_sector_vs_benchmark=sign * (returns[-2] - returns[-1]),
+                basket=float(basket),
+                sector_return=float(returns[-2]),
+                benchmark_return=float(returns[-1]),
+                sector_excess=float(basket - returns[-2]),
+                benchmark_excess=float(basket - returns[-1]),
+                signed_sector_excess=float(sign * (basket - returns[-2])),
+                signed_benchmark_excess=float(sign * (basket - returns[-1])),
+                signed_sector_vs_benchmark=float(sign * (returns[-2] - returns[-1])),
                 direction_hit=sign * basket > 0,
             )
     return results
@@ -164,7 +189,7 @@ def preview(
     if end.day <= 7:
         last = end.replace(day=1) - timedelta(days=1)
         month = str(last)[:7]
-        due = [r for r in rows if r.get("exit", r["target"]).startswith(month)]
+        due = [r for r in rows if r.get("exit", "").startswith(month)]
         lines.append(f"{month} · outcomes due · direction-adjusted")
         for result in summarize(due):
             n = result["measured"]
@@ -196,6 +221,8 @@ def main() -> None:
     args = parser.parse_args()
     stage = "signals"
     try:
+        if args.signals.stat().st_size > MAX_FILE_BYTES:
+            raise ValueError("Signal file exceeds 10 MB")
         signals = [
             Signal.model_validate_json(line) for line in args.signals.read_bytes().splitlines()
         ]
