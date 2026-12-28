@@ -494,3 +494,47 @@ async def test_partial_period_keeps_second_page_of_corrections_without_ranking(c
     assert len(report.corrections) == 6
     assert [c["tool"] for c in report.calls] == ["get_changes", "get_changes"]
     assert report.calls[0]["pin"] == report.calls[1]["pin"]
+
+
+def test_poll_success_cannot_cover_another_source_for_the_same_issuer(conn):
+    from test_discovery_walkthrough_postgres import PACK
+
+    from news_agent.discovery.coverage import Policy, Roster
+    from news_agent.discovery.writer import capture, register
+
+    feeds = [
+        Policy(
+            source=source,
+            issuer="A",
+            publisher="Fictional",
+            host=source + ".invalid",
+            path="/news/",
+            rights_ref="fixture-only",
+            valid_from=day(3),
+            expires=day(3).replace(year=2099),
+            uses={"fetch", "store", "index", "quote"},
+            quote_limit=100,
+        )
+        for source in ("releases", "filings")
+    ]
+    register(
+        conn,
+        Roster(
+            version="two-feeds",
+            effective=day(3),
+            companies=PACK["companies"][:1],
+            sources=feeds,
+        ),
+        day(3),
+    )
+    get = reader(conn)
+    args = dict(start=day(5), end=day(11))
+    capture(conn, "filings", [], start=day(1), now=day(12))
+    absent = get("get_events", **args)
+    assert absent["status"] == "partial" and absent["coverage"]["covered_period"] == 0
+    gen, _ = capture(conn, "releases", [], start=day(5), now=day(12), complete=False)
+    failed = get("get_events", **args)
+    assert failed["status"] == "partial" and failed["coverage"]["outages"] == 1
+    capture(conn, "releases", [], start=day(5), now=day(13), expected=gen)
+    assert get("get_events", **args)["status"] == "ok"
+    assert get("get_events", **args, read_pin=failed["read_pin"])["status"] == "partial"

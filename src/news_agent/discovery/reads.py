@@ -108,17 +108,19 @@ def _coverage(
             ORDER BY roster_generation DESC LIMIT 1
         ), covered AS (
             SELECT issuer,status,industry,
-                range_agg(tstzrange(greatest(start_at,effective,registered_at),end_at)) FILTER (
+                range_agg(tstzrange(
+                    greatest(start_at,effective,registered_at,source_start),end_at
+                )) FILTER (
                     WHERE generation<=:g AND end_at<=:at AND permitted AND complete
-                      AND end_at>greatest(effective,registered_at)
+                      AND end_at>greatest(effective,registered_at,source_start)
                 ) AS intervals,
                 range_agg(tstzrange(start_at,end_at)) FILTER (
                     WHERE generation<=:g AND end_at<=:at AND NOT complete
                 ) AS gaps,
                 bool_or(permitted) AS permitted
             FROM discovery_read_coverage JOIN roster_at USING (roster)
-            GROUP BY issuer,status,industry
-        )
+            GROUP BY issuer,status,industry,policy
+        ), by_source AS (
         SELECT issuer,status,industry,intervals && tstzrange(:start,:end) AS polled,
           intervals @> tstzrange(:start,:end) AS covered_period,
           NOT coalesce(permitted,false) OR
@@ -128,6 +130,14 @@ def _coverage(
           intervals @> tstzrange(:prior,:at) AS comparable,
           intervals @> tstzrange(:quarter,:at) AS quarter
         FROM covered
+        )
+        SELECT issuer,status,industry,
+               bool_and(coalesce(polled,false)) AS polled,
+               bool_and(coalesce(covered_period,false)) AS covered_period,
+               bool_or(coalesce(unavailable,false)) AS unavailable,
+               bool_and(coalesce(comparable,false)) AS comparable,
+               bool_and(coalesce(quarter,false)) AS quarter
+        FROM by_source GROUP BY issuer,status,industry
     """),
         dict(
             g=gen,

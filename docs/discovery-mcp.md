@@ -82,13 +82,20 @@ permitted limit. Never truncate away qualifications, units or negation in a clai
 ### Coverage of the requested dates
 
 The offline reader reports `checked` for verified issuers with a permitted
-successful interval overlapping the request and no unresolved outage within it.
+successful interval on each enrolled primary feed overlapping the request
+and no unresolved outage within it. A successful filings poll cannot repair
+a gap in an issuer's press release feed. Migration 0018 appends the policy
+key and permission start to the restricted coverage view. Existing grants
+survive upgrade. An isolated downgrade recreates the old view and requires
+reapplying its reader grant.
 `covered_period` requires continuous coverage from the start up to the exclusive
 end, using only observations available at the pinned cutoff. A changes request
 starts at its baseline. A missing interval makes the result partial, including
 a quiet period with no items. Available corrections remain visible. Later
 catch-up does not repair an earlier read pin. Exact citations are checked
-individually against current permissions.
+individually against current permissions. For staggered polling, freeze the
+requested end at the common covered-through time with a later observation
+cutoff. A request through the current instant stays partial during any lag.
 
 The reader limits facts and support links to 2,000 each. Direct event reads
 skip the theme join and discard history before the requested window. They
