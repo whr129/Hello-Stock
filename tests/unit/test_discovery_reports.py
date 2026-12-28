@@ -303,3 +303,74 @@ async def test_schedule_resumes_only_from_prior_compatible_receipt() -> None:
     baseline = START - timedelta(days=1)
     result = await run_report(request(trigger="scheduled", baseline=baseline), read)
     assert all(c["args"]["start"] == baseline.isoformat() for c in result.calls)
+
+
+@pytest.mark.parametrize("size", [6, 20])
+async def test_exact_reply_preserves_original_and_current_warnings(size: int) -> None:
+    rows = [
+        dict(
+            card(i),
+            excerpt=f"Original passage {i}",
+            current_warning="superseded" if i == 0 else None,
+            withdrawn=i == 1,
+        )
+        for i in range(size)
+    ]
+    refs = [row["refs"][0] for row in rows]
+
+    async def exact(tool: str, args: dict) -> dict:
+        assert tool == "search_evidence"
+        assert args["mode"] == "exact" and args["references"] == refs
+        return response(*rows[: args.get("limit", 5)])
+
+    result = await run_report(request("research-followup", references=refs), exact)
+    assert result.status == "complete" and len(result.items) == size
+    assert result.items[0]["current_warning"] == "superseded"
+    assert result.items[1]["withdrawn"]
+    assert "(superseded) — Original passage 0" in result.text
+    assert "(withdrawn) — Original passage 1" in result.text
+    assert result.items[2]["title"] == "Original passage 2"
+    assert len(result.calls) == 1
+
+
+async def test_followup_orders_pinned_corrections_before_routine_changes() -> None:
+    async def changes(tool: str, args: dict) -> dict:
+        if args.get("cursor") == "next":
+            assert args["read_pin"] == PIN
+            return response(card(0), corrections=[card(2)], corrections_complete=True)
+        return response(
+            corrections=[dict(card(1), withdrawn=True)],
+            corrections_complete=False,
+            next_cursor="next",
+        )
+
+    result = await run_report(request("research-followup", baseline=START), changes)
+    assert result.status == "complete" and result.items == [card(0)]
+    assert [row["id"] for row in result.corrections] == ["I1", "I2"]
+    assert result.text.startswith("Correction — Historical evidence (withdrawn) — Order 1")
+    assert result.text.index("Correction — Order 2") < result.text.index("Order 0")
+
+
+@pytest.mark.parametrize("skill", ["daily-research", "weekly-review"])
+async def test_brief_context_and_attribution_survive_fallback(skill: str) -> None:
+    async def with_context(tool: str, args: dict) -> dict:
+        if tool == "get_changes":
+            return await read(tool, args)
+        if args["target"] == "companies":
+            source = dict(publisher="Filing issuer", published_at=START.isoformat())
+        else:
+            source = dict(independent_issuers=3, comparable=False)
+        return response(
+            dict(card(0), eligible=True, **source),
+            coverage=dict(screened=100, verified=9, checked=7),
+        )
+
+    result = await run_report(request(skill), with_context, recorded_c={"error": "budget"})
+    assert result.policy == "B" and result.text.startswith("Correction — Order 99")
+    assert "As of 2026-05-13T00:00:00Z" in result.text
+    assert "7/9 verified issuers checked · 100 screened" in result.text
+    assert result.text == (await run_report(request(skill), with_context)).text
+    if skill == "daily-research":
+        assert f"Filing issuer · {START.isoformat()}" in result.text
+    else:
+        assert "3 independent issuers · Weekly comparison unavailable" in result.text

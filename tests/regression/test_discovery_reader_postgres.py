@@ -140,3 +140,79 @@ def test_pin_history_current_revocation_and_invalid_paging(conn):
     )
     assert not get("search_evidence", issuer="B")["items"]
     assert not get("get_themes", read_pin=page["read_pin"])["items"]
+
+
+def test_pinned_coverage_includes_unpolled_members_and_requires_continuous_windows(conn):
+    from news_agent.discovery.writer import capture
+
+    approve(conn)
+    get = reader(conn)
+    before_activation = get("get_events", as_of=day(1).replace(hour=12))
+    assert before_activation["coverage"]["screened"] == 0
+    early = get("get_events", as_of=day(6))
+    counts = early["coverage"]
+    assert (counts["screened"], counts["verified"], counts["checked"]) == (12, 3, 1)
+    assert "incomplete_coverage" in early["gaps"]
+    assert get("get_companies", company="SIMB.A")["items"][0]["issuer"] == "B"
+    early_theme = get("get_themes")
+    assert early_theme["items"][0]["weekly_change"] is None
+    for source in "ABC":
+        gen = conn.scalar(
+            text(
+                "SELECT generation FROM discovery_checkpoints c "
+                "JOIN discovery_source_policies p ON p.id=c.policy WHERE p.issuer=:source"
+            ),
+            dict(source=source),
+        )
+        capture(conn, source, [], now=day(15), start=day(1), expected=gen)
+    later = get("get_themes")["items"][0]
+    assert later["weekly_issuers"] == [2, 1]
+    assert later["additions"] == ["B", "C"] and later["losses"] == ["A"]
+    assert later["weekly_change"] == 1 and later["weekly_denominator"] == 3
+    assert get("get_themes", read_pin=early_theme["read_pin"])["items"][0]["weekly_change"] is None
+
+
+async def test_reopen_after_withdrawal_preserves_warning_and_scoped_corrections(conn):
+    approve(conn)
+    get = reader(conn)
+    ref = get("get_events", issuer="B")["items"][0]["refs"][0]
+    gen = conn.scalar(
+        text(
+            "SELECT generation FROM discovery_checkpoints c "
+            "JOIN discovery_source_policies p ON p.id=c.policy WHERE p.issuer='B'"
+        )
+    )
+    poll(conn, 3, expected=gen)
+    restricted(conn)
+
+    async def raw(tool, args):
+        return get(tool, **args)
+
+    req = ReportRequest(skill="research-followup", start=day(5), end=day(11), references=(ref,))
+    result = await run_report(req, raw)
+    assert "superseded" in result.text and "$12m" in result.text
+    assert "withdrew" not in result.text
+    current = await run_report(
+        ReportRequest(skill="daily-research", start=day(11), end=day(13), baseline=day(11)), raw
+    )
+    assert current.text.startswith("Correction") and "withdrew" in current.text
+    assert not current.items
+    changes = get("get_changes", mode="corrections", theme=MECHANISM, baseline=day(11))
+    assert any(row.get("withdrawn") for row in changes["corrections"])
+    assert not get("rank_research", target="themes")["items"]
+
+
+def test_pin_cannot_see_later_committed_approval_at_same_virtual_time(conn):
+    from test_discovery_walkthrough_postgres import VOTE
+
+    from news_agent.discovery.publication import prepare, replay_vote
+
+    for i in range(3):
+        poll(conn, i)
+    get = reader(conn)
+    original = get("get_themes", as_of=day(11))
+    assert original["status"] == "ok" and original["items"] == []
+    packet = prepare(conn, "optical", MECHANISM, day(10))
+    assert replay_vote(conn, packet, VOTE, day(10)) == "approved"
+    assert not get("get_themes", read_pin=original["read_pin"])["items"]
+    assert len(get("get_themes", as_of=day(11))["items"]) == 1

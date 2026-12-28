@@ -59,6 +59,8 @@ class Query(BaseModel):
             raise ValueError("unknown tool or unpinned page")
         if self.window and (self.start or self.end) or bool(self.start) != bool(self.end):
             raise ValueError("conflicting period")
+        if self.company and self.issuer:
+            raise ValueError("ambiguous issuer")
         if tool == "get_changes" and not self.baseline:
             raise ValueError("missing baseline")
         if (tool == "rank_research") != bool(self.target) or self.rank_by and not self.target:
@@ -95,40 +97,60 @@ def _decode(cipher: Fernet, value: str, kind: str, clock: datetime) -> dict:
 
 
 def _coverage(conn: Connection, gen: int, at: datetime) -> dict:
+    # Keep companies with no poll yet, and never carry a dropped issuer into a new roster.
     records = conn.execute(
         text("""
-        SELECT DISTINCT ON (issuer) issuer,roster,status,complete,end_at
-        FROM discovery_read_coverage
-        WHERE roster_generation<=:g AND effective<=:at
-          AND (generation IS NULL OR (generation<=:g AND end_at<=:at))
-        ORDER BY issuer,roster_generation DESC,generation DESC
+        WITH roster_at AS (
+            SELECT roster FROM discovery_read_coverage
+            WHERE roster_generation<=:g AND effective<=:at AND registered_at<=:at
+            ORDER BY roster_generation DESC LIMIT 1
+        ), covered AS (
+            SELECT issuer,status,
+                range_agg(tstzrange(start_at,end_at)) FILTER (
+                    WHERE generation<=:g AND end_at<=:at AND permitted AND complete
+                ) AS intervals,
+                range_agg(tstzrange(start_at,end_at)) FILTER (
+                    WHERE generation<=:g AND end_at<=:at AND NOT complete
+                ) AS gaps,
+                bool_or(permitted) AS permitted
+            FROM discovery_read_coverage JOIN roster_at USING (roster)
+            GROUP BY issuer,status
+        )
+        SELECT issuer,status,intervals IS NOT NULL AS polled,
+          NOT coalesce(permitted,false) OR
+          (gaps IS NOT NULL AND NOT coalesce(intervals @> gaps,false)) AS unavailable,
+          intervals @> tstzrange(:prior,:at) AS comparable,
+          intervals @> tstzrange(:quarter,:at) AS quarter
+        FROM covered
     """),
-        {"g": gen, "at": at},
+        {"g": gen, "at": at, "prior": at - timedelta(days=14), "quarter": at - timedelta(days=90)},
     ).all()
     verified = [r for r in records if r.status == "verified"]
+    checked = [r for r in verified if r.polled and not r.unavailable]
     return {
         "screened": len(records),
         "verified": len(verified),
-        "checked": sum(r.complete is True for r in verified),
-        "outages": sum(r.complete is False for r in verified),
+        "checked": len(checked),
+        "outages": sum(r.unavailable for r in verified),
+        "comparable_14d": sum(bool(r.comparable) for r in checked),
+        "continuous_90d": sum(bool(r.quarter) for r in checked),
     }
 
 
-def _facts(conn: Connection, gen: int, at: datetime, export: bool) -> list[dict]:
+def _facts(
+    conn: Connection, gen: int, at: datetime, export: bool, references: list[str] | None
+) -> list[dict]:
     rows = conn.execute(
         text("""
-        SELECT f.*, EXISTS (
-            SELECT 1 FROM discovery_read_facts later WHERE later.event=f.event
-              AND later.revision>f.revision
-        ) AS superseded
-        FROM discovery_read_facts f
+        SELECT f.* FROM discovery_read_facts f
         WHERE generation<=:g AND citation_generation<=:g
           AND known_at<=:at AND observed_at<=:at AND published_at<=:at
           AND (NOT :export OR exportable)
+          AND (NOT :exact OR ref=ANY(CAST(:refs AS text[])))
         ORDER BY known_at DESC,generation DESC,revision DESC,event_id,ref
         LIMIT 2001
     """),
-        {"g": gen, "at": at, "export": export},
+        {"g": gen, "at": at, "export": export, "exact": bool(references), "refs": references or []},
     ).mappings()
     return [dict(row) for row in rows]
 
@@ -139,6 +161,8 @@ def _event(row: dict) -> dict:
         event=row["event"],
         issuer=row["issuer"],
         ticker=row["ticker"],
+        aliases=row["aliases"] or [],
+        attributes=row["attributes"],
         industry=row["industry"],
         role=row["role"],
         revision=row["revision"],
@@ -162,7 +186,7 @@ def _event(row: dict) -> dict:
         withdrawn=row["validity"] == "withdrawn",
         eligible=not row["superseded"]
         and row["validity"] == "active"
-        and row["stance"] != "reprint",
+        and row["stance"] == "support",
     )
 
 
@@ -193,7 +217,8 @@ def _matches(row: dict, q: Query) -> bool:
             return False
     who = q.issuer or q.company
     if who and who.casefold() not in {
-        str(row.get(k) or "").casefold() for k in ("ticker", "issuer")
+        *(str(row.get(k) or "").casefold() for k in ("ticker", "issuer")),
+        *(alias.casefold() for alias in row.get("aliases", ())),
     }:
         return False
     return (not q.event_ids or row["id"] in q.event_ids or row["event"] in q.event_ids) and (
@@ -201,7 +226,9 @@ def _matches(row: dict, q: Query) -> bool:
     )
 
 
-def _cases(links: list, events: dict, q: Query, at: datetime) -> tuple[list, list, list, set]:
+def _cases(
+    links: list, events: dict, q: Query, at: datetime, coverage: dict
+) -> tuple[list, list, list, set]:
     groups = defaultdict(list)
     for link in links:
         if (not q.theme or q.theme in {link.mechanism, link.id}) and (
@@ -218,10 +245,10 @@ def _cases(links: list, events: dict, q: Query, at: datetime) -> tuple[list, lis
         scoped = [f for f in facts if _matches(f, q)]
         if not scoped:
             continue
-        scope.update(ids)
+        scope.update(f["event"] for f in facts)
         refs = list(dict.fromkeys(ref for fact in facts for ref in fact["refs"]))
         if head.status == "suspended":
-            if q.baseline and q.baseline <= head.known_at:
+            if q.baseline and q.baseline <= head.known_at < (q.end or at):
                 corrections.append(
                     dict(
                         id=head.id, title=f"{name} — suspended. Recheck prior evidence.", refs=refs
@@ -234,12 +261,25 @@ def _cases(links: list, events: dict, q: Query, at: datetime) -> tuple[list, lis
             datetime.fromisoformat(f["published_at"]) >= at - timedelta(days=30) for f in facts
         )
         common = dict(
+            revision=head.revision,
             theme=name,
             risk=head.risk,
             question=head.question,
             recency=head.known_at.isoformat(),
             eligible=eligible,
         )
+        cohort = coverage["verified"]
+        comparable = bool(cohort and cohort == coverage["comparable_14d"])
+        weekly = [
+            {
+                f["issuer"]
+                for f in facts
+                if at - timedelta(days=7 * (week + 1))
+                <= datetime.fromisoformat(f["recency"])
+                < at - timedelta(days=7 * week)
+            }
+            for week in range(2)
+        ]
         themes.append(
             dict(
                 **common,
@@ -249,9 +289,13 @@ def _cases(links: list, events: dict, q: Query, at: datetime) -> tuple[list, lis
                 independent_issuers=len({r.issuer for r in group}),
                 material_change=True,
                 progressions=None,
-                weekly_change=None,
+                weekly_change=len(weekly[0]) - len(weekly[1]) if comparable else None,
+                weekly_issuers=[len(week) for week in weekly] if comparable else None,
+                weekly_denominator=coverage["comparable_14d"],
+                additions=sorted(weekly[0] - weekly[1]) if comparable else None,
+                losses=sorted(weekly[1] - weekly[0]) if comparable else None,
                 active_weeks=None,
-                comparable=False,
+                comparable=comparable,
                 support=sorted(ids),
             )
         )
@@ -265,6 +309,11 @@ def _cases(links: list, events: dict, q: Query, at: datetime) -> tuple[list, lis
                     issuer=row.issuer,
                     title=f"{fact['ticker']} — {fact['excerpt']}",
                     role=row.role,
+                    publisher=fact["publisher"],
+                    published_at=fact["published_at"],
+                    observed_at=fact["observed_at"],
+                    url=fact["url"],
+                    untrusted=True,
                     industry=fact["industry"],
                     refs=fact["refs"],
                     claim=row.event_id,
@@ -286,8 +335,9 @@ def _select(
     end: datetime,
     gen: int,
     export: bool,
+    coverage: dict,
 ) -> tuple[list, list, list[str]]:
-    facts = _facts(conn, gen, at, export)
+    facts = _facts(conn, gen, at, export, q.references)
     if len(facts) > CAP:
         return [], [], ["bounded_scan"]
     if q.references:
@@ -302,8 +352,10 @@ def _select(
     links = _bound_links(conn, at, gen)
     if len(links) > CAP:
         return [], [], ["bounded_scan"]
-    themes, companies, corrections, scope = _cases(links, events, q, at)
-    history = [v for v in events.values() if _matches(v, q) and (not q.theme or v["id"] in scope)]
+    themes, companies, corrections, scope = _cases(links, events, q, at, coverage)
+    history = [
+        v for v in events.values() if _matches(v, q) and (not q.theme or v["event"] in scope)
+    ]
     visible = [v for v in history if latest[v["event"]] == v]
     if q.baseline and tool == "get_changes":
         start = q.baseline
@@ -448,11 +500,13 @@ def read(
             if page["scope"] != _page_key(tool, q):
                 raise ValueError("wrong scope")
             offset = page["offset"]
-        rows, corrections, gaps = _select(conn, tool, q, at, start, end, pin["generation"], export)
         coverage = _coverage(conn, pin["generation"], at)
+        rows, corrections, gaps = _select(
+            conn, tool, q, at, start, end, pin["generation"], export, coverage
+        )
         if not coverage["screened"]:
             gaps.append("no_roster")
-        if coverage["outages"]:
+        if not q.references and coverage["checked"] < coverage["verified"]:
             gaps.append("incomplete_coverage")
         total = corrections + rows
         if offset and (len(total) < offset or total[offset - 1]["id"] != page["last"]):

@@ -16,9 +16,14 @@ def upgrade() -> None:
     op.execute("""
         CREATE VIEW discovery_read_coverage WITH (security_barrier=true) AS
         SELECT r.generation AS roster_generation, r.id AS roster, r.effective,
+               g.known_at AS registered_at,
                m.issuer,m.status,m.industry,m.ticker,m.aliases,
+               (s.enabled AND s.valid_from<=CURRENT_TIMESTAMP AND s.expires>CURRENT_TIMESTAMP
+                AND s.quote_limit>0 AND s.uses ?& ARRAY['fetch','store','index','quote'])
+                AS permitted,
                i.generation,i.start_at,i.end_at,i.complete
         FROM discovery_rosters r
+        JOIN discovery_generations g ON g.id=r.generation
         JOIN discovery_roster_members m ON m.roster=r.id
         LEFT JOIN discovery_source_policies s ON s.issuer=m.issuer AND s.roster=m.roster
         LEFT JOIN discovery_coverage_intervals i ON i.policy=s.id
@@ -27,6 +32,10 @@ def upgrade() -> None:
         CREATE VIEW discovery_read_facts WITH (security_barrier=true) AS
         SELECT e.event, e.id AS event_id, e.revision, e.previous, e.action,
                e.product,e.period,e.validity,e.reason,e.generation,g.known_at,
+               e.attributes, m.aliases,
+               EXISTS (SELECT 1 FROM discovery_event_revisions newer
+                       WHERE newer.event=e.event AND newer.revision>e.revision)
+                       AS superseded,
                a.generation AS citation_generation, a.published_at,a.observed_at,
                a.precision,a.url,p.publisher,p.issuer,m.ticker,m.role,m.industry,
                x.id AS ref,x.excerpt,l.stance, p.uses ? 'export' AS exportable

@@ -123,6 +123,7 @@ class _Session:
         self.local = local
         self.skill = skill
         self.pin: str | None = None
+        self.coverage: str | None = None
         self.calls: list[Row] = []
         self.usage = 0
         start = (
@@ -177,6 +178,15 @@ class _Session:
         if not isinstance(pin, str) or not pin or (self.pin and pin != self.pin):
             raise _Gap("unavailable")
         self.pin = pin
+        coverage = data.get("coverage")
+        if coverage is not None:
+            screened, verified, checked = (coverage[k] for k in ("screened", "verified", "checked"))
+            if not (
+                all(type(n) is int for n in (screened, verified, checked))
+                and 0 <= checked <= verified <= screened
+            ):
+                raise _Gap("unavailable")
+            self.coverage = f"{checked}/{verified} verified issuers checked · {screened} screened"
         rows = data["items"] + data.get("corrections", [])
         if len(rows) > 40 or any(not isinstance(row, dict) for row in rows):
             raise _Gap("unavailable")
@@ -213,6 +223,13 @@ def _card(item: Row, *, brief: bool = False, citation: bool = False) -> Row:
         raise _Gap("partial")
     if any(contains_financial_advice_terms(text) for text in card.values()):
         raise _Gap("unavailable")
+    warning = item.get("current_warning")
+    if warning is not None:
+        if warning not in ("superseded", "withdrawn"):
+            raise _Gap("unavailable")
+        card["current_warning"] = warning
+    if item.get("withdrawn"):
+        card["withdrawn"] = True
     if citation:
         url = item.get("url")
         parsed = urlsplit(url) if isinstance(url, str) else None
@@ -232,6 +249,17 @@ def _card(item: Row, *, brief: bool = False, citation: bool = False) -> Row:
                 url + " (unverified)" if url else "Link unavailable",
             ]
         )
+    elif brief:
+        issuer = item.get("publisher") or item.get("issuer")
+        count = item.get("independent_issuers")
+        if issuer:
+            card["source"] = " · ".join(filter(None, [issuer, item.get("published_at")]))
+        elif type(count) is int and count > 0:
+            card["source"] = f"{count} independent issuers"
+            if item.get("comparable") is False:
+                card["source"] += " · Weekly comparison unavailable"
+    if "source" in card and contains_financial_advice_terms(card["source"]):
+        raise _Gap("unavailable")
     return {**card, "refs": list(refs)}
 
 
@@ -261,26 +289,33 @@ async def _brief(
     return result
 
 
-async def _lookup(session: _Session, req: ReportRequest) -> list[Row]:
+async def _lookup(session: _Session, req: ReportRequest, corrections: list[Row]) -> list[Row]:
     if req.skill == "research-followup":
         if req.references:
             data = await session.call(
-                "search_evidence", mode="exact", references=list(req.references)
+                "search_evidence",
+                mode="exact",
+                references=list(req.references),
+                limit=len(req.references),
             )
-            if {ref for row in data["items"] for ref in row["refs"]} != set(req.references):
+            if (
+                data.get("corrections")
+                or data.get("next_cursor")
+                or {ref for row in data["items"] for ref in row["refs"]} != set(req.references)
+            ):
                 raise _Gap("unavailable")
-        elif req.baseline:
-            data = await session.call(
-                "get_changes", baseline=req.baseline.astimezone(UTC).isoformat()
-            )
-        else:
+            return [_card(x, citation=True) for x in data["items"]]
+        if not req.baseline:
             raise _Gap("clarify")
-        if data.get("next_cursor"):
-            raise _Gap("partial")
-        return [
-            _card(x, citation=bool(req.references))
-            for x in data["items"] + data.get("corrections", [])
-        ]
+        changes = []
+        async for data in session.pages(
+            "get_changes", baseline=req.baseline.astimezone(UTC).isoformat(), limit=20
+        ):
+            corrections.extend(_card(x) for x in data.get("corrections", []))
+            changes.extend(_card(x) for x in data["items"])
+            if not data.get("next_cursor") and data.get("corrections_complete") is False:
+                raise _Gap("partial")
+        return changes
 
     if req.skill == "company-research":
         if not req.subject:
@@ -336,8 +371,23 @@ def _selection(
         return standard, "invalid_selection", None
 
 
-def _render(items: list[Row], corrections: list[Row], status: str, first: bool) -> str:
-    lines = [f"Correction — {r['title']}" for r in corrections]
+def _headline(row: Row) -> str:
+    warnings = []
+    if row.get("current_warning") == "superseded":
+        warnings.append("superseded")
+    if row.get("withdrawn") or row.get("current_warning") == "withdrawn":
+        warnings.append("withdrawn")
+    if warnings:
+        return f"Historical evidence ({', '.join(warnings)}) — {row['title']}"
+    return row["title"]
+
+
+def _render(
+    items: list[Row], corrections: list[Row], status: str, first: bool, context: str = ""
+) -> str:
+    lines = [f"Correction — {_headline(r)}" for r in corrections]
+    if context:
+        lines.append(context)
     if first:
         lines.append("First view. No earlier compatible report.")
     if status == "clarify":
@@ -347,7 +397,7 @@ def _render(items: list[Row], corrections: list[Row], status: str, first: bool) 
     elif not items and not corrections:
         lines.append("No qualifying items in the covered period.")
     for row in items:
-        lines.append(row["title"])
+        lines.append(_headline(row))
         if row["risk"]:
             lines.append("Risk — " + row["risk"])
         if row["question"]:
@@ -376,7 +426,7 @@ async def run_report(
             if brief:
                 candidates = await _brief(session, request, repeats, corrections)
             else:
-                candidates = await _lookup(session, request)
+                candidates = await _lookup(session, request, corrections)
     except Exception as exc:
         # A denied, invalid or ambiguous result cannot use another model or reader.
         status = str(exc) if isinstance(exc, _Gap) else "unavailable"
@@ -389,7 +439,12 @@ async def run_report(
     items, fallback, reason = _selection(
         candidates, limit, corrections, recorded_c if brief else None
     )
-    text = _render(items, corrections, "complete", first)
+    context = ""
+    if brief:
+        context = "As of " + session.period["as_of"].replace("+00:00", "Z")
+        if session.coverage:
+            context += " · " + session.coverage
+    text = _render(items, corrections, "complete", first, context)
     if reason:
         text += f"\nSelection changed after reviewing {reason}."
     return Report(
