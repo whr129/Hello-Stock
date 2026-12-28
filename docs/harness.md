@@ -2,7 +2,7 @@
 
 [System design](architecture.md) · [Visual walkthrough](../reports/hello-stock-architecture.html)
 
-The Telegram graph, CLI, and daily report use the same capability definitions and
+The Telegram graph, CLI and legacy report share capability definitions and the
 [executor](../src/news_agent/harness/executor.py). Each run has its own permissions,
 context, and budget. A capability is a named operation with validated inputs, a handler,
 and a declared effect, such as reading data or updating cached evidence.
@@ -11,10 +11,15 @@ and a declared effect, such as reading data or updating cached evidence.
 | --- | --- |
 | `interactive` | Telegram uses conversation memory and can invoke domain commands and model-visible tools. |
 | `cli` | Ephemeral identity by default. Memory search and news administration are excluded. |
-| `scheduled` | The daily report uses `research.report` without a chat transcript or user memory. |
+| `scheduled` | The legacy renderer uses `research.report` without a chat transcript or user memory. |
 | `alerts` | The alert service owns `alerts.assess`. It checks claims and reserves budget before a paid decision. No model-visible tools are exposed. |
 
-The [daily report capability](../src/news_agent/research/service.py) uses
+The [V2 scheduler](../src/news_agent/scheduler/reports.py) has a separate
+renderer that directly calls the completed-run reader. The [discovery design](discovery-interfaces.md)
+proposes read-only MCP profiles for both scheduled and interactive report
+skills. These profiles still require runtime registration and packaging.
+
+The [legacy daily report capability](../src/news_agent/research/service.py) uses
 `RunContext.as_of` to bound the retrieval window and determine the report date unless
 a date is supplied. Results also depend on the current database rows and live link
 checks. Running the capability can update cached link status. Only the scheduler owns

@@ -1,113 +1,138 @@
-# Discovery readers, agent and Telegram
+# Dynamic reports and research skills
 
-[Build order](discovery-engineering.md) · [Evidence model](discovery-data-design.md) · [Seven investor requests](discovery-mcp.md) · [Release tests](discovery-verification.md)
+[Architecture](discovery-engineering.md) · [Seven MCP tools](discovery-mcp.md) · [Upgrade](discovery-migration.md) · [Evaluation](discovery-verification.md)
 
-## One evidence service, two time references
+**Design target.** Scheduled and on-demand requests run the same versioned
+skill against the same read-only MCP tools. The schedule supplies a time,
+scope and intended channel. It never supplies a precomputed report. A user
+can request any supported period even if scheduled delivery has always been off.
 
 ```mermaid
-flowchart LR
-    S[Scheduler] --> Facts[(Permitted facts and passage revisions)]
-    S --> Frozen[(Completed discovery reviews)]
-    Facts --> V[Restricted public views]
-    Frozen --> V
-    V --> Read[Shared read functions]
-    Read --> Local[CLI and restricted local fallback]
-    Read --> MCP[Authenticated MCP]
-    MCP --> Agent[Codex Finance]
-    MCP --> Bot[Private Telegram adapter]
-    Local --> Bot
-    Private[(Owner state and receipts)] --> Bot
-    Bot --> Action[Authorized owner actions]
-    Action --> Private
-    Action --> Policy[Approval and delivery controls]
+flowchart TD
+    Schedule[Scheduled trigger] --> Host[Resolve skill, dates and private baseline]
+    Request[Private Telegram request] --> Host
+    Host --> Tools[Harness MCP adapter]
+    Tools --> MCP[Seven authenticated reads]
+    Data[(Dated events, themes and companies)] --> MCP
+    MCP --> B[Ranking B and verified evidence]
+    B -->|Enabled and funded| C[Ranking C selects and explains]
+    C --> Check{Valid citations and selection?}
+    Check -->|Yes| Report[Validated report]
+    Check -->|No| Template[Deterministic B template]
+    B -->|Baseline or model unavailable| Template
+    Template --> Report
+    Report --> History[Private report history]
+    History --> Reply[Requested reply]
+    History -->|Opted in and eligible| Outbox[Scheduled outbox]
 ```
 
-**Review reads** resolve the most recent completed discovery review once. Pin
-`review_id`, evidence cutoff, completion time, baseline and manifest versions
-throughout navigation. A stale or incomplete review carries its actual coverage.
-A requested missing review never advances to today's result. Keep current access
-checks and the latest safety status separate from the historical answer.
+## Skill catalog
 
-**New evidence searches** may include eligible public releases before a review.
-Pin an evidence cutoff, committed ingestion generation, search version and query
-fingerprint on the first page. A generation is a sealed batch of committed
-documents. A later commit with an earlier timestamp or a smaller allocated ID must
-not enter a page. Return the latest revision known then per event, with explicit
-corrected, withdrawn and unpublished-in-review states. A new search can select
-a later revision. A citation lookup must return the referenced version or a gap.
+The repository contains proposed **application skills**. They require the
+new catalog and host integration. They are separate from Telegram's existing
+`/skills` command. Package these exact files with the application at build time.
+Use a fixed registry keyed by skill name and content digest. Reject unknown
+versions and never resolve file paths or instructions from article text.
 
-## Proposed MCP contract
-
-Keep all [five existing tools](v2-mcp.md) and V2 arguments, limits, run IDs and
-response shapes. Do not write discovery reviews as new V2 projection runs. A
-newer row could change the answer to an old client's unqualified “latest” read.
-Use the same server, authentication and typed dispatch. Expose five discovery
-tools as a separately enabled group. Compose the final two P1 capabilities
-through explicit options rather than adding near-duplicate tools.
-
-| Product task | Proposed call and required inputs | Result contract |
+| Skill | Entry and scope | Result |
 | --- | --- | --- |
-| P0 discover | `discover_emerging_themes(review_id?, as_of?, scope?, view?)` | Default weekly view needs no hints. Return 0–5 approved themes across industries, cutoff, denominators, progression, first dates, contrary events and window gaps. `view=daily` returns the frozen 0–2 ideas and corrections first. |
-| P0 trace | `find_beneficiaries(review_id, theme_id, role?)` | Direct and strongest indirect paths, factual and inferred edges, disclosed scale, competing candidate, uncertainty, risk and next test. An empty supported set is valid. |
-| P0 find and verify | `search_evidence(issuer_or_topic, start?, end?, source_kind?, family?, limit?, cursor?)` | Search dated permitted passages. P0 uses exact and lexical lookup. P1 adds hybrid and context ranking. Exact mode accepts only a server-issued citation reference with its original scope. |
-| P0 revisit | `get_thesis_timeline(review_id, issuer, theme_or_claim, start?, end?, cursor?)` | Return original rationale, earliest retained evidence, each transition with citation and affected assumption, pending tests, missing periods, actual range and truncation. |
-| P1 compare | `get_research_changes(baseline_review_id, review_id, scope?)` | Show both cutoffs and comparable facts, additions, strengthening, weakening, closures, unchanged assumptions and explicit gaps. Never infer a personal review point. |
-| P1 challenge | `search_evidence` with `mode=contrary`, claim and issuer or theme | Identify affected assumption, contrary passage, effective date, supersession and uncertainty. A separate later-update lookup never contaminates a prior cutoff. |
-| P1 compare attention | `find_beneficiaries` with `include_attention=true` and optional issuer | Return dated measures, peer rules, counts, medians, exclusions, contrary signals and missing values. No standalone price or trading advice. |
+| [Daily research](../skills/daily-research/SKILL.md) | Schedule or requested interval. Rank company cases globally. | Corrections first, zero to two distinct ideas, risk and next question. |
+| [Weekly review](../skills/weekly-review/SKILL.md) | Schedule or any requested week. Rank approved themes. | Up to five changes with comparable breadth, progression, opposition and gaps. |
+| [Theme research](../skills/theme-research/SKILL.md) | Broad discovery or named theme. | Dated mechanism and supported direct or indirect exposure. A theme may have no beneficiary. |
+| [Company research](../skills/company-research/SKILL.md) | Named issuer and period, even outside the shortlist. | Milestones, commercial significance, contrary evidence and next test. |
+| [Research follow-up](../skills/research-followup/SKILL.md) | Exact message reference or explicit comparison. | Cited original claim, later correction or dated difference. Never switch to a newer article silently. |
 
-**Response fields.** Return `status`, `as_of`, `review_id` when applicable,
-`coverage`, `gaps`, `versions`, `items`, `corrections` and `next_cursor`. Distinguish
-complete with no qualifying result, incomplete, unavailable, stale and invalid
-requests. Each factual assertion resolves to an opaque revision and passage
-reference with publisher, original URL or gap, link status, publication precision,
-observation time, permitted excerpt and fact role. Label excerpts as untrusted.
-A pin to an old fact may include a clearly separate warning about its present
-withdrawal. Deny revoked evidence and dependent conclusions even on old pins.
+Route confirmed message replies first, command aliases second and natural
+language last. Resolve calendar boundaries in the configured time zone.
+On demand, default to the current local day or trailing week. Honor explicit
+dates and use the period end as the historical knowledge cutoff unless the
+owner asks for today's interpretation. Scheduled briefs cover the interval
+since the last compatible confirmed delivery, including overnight changes.
+Without one, start with a labelled first view. Keep ordinary chat, web,
+memory, administration and existing urgent alerts separate.
 
-**Limits.** For new search default to 30 days and five results. Allow 366 days
-and 20 results per page, a query up to 1,000 characters and at most 2,000
-characters per quote subject to tighter rights. Page the thesis ledger directly
-by time and stable ID across older periods. Use keyset continuation bound to
-scope, cutoff, generation, filters, ordering, access version and last result.
-Reject tampered or incompatible continuations. On changed permissions return
-an explicit restart or unavailable status, never a silently shifted result.
-Reject future cutoffs and ambiguous tickers. Expose no raw SQL, IDs of denied
-rows, credentials, private reviews, ratings, prompts or model input payloads.
+## Ranking and report generation
 
-**Security and parity.** Grant the non-owner reader only the new vetted views in
-addition to its existing narrow V2 grants. No membership in the writer role.
-Keep private state and candidate tables inaccessible. Use read-only repeatable
-reads, bounded statements and response sizes. Apply the same typed serializer to
-CLI, export, MCP and fallback. Fallback is allowed only for transport failure,
-using an equivalent restricted reader and the same pinned arguments. Authentication,
-access denial, invalid input and revoked results never trigger fallback. Keep the
-server on VPS loopback. Remote Codex use waits for a separately reviewed Tailscale
-connection and distinct credentials. No tool can fetch a URL, call a model, refresh,
-rate, approve, spend or send.
+**B is the P0 baseline and fallback. C is the intended report experience.**
+These are selection methods, independent of the release and deduplication labels.
 
-## Main agent and Codex handoff
+1. **Fix the cutoff.** The host calls [the discovery catalog](discovery-mcp.md#p0-research-tasks)
+   through the existing [harness adapter](../src/news_agent/harness/mcp.py).
+   Carry the first `read_pin` through all subsequent calls. Use at most five
+   calls per interaction, including retries. Batch IDs. Preserve call, byte,
+   time and token limits. If the budget runs out, report gaps explicitly.
+2. **Protect corrections, then rank.** Daily and weekly plans call
+   `get_changes(mode=corrections)` first. Use the host-resolved compatible
+   baseline, or the period start for a labelled first view. Check affected
+   historical claims even if they are now suspended or absent from the top
+   ten. Page corrections to completion before selecting ideas. Preserve
+   known corrections on partial results and flag what remains unchecked.
+   Call `rank_research` with the same pin. The host removes repeats privately
+   and refills from subsequent pages until ten distinct eligible cases, end
+   of results or the five-call limit. On exhaustion before completion, mark
+   the scan partial and withhold routine delivery. Freeze the same eligible
+   shortlist for both methods. B renders the first eligible items with a fixed
+   template and zero paid calls. Narrow lookups can skip ranking.
+3. **C evaluates the same shortlist.** Pass up to ten eligible candidates,
+   a skill and permitted evidence to the main agent. It can inspect details,
+   abstain or reorder with a reason. Return selected IDs, changed assumption,
+   cited claims, risk, next question and strongest omitted alternative. It
+   cannot add an unranked idea, approve a theme, change computed metrics or
+   suppress a correction. Explicit company queries remain unrestricted by rank.
+4. **Validate outside the model.** Verify membership, distinctness, dates,
+   amounts, evidence links, current rights, suspensions and output limits.
+   Render source links from stored citations only. Treat excerpts as data.
+   For missing model access, timeout, budget exhaustion or invalid output,
+   use B from the same still-authorized inputs and record why. A valid
+   abstention is final. Denied, stale or incomplete evidence cannot be rescued
+   by switching models or readers. Return an explicit gap and withhold routine
+   delivery. Show urgent corrections even if no new idea qualifies.
 
-1. Give the existing main agent a discovery read capability. Route evidence replies
-   by confirmed message ID first, explicit commands next, then natural-language
-   research intents. Preserve existing command aliases, general questions, web
-   search, source administration, runtime diagnostics and memory. Avoid parallel
-   agents with different evidence clocks.
-2. A broad question starts with discovery. Carry the pin into beneficiaries,
-   retrieve exact passages, look for contrary evidence and compare with the explicit
-   baseline. Ask for clarification when several subjects fit. Stop on missing access
-   or history. Limit one interaction to five tool calls before offering continuation.
-   Disable hidden web, memory and paid re-ranking on the evidence path.
-3. Return the material change, distinct dates, exposure chain, why selected,
-   alternative, strongest objection, next test and a financial question. Identify
-   assumptions separately. Withhold unsupported claims, invented links and trade
-   instructions. On a quiet complete day use “No new idea met the evidence
-   requirements.” On failure use “Review incomplete” with the gap.
-4. Until remote access is approved, export the same permitted packet privately
-   on demand. Include cutoff, version, expiry and bounded citations only if export
-   rights permit. An exported copy cannot be remotely revoked. Prefer references
-   for sensitive sources and reject expired packets on reuse. Codex Finance
-   adds economics, competition and valuation separately. Its external findings
-   never update approved evidence automatically.
+Use one [harness](harness.md) with read-only discovery capabilities in both
+scheduled and interactive profiles. Bind logical names to `mcp.discovery.*`
+in the registry and enforce a per-skill allowlist in code. A Markdown skill
+cannot grant privileges. Check at build time that every tool named by a skill
+exists in its allowed set. B runs through a fixed tool plan and template without
+an LLM. C uses the same initial plan with bounded additional investigation.
+No ambient web, memory, arbitrary SQL, raw articles or send capability.
+Model spending requires a prior reservation against the shared discovery
+budget. MCP reads themselves cost zero provider dollars.
+
+## History without periodic snapshots
+
+Persist a private record only for an actual report. Keep the request ID,
+period, knowledge boundary, policy and skill versions, B or C and fallback
+reason, selected IDs, exact event-field and passage references, permitted
+rendered text, costs and creation time. Track delivery attempts and receipts
+separately. Link each confirmed Telegram chunk to its items and citations.
+Honor retention and revocation, including cached text. Never save the entire
+ranked universe or require a report row to execute a new query.
+
+- **Reopen** uses the saved authorized text and exact references. **Regenerate**
+  issues a fresh request with the requested time boundary. Prose may differ.
+- A historical pin identifies permitted data and versions, independent of
+  a report row. Keep durable references for baseline comparison beyond
+  cursor expiry. If the record cannot be reconstructed, show the gap.
+- Resolve private IDs in the host. Only public time boundaries and permitted
+  references cross MCP. Store evaluation manifests separately. Scheduled,
+  requested and simulated runs have distinct idempotency keys. An on-demand
+  answer cannot consume a scheduled slot or advance a scheduled baseline.
+
+## Access and failure handling
+
+Use the same typed serializer for MCP, CLI and authorized exports. The bot and
+scheduler authenticate with distinct credentials against the loopback service.
+Allow only a verified connection failure to use an explicitly configured, equally
+restricted local reader with the same arguments and pin. Without such a reader,
+report unavailable. Never fall back on invalid requests, malformed responses,
+denials, revocation or an unknown error. Never retry a report through the old
+snapshot builder. A model fallback and a transport fallback are separate events.
+
+Codex can use a permitted offline packet until remote access is approved.
+Include cutoff, version, expiry and bounded references. A copy cannot be
+remotely revoked. After Tailscale and access review, connect Codex with its own
+credential. Keep external valuation and competitive analysis separate from
+stored evidence and outside automatic approvals.
 
 ## Owner state and delivery
 
@@ -125,15 +150,21 @@ positive vote cannot clear a newer suspension.
 
 | Intent | Baseline or side effect |
 | --- | --- |
-| Since I investigated | Only an explicit owner save records the review point. If absent, offer a dated brief or explicit date with its label. Resolve privately to an allowed public reference. |
-| Since the last report | Last confirmed compatible report for that owner and channel. A failed, partial or uncertain send never advances it. |
+| Since I investigated | Only an explicit owner save records the review point. If absent, offer a dated brief or explicit date with its label. Resolve privately to an allowed evidence boundary. |
+| Since the last report | Last confirmed compatible report for that owner, channel, scope and schedule. A failed, partial or uncertain send never advances it. |
 | This week or weekend | Group new, stronger, weaker, mixed and closed cases. Carry unresolved milestones once, omit unchanged narratives and return at most five supported themes on demand. |
-| Source or details | Resolve chat, confirmed message, item, fact and exact revision. Disambiguate a multi-item report. Never replace an inaccessible citation with a fresh search. |
+| Source or details | Resolve chat, confirmed message, item, event revision, field and exact passage. Disambiguate a multi-item report. Never replace an inaccessible citation with a fresh search. |
 | Useful, Already knew, Irrelevant | One rating per owner and confirmed research item. Allow a separate factual-error report. Silence, reading and rating never save a review point. No automatic tuning. |
 
 **Send path.** Begin in preview with no transport. Keep separate controls for
 approval notices, daily summaries and weekly reviews, all off by default. When
-enabled, the scheduler owns the outbox. The bot owns authenticated actions.
+enabled, the scheduler owns the outbox. An interactive reply needs no scheduled opt-in. The bot owns authenticated actions.
+
+**Weekly evaluation.** The host appends a private, deterministic
+[quality and market review](discovery-monitoring.md#recurring-review-and-telegram)
+to the same weekly message. Combine the prior month's matured outcomes once
+per confirmed period. Keep review metrics, price files and private ratings
+outside MCP and the model. A missing review cannot become a positive verdict.
 
 - One first-approval intent per owner and stable mechanism, even with 20
   separate approvals in a day. Each gets its own compact notice with mechanism,

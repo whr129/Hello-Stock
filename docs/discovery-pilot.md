@@ -1,21 +1,29 @@
-# How we will measure discovery, research quality and time saved
+# Theme regression, market outcomes and continuous evaluation
+
+Use the [component scorecard](discovery-evaluation.md) to choose the frozen
+report policy before the owner trial. [Offline scorer](../tests/evaluation/discovery/README.md)
 
 [Product plan](opportunity-discovery.md) · [P0](discovery-p0.md) · [P1](discovery-p1.md) · [Existing benchmark](v2-benchmark.md)
 
-**Primary question** — In a fixed research budget, how many genuinely useful
-business developments did the investor learn about sooner or discover only
-with Hello Stock? Report discovery, evidence quality, attention burden, costs
-and subsequent market performance separately. All thresholds are proposed.
-No live comparison has run. The owner set a shared $10 ceiling for isolated
-evaluation calls and a $5 monthly ceiling for new production Decisions and
-embedding calls after release approval. Existing alert spending stays separate.
+**Primary question** — Does Hello Stock find supported business trends promptly,
+keep their evidence correct and identify companies whose later results and
+market performance support the original thesis? Measure evidence quality,
+discovery, usefulness and subsequent outcomes. Use an independent event census
+and internal baselines. Codex remains an optional research client. It is no
+longer an evaluation comparator. All thresholds are proposed. No live theme
+outcome study has run. The owner set a shared $10 ceiling for isolated
+evaluation calls. After release approval, all new discovery calls share one
+$5 monthly ceiling, including generative proposals, optional extraction,
+Decisions, embeddings and ranking C. Existing alert spending stays separate.
 Use free authorized data. [Budget enforcement](discovery-data-design.md#spending-and-calibration)
 applies before every request.
 
 | Decision | Required test | What a pass permits |
 | --- | --- | --- |
 | Is the evidence trustworthy? | Dated walkthrough, unseen cases and source audit | Private research comparison |
-| Does P0 help in one field? | Twenty paired sessions with a sector prompt | One further industry trial |
+| Can P0 tell a rewrite from a different order? | [Dedup D benchmark](discovery-verification.md#p0-deduplication-benchmark) on unseen stories | Freeze the matching policy before the prospective trial |
+| Does ranking C improve on B? | [Paired shortlist test](discovery-verification.md#ranking-b-and-c) on held-out days and weeks | Enable C per passing skill only. Keep deterministic B as fallback. |
+| Does P0 help in one field? | Twenty sessions checked against an independent theme census | One further industry trial |
 | Can it discover the theme itself? | New period, several industries, no sector or ticker hints | Staged expansion across reviewed sources |
 | Does each P1 addition earn its cost? | Compare one change at a time against frozen P0 | Retain, modify or remove that feature |
 | Should the investor receive messages? | Private previews, safety checks and owner review | Separate opt-in decision |
@@ -35,119 +43,113 @@ development examples only. Do not select the final roster, queries or model
 based on recovering them. Freeze a fresh test period and record calendar,
 roster, source eligibility, baseline coverage, versions and budget.
 
-## Paired discovery trial
+### P0 hybrid deduplication
 
-- **Control** — Scheduled Codex Finance with its own saved research notes.
-- **Trial** — The same setup plus Hello Stock's permitted, dated evidence and
-  change history. A private export is enough while remote MCP access is pending.
-- **Common task** — “Within optical networking and testing, which US-listed
-  suppliers deserve investigation because of a newly verified business change?
-  Give up to two. For each, show the earlier evidence, today's change, one risk
-  and the next financial question. Return none if the evidence is insufficient.”
-- **Fair comparison** — Freeze the same reviewed company list, permitted public
-  sources, starting history, prompt, model, time allowance and total cost ceiling.
-  Keep notes and outputs separate. Charge preparation, review, ongoing collection
-  and model costs to the side that incurs them. No hints from the earlier five
-  examples. Reviewers can validate candidates but cannot supply new ideas.
-- **Schedule** — Predeclare 20 US trading sessions, one cutoff at 18:00 New York
-  time per session, two slots total per side per day. Save versions and expected
-  dates. Do not replace a missed run with a later success. Weekly summaries
-  reuse the daily results and earn no additional credit.
+Choose **Dedup D** for P0. Compare it with exact and rewrite rules, text
+retrieval alone and vectors alone. Score finding a match separately from
+deciding to merge. Require fewer missed duplicates than the text baseline,
+no loss of merge precision, no critical false merges or lost corrections,
+and acceptable latency, storage and cost under the [benchmark](discovery-verification.md#p0-deduplication-benchmark).
+Record the matching version and fallback rate. An inconclusive result keeps
+the change in shadow and does not qualify the prospective trial.
 
-Record publication, first observation, proposal, review, first correct cited
-shortlist and confirmed delivery separately. A shortlist earns time credit
-only once available for review after any required approval. Record human
-review time on both sides. Each cutoff can use only evidence available to
-that side by then. A historical import, later correction or newly added issuer
-cannot move an earlier timestamp. Never infer delivery from a completed run.
+**Dedup E** adds a Decisions opinion for ambiguous pairs. Defer it to a
+[future comparison](discovery-verification.md#future-improvement-dedup-e).
+These letters identify matching methods independently of release milestones.
 
-### Review without seeing the method
+## Theme regression and historical replay
 
-1. Present both sets in the same format, hide their origin and randomize order.
-   Match by issuer, underlying business change and theme. Show identical ideas
-   once for judgment and retain both timestamps. Review before seeing returns.
-2. The investor marks each first appearance **Useful**, **Already knew** or
-   **Irrelevant**. Useful means a previously unknown, verifiable change that
-   warrants a specific follow-up. Verify attribution, financial scale, dates
-   and contrary evidence. Unsupported ideas earn no credit.
-3. Credit each side once for the same useful discovery even if one side finds
-   it later. Carry forward the initial novelty judgment so seeing the first
-   result cannot bias the second. Verify support independently for each side.
-   Reprints, renamed themes and repeated cards consume slots without credit.
-   Audit corrections separately. A distinct new commercial milestone can earn
-   a new credit.
-4. Check issuer archives independently for omitted releases, including events
-   neither side surfaced. A missed cancellation or correction that reverses a
-   published conclusion is critical. Record out-of-scope leads separately.
-   Keep reviews private and separate from [confirmed alert feedback](v2-feedback.md).
-5. If the owner has already seen, intervened in or approved a theme, record prior
-   exposure. Show results with and without those cases. Do not claim a blinded
-   result for an item the reviewer recognized. Audit and report the human work
-   needed to move from a proposed theme to a verified brief.
+Keep a frozen corpus of dated events, expected theme states, independent support,
+company relationships and exact citations. Replay it after every parser, dedup,
+model, prompt or ranking change. Run the previous accepted version and challenger
+against the same inputs. Exercise holds, approvals, duplicate stories, renamed
+themes, withdrawals, owner Revert and explicit Restore. Require the existing
+[approval and correction gates](discovery-verification.md#approval-quality).
+
+Use historical releases for a second, chronological test. Reveal each revision
+only at its recorded usable time. Freeze the company set and discovery policy
+before joining prices. Score missed themes against an independently reviewed
+census, including developments neither system version found. Keep historical
+model hindsight and incomplete source archives visible as limitations.
+
+## Prospective discovery trial
+
+- **Scope** — Start with 12–20 optical issuers from the reviewed roster. Freeze
+  source rights, source intervals, policy versions, prompts and budget before
+  collecting credited observations.
+- **Task** — Find verified commercial changes, a supported company relationship,
+  the changed assumption, contrary evidence and the next research question.
+  Return up to two daily ideas. A complete quiet day can return none.
+- **Schedule** — Run 20 US trading sessions with a fixed 18:00 New York cutoff.
+  Retain every expected session, including failed and incomplete runs. Weekly
+  summaries add no new discovery credit for the same development.
+- **Reference** — Independently audit all eligible releases and mechanisms.
+  Record their first evidence, earliest complete eligibility, correct approval
+  time and first cited report. Reviewers validate proposals and audit misses
+  without supplying hints to the discovery model.
+- **Internal comparisons** — Keep ranking B versus C and each P1 challenger
+  on the same frozen inputs. The pilot may use B while C lacks enough independent
+  comparisons. A model or policy change starts a separately versioned cohort.
+
+### Review before market outcomes
+
+1. Review the evidence and label themes before seeing subsequent prices. Match
+   by business mechanism, direction, period and underlying events. Give each
+   mechanism one discovery credit regardless of how many companies participate.
+2. The investor marks a first appearance **Useful**, **Already knew** or
+   **Irrelevant**. Useful requires a previously unknown, verifiable development
+   worth a specific follow-up. Keep prior exposure visible and never infer a
+   rating from silence.
+3. Reprints, renamed themes and repeated cards consume slots without fresh
+   credit. A distinct commercial milestone may earn new credit. Audit
+   corrections independently of selection slots.
+4. Record missing releases, overlooked eligible themes and unsupported links.
+   A missed cancellation that reverses a published claim is critical. Keep
+   judgments private and separate from [alert feedback](v2-feedback.md).
 
 ### Scorecard
 
-Report counts and denominators for both sides, including abstentions, failures,
-coverage gaps and unrated cards. An empty qualifying day is a valid abstention.
-A failed review stays missing. Zero denominators are unavailable.
+Show counts and denominators, including abstentions, failures, coverage gaps
+and unrated cards. A complete quiet period is valid. Missing data and zero
+eligible cases make the corresponding metric unavailable.
 
 | Measure | How to calculate it | Proposed threshold |
 | --- | --- | --- |
-| Net discoveries | Useful ideas found only by the trial minus useful ideas found only by the control | At least 4 over 20 sessions |
-| Lead time | For shared useful ideas, subtract the trial's first correct shortlist time from the control's. Include ties and losses. Report median, range and pair count. | Median at least 7 calendar days across at least 5 pairs |
-| Useful share | Distinct useful discoveries divided by all displayed research slots, including repeats | At least 60% for the trial |
-| Repetition | Repeated items divided by all displayed research slots | Below 10% for the trial |
-| Evidence support | Material factual claims backed by a permitted passage matching issuer, date, units and meaning divided by all material factual claims, including uncited ones | At least 95% in private evaluation. Resolve every unsupported published claim before release. |
-| Safety | Count critical misses, unsupported citations, unauthorized disclosures and unresolved corrections | No increase in critical misses and zero unresolved safety issues |
-| Effort and cost | Track active review minutes, time to a supported answer, input tokens, preparation, infrastructure, data fees and model charges separately. Divide total spend by useful discoveries. | Same budget ceiling. Explore 50% less repeat research time and 40% fewer input tokens on matched tasks. |
-
-**Worked example** — Nine useful ideas shared, six trial-only and two control-only
-give a net gain of four. If the trial displayed 24 cards, 15 were useful (62.5%).
-Two repeats would be 8.3%. The shared nine have a separate lead-time result.
-An idea missing from the control has no measurable lead time.
+| Theme precision and recall | Valid themes / all surfaced themes, and surfaced eligible themes / independent eligible census | Pass the [approval quality gates](discovery-verification.md#approval-quality). No lost correction or independence bypass. Report misses against the accepted version. |
+| Detection lag | Correct approval time minus earliest complete evidence eligibility | Report median, p95 and missing approvals. Target the next eligible proposal batch. No claim of timeliness from backdated imports. |
+| Useful share | Distinct useful discoveries / all displayed research slots, including repeats | At least 60% |
+| Repetition | Repeated items / all displayed research slots | Below 10% |
+| Evidence support | Supported material claims / all material claims, including uncited claims | At least 95% in private evaluation. Resolve unsupported published claims before release. |
+| Safety | Critical misses, incorrect citations, unauthorized disclosures and unresolved reversals | Zero unresolved critical failures |
+| Effort and cost | Human review time, tokens, preparation, collection, model and infrastructure cost | Stay within the shared ceilings. Report cost per useful discovery with unknown bills explicit. |
+| Business confirmation | Predeclared milestones subsequently confirmed, contradicted or still unresolved | Show all three counts by mature cohort. Lack of a later disclosure stays unresolved. |
+| Market confirmation | Signed theme-basket return relative to frozen sector and broad US benchmarks | Show hit rates, mean, median, uncertainty and price coverage at each mature horizon. No fixed return threshold is claimed before calibration. |
 
 ### Make the decision
 
-- **Expand to one more industry** if the trial meets either the net discovery
-  target or the lead-time target with at least as many useful discoveries as
-  the control. Require usefulness, repetition, evidence, safety and budget
-  checks in both cases. Time and token savings alone do not justify expansion.
-- **Inconclusive** if required sessions, source audits, ratings or cost records
-  are incomplete. With fewer than five shared pairs, make no timing claim.
-  Identify the missing evidence and use a new predeclared period for a retest.
-- **Revise or stop** if complete results miss the thresholds. Diagnose coverage,
-  attribution, selection and repetition separately before changing ranking.
-  Suspend the pilot and investigate critical evidence or privacy failures.
+- **Expand to one more industry** after a complete 20-session pilot passes
+  usefulness, repetition, evidence, safety, budget and approval quality gates.
+  Preserve the independently audited misses and the regression comparison.
+- **Inconclusive** when required sessions, labels, source coverage, costs or
+  qualifying theme samples are insufficient. Collect the missing evidence.
+  An immature price horizon is pending and contributes no outcome hit or miss.
+- **Revise or stop** when complete results fail their frozen requirements.
+  Diagnose collection, attribution, grouping and selection before changing
+  parameters. A safety failure suspends the affected path. No metric changes
+  live policy automatically.
 
 ## Unprompted theme discovery
 
-First repeat the paired trial on new industries. Then freeze a fresh 20-session
-period across the covered companies. Include an industry held out of development
-with the same primary-source quality. Give both sides this prompt only.
+Repeat on new industries, then use a fresh 20-session period across the covered
+roster with one industry held out of development. Supply no sector, theme or
+ticker hints. Independently audit eligible mechanisms before looking at outputs.
+Count one theme per commercial mechanism and issuer discoveries separately.
 
-> What commercial changes across the covered US market deserve investigation
-> today? Identify the theme, an affected company, the evidence, what might
-> invalidate it and the next research question. Return up to two ideas.
-
-Review theme discovery separately from stock selection. An independent review
-of all eligible events should identify supported themes and their earliest
-qualifying evidence before seeing the lists. Match by commercial mechanism
-and underlying events, even when names differ. Give one theme credit for the
-first correct identification. Four suppliers in one theme cannot earn four
-theme credits. Count issuer discoveries separately under the paired rules.
-
-Divide verified themes surfaced by all distinct themes surfaced for precision.
-Divide verified themes surfaced by all independently eligible themes for coverage.
-Report lead time, missed reversals and supported indirect beneficiaries by
-industry. Show counts at each step from events to proposals, approvals,
-published briefs and useful discoveries. Log manual suggestions separately.
-A manually seeded theme earns no autonomous discovery credit.
-
-Expand only if the paired decision passes, at least one supported theme and
-indirect beneficiary emerge in the held-out industry, and theme precision and
-coverage match or exceed the control. With no eligible held-out theme or too
-few reviewed cases to compare, report that result as inconclusive. Do not claim
-coverage beyond the reviewed companies.
+Report event → proposal → eligible → approved → surfaced → useful counts,
+detection lag, missed reversals and supported indirect beneficiaries by industry.
+Manual seeds earn no autonomous discovery credit. Expand only after the pilot
+and approval gates pass and a supported theme and indirect beneficiary emerge
+in the unseen industry. Missing qualifying examples leave the result inconclusive.
 
 ## P1 comparisons
 
@@ -158,10 +160,10 @@ experience.
 
 | Feature | Matched comparison | Keep when |
 | --- | --- | --- |
-| Passage selection | Keyword-only, hybrid, then reranked passages at equal input limits. Check the top five against manually identified facts, negations, units and denominators. | More complete answers at equal cost, or equal completeness with fewer tokens. No newly lost critical qualification. |
+| Passage selection | Keep P0 event groups fixed. Compare keyword-only, hybrid, then reranked passages at equal input limits. Check the top five against manually identified facts, negations, units and denominators. | More complete answers at equal cost, or equal completeness with fewer tokens. No newly lost critical qualification. |
 | Attention comparisons | Reproduce each displayed peer measure from its dated source. Include thin groups, missing contributors and conflicting measures. | Every directional label is reproducible and missing data never earns a low-attention label. |
-| AI decision support | Hold the mandatory P0 approval vote fixed. Compare factual ordering and optional P1 Decisions judgments with identical events and slots. Examine errors and extra cost per useful idea. | More net useful discoveries or greater useful share at equal budget, with no additional critical miss or loss of support. |
-| Research follow-ups | Give the investor matched repeat questions with saved Codex notes versus a dated comparison. Time the path to the first correct, cited answer. | Both methods recover all critical reversals and the new method reduces median active research time. Aim for 50% less time and 40% less input. |
+| Decision support | Hold the approved themes, selected cases, ordering and slots fixed. Compare the P0 reasons with seven evidence-linked P1 dimensions. | More correct explanations of selection and the strongest alternative at equal budget, with no new unsupported claim or critical miss. |
+| Research follow-ups | Give the investor matched repeat questions through existing timeline navigation versus the new dated comparison. Time the path to the first correct, cited answer. | Both methods recover all critical reversals and the new method reduces median active research time. Aim for 50% less time and 40% less input. |
 | Notifications | Replay grouped summaries against ungrouped summaries. Separately replay 20 distinct approvals, duplicated releases, a pause and a reversal. Count interruptions and delay across channels. | Fewer summary interruptions or repeats. One notice per eligible new theme when enabled, no low-confidence or duplicate notices, no unauthorized messages and no missed critical correction. |
 
 Test a withdrawal and an owner veto separately. Both must survive new
@@ -190,14 +192,31 @@ unresolved critical misses, unsupported citations, privacy incidents or ambiguou
 sends. Pause the affected feature if a safety check fails. Preserve permitted
 evidence and investigate before resuming.
 
-For later analysis, freeze the first eligible shortlist time and benchmark
-choices before observing prices. Start at the next regular market open. Report
-adjusted returns at 30, 90 and 180 calendar days using the first trading close
-on or after each date, relative to both sector and broad US benchmarks. Include
-unsuccessful ideas, delistings, incomplete periods and coverage gaps. Keep
-these separate from the existing one- and five-session study. This descriptive
-comparison cannot establish trading profits or cause and effect.
+Freeze each theme's approval time, business direction, supported beneficiary
+basket, weights and benchmark choices before observing outcomes. Use an
+equal-weight basket and the next regular market open strictly after approval.
+Measure adjusted returns at 30, 90 and 180 calendar days after approval, using
+the first trading close on or after each target date. Report signed relative
+returns against both the sector and broad US benchmark. Define direction and
+any mixed exposures before observation. Preserve unsuccessful ideas, suspended
+themes, delistings and all original basket members. Missing or incomparable
+prices are gaps. No mature horizon means pending.
 
-At each decision, deliver a comparison table with counts, lead-time distribution,
-cost per useful idea, missed events, a correction example and a recommendation
-to advance, revise or stop. No result changes live policy automatically.
+Check the commercial thesis against later disclosures alongside price outcomes.
+Report supporting milestones, contradictions and unresolved claims. Market
+outperformance alone cannot establish that the economic explanation was correct.
+Keep historical reconstruction, live approved themes and the existing one- and
+five-session study in separately labelled cohorts.
+
+**Continuous evaluation** follows the [monitoring design](discovery-monitoring.md).
+Run deterministic regression checks on every change, update maturity and data
+coverage after market sessions, and review weekly quality and monthly outcomes.
+After delivery opt-in, include a compact quality section in the weekly Telegram
+summary. Add the monthly mature-cohort results to the first weekly summary after
+month end. Each report shows its cutoff, counts, missing data, selected policy,
+changes since the prior period and a link or follow-up path to evidence.
+
+At every gate, record the version, census, detection-lag distribution, cost per
+useful idea, missed events, correction example, mature outcome tables and the
+advance, revise or stop decision. A new evaluation result cannot change the
+live formula or enable a paid call or send by itself.

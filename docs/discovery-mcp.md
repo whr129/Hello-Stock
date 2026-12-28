@@ -1,135 +1,144 @@
-# What Codex Finance should be able to ask Hello Stock
+# Research MCP · seven read-only tools
 
-[Product plan](opportunity-discovery.md) · [P0](discovery-p0.md) · [P1](discovery-p1.md) · [Current MCP contract](v2-mcp.md)
+[Target architecture](discovery-engineering.md#target-architecture) · [Skills and delivery](discovery-interfaces.md) · [V2 today](v2-mcp.md) · [Cutover](discovery-migration.md)
 
-**Objective** — Move from a broad question to one verifiable research case
-without asking the investor to assemble a history, supply a ticker or repeat
-last quarter's research.
-
-Hello Stock supplies dated public evidence, coverage, relationships and changes.
-Codex Finance can check external information, estimate the financial impact,
-compare competitors and challenge valuation assumptions. It must distinguish
-new external analysis from the frozen record. A personal note, trade or web
-search never becomes an approved company disclosure.
+**Target contract.** A client can ask about any retained period, including a
+company that has never appeared in a report. All seven tools work against
+permitted, versioned records with zero completed projections and zero prior
+reports. The server computes rankings and comparisons locally. It cannot
+generate reports, call models, refresh sources, send messages or change state.
 
 ## P0 research tasks
 
-These are proposed capability names for the product. The five tools already
-available are listed below. Engineering can compose existing reads where they
-answer the question fully. Each task needs a demonstrable answer and a way to
-inspect its evidence. There is no requirement for seven additional endpoints.
+One authenticated Streamable HTTP service on the VPS. Mount the proposed catalog
+at `/discovery/mcp` alongside the five legacy tools at `/mcp` during migration.
+This keeps the two versions of `get_themes` unambiguous. Bind each client to
+one catalog per request. Do not register both under the same agent namespace.
 
-### 1. `discover_emerging_themes`
-
-**Ask** — “What business trends accelerated over the last 30 days, and what
-weakened?” A date and scope are optional. Neither a ticker nor a theme is required.
-
-**Return** — Up to five approved, published themes with the cutoff, population
-checked, commercial milestones, changed issuer counts, contrary events and
-first known dates. Explain the 7-day comparison and 30/90-day context where
-available. Show a clear gap for a partial baseline. Distinguish zero qualifying
-themes from no published data.
-
-### 2. `find_beneficiaries`
-
-**Ask** — “Who else benefits from that shift, beyond the obvious seller?”
-Start with the selected theme and keep its cutoff. Optionally narrow by role.
-
-**Return** — The direct seller and supported indirect candidates by role.
-Trace each link from economic change to company exposure. Show disclosed facts,
-inferences, financial scale, next milestone, contrary evidence and why the
-candidate deserves review. Include an attention comparison only when supported.
-A valid answer can contain a theme with no verified beneficiary.
-
-### 3. `search_evidence`
-
-**Ask** — “What did these companies say about production orders before May 10?”
-Require a company or a specific topic. Accept a bounded time range and page size.
-
-**Return** — The latest permitted revision known by the requested cutoff for
-each distinct event, including corrections known by then. Supply dated
-passages, publisher, original URL when present, revision reference, coverage
-and continuation. Begin with verified issuer and macro releases under the
-[planned search policy](v2-mcp.md#planned-evidence-search). An eligible
-release may exist before a completed research run. Label that distinction.
-Use the exact event lookup for a citation already shown to the investor.
-
-### 4. `get_thesis_timeline`
-
-**Ask** — “When did the case for this supplier start, and what changed each
-quarter?” Start with a company and a theme or specific economic claim.
-
-**Return** — Earliest retained support, initial rationale, dated milestones,
-contradictions, unresolved tests and the current conclusion. Include a source
-reference for each transition. Separate a missing period from a period with
-no change. The first retained event cannot establish the first market-wide
-occurrence. Return only the public evidence behind the case.
-
-## P1 follow-up tasks
-
-| Proposed capability | Investor request | Required answer |
+| Tool | Main arguments | Returns |
 | --- | --- | --- |
-| `get_research_changes` | “What changed since this review?” with a permitted baseline reference and end cutoff | Prior and current facts, additions, reversals, unchanged assumptions and comparison gaps. Name both dates. A missing baseline never defaults to an empty change set. |
-| `find_contradictions` | “What could invalidate this claim?” with a company or theme and claim | Exact conflicting passage, date, affected assumption, whether superseded and remaining uncertainty. Separate lack of evidence from evidence against the claim. |
-| `get_attention_gap` | “Which of these companies has less analyst or media attention than its peers?” | As-of date, universe, measurement, peer count, median, exclusions, limitations and contrary signals. No estimated upside. |
+| `rank_research` | `target`, `rank_by`, scope, period, optional `baseline` | Ordered items with IDs, metrics, denominators, eligibility, first distinguishing reason, evidence references, counterevidence, strongest omission and ranking version. |
+| `get_events` | Event IDs or issuer, industry, theme, product or event type | Distinct events, cited fields, commercial milestones, validity, affected parties, independent origins and corrections. Multiple IDs support one bounded batch. |
+| `get_themes` | Optional theme IDs, name or industry | Approved mechanisms, supporting and opposing events, first dates, changes in participation, business progression, unknown periods and cross-industry links. |
+| `get_companies` | Issuer, ticker, industry, theme or product, optional role | Dated identity and industry, direct and strongest supported indirect paths, own disclosure, scale, inference, competing explanation and break condition. A theme can have no qualifying companies. |
+| `search_evidence` | Topic or issuer with optional source and family filters, or exact citation references | Permitted passages with publisher, original URL or gap, publication precision, first observation, revision and role. Label independent reports. Exact lookup returns the cited version or a gap. |
+| `get_timeline` | Company, theme or event, optional claim | Original rationale, earliest retained evidence, milestones, corrections, stronger or weaker conclusions, missing periods and next test. Page over history directly. |
+| `get_changes` | Explicit `baseline` and end cutoff, optional scope | Both cutoffs, compatible additions, changes, closed claims, reversals, affected assumptions and gaps. Corrections include suspended and withdrawn claims outside the ranking. No inferred personal baseline. |
 
-The four P0 tasks plus `get_research_changes` form the core workflow. Contradictions and peer
-comparisons can appear inside a brief or follow-up before they need dedicated
-tools. P0 always includes known contrary evidence and risks. P1 adds the
-targeted search and comparison.
+The first release supports public comparisons by date or permitted evidence pin.
+For report checks, `get_changes(mode=corrections)` covers the requested scope
+from the explicit baseline through the end pin, independent of current rank.
+Include changed status and permitted identifiers even when the prior text
+is no longer available. Withhold restricted details. Return `corrections_complete`
+and a continuation cursor separately from any ranked page. The host privately
+matches these identifiers to earlier reports. Never send personal history to MCP.
 
-## How existing reads contribute
+P1 adds richer attribution, contrary search via `search_evidence(mode=contrary)`,
+peer measures via `get_companies(include_attention=true)` and investor-facing
+hybrid passage ranking. Keep seven tools. Known opposing evidence is mandatory
+from P0. Hybrid **deduplication** is already a P0 ingestion requirement.
 
-| Available today | Reuse | Missing product behavior |
+## One time boundary per request
+
+- **Period.** Supply a relative `window` or explicit UTC `start` and `end`
+  covering `[start, end)`. Default to 30 days ending at `as_of`. The host
+  resolves local days and daylight saving time. Reject conflicting arguments,
+  empty or reversed periods, an end after `as_of`, future cutoffs and ambiguous
+  symbols. Filter new developments by when the revision became usable.
+  Display business and publication dates
+  separately. An earlier period viewed with today's knowledge is distinct from
+  a historical replay with `as_of` at the earlier cutoff.
+- **First call.** Resolve `as_of` once, defaulting to now. Return an opaque
+  `read_pin` covering the cutoff, committed evidence generation and applicable
+  roster, permissions, ranking and search versions. Use a committed boundary
+  shared by articles, events, approvals and links. A later backfill or approval
+  cannot appear in this request. A timestamp or highest allocated ID alone
+  cannot establish that boundary. A pin contains no result set.
+- **Follow-ups.** Pass that pin to every call. Each uses a short read-only,
+  repeatable-read transaction. Bind page cursors additionally to tool, filters,
+  order and last key. Reject changed scope, tampering or expiry. Restart
+  explicitly if needed. Do not mix generations. A deliberate comparison may
+  supply an earlier baseline but may never read beyond the end pin.
+- **Safety.** Enforce current rights, withdrawals and owner locks on every read
+  and before delivery. Keep a later warning separate from historical evidence.
+  Never disclose a revoked passage or a dependent conclusion through an old pin.
+  Historical evaluation excludes later signals. Return a gap if a version is
+  missing. Durable citation references outlive pagination tokens.
+
+Every material claim links to its permitted revision, publisher, publication
+and observation times, bounded excerpt and original URL or explicit gap.
+Distinguish stored URLs from recently verified links. Exact lookups may
+recover a permitted superseded passage with its correction clearly labelled.
+Topic searches default to the latest eligible revision per distinct event.
+
+Use a common response with `status`, `as_of`, `read_pin`, `period`, `versions`,
+`coverage`, `gaps`, `items`, `corrections` and `next_cursor`. Distinguish a
+complete empty result from partial, stale, unavailable or invalid requests.
+Page sizes default to five, maximum 20. Bound batched IDs by the same limit.
+Use up to 366 days per query, with explicit continuation over older timeline
+history. Limit queries to 1,000 characters and quotes to 2,000 or the lower
+permitted limit. Never truncate away qualifications, units or negation in a claim.
+
+## Deterministic ranking contract
+
+**Ranking B** is the only ranking implementation inside MCP. Compute it on
+demand over deduplicated records at the pin. Reject unsupported combinations.
+Use normalized identifiers as the final stable tie-breaker. The first policy
+version uses the following orders from left to right.
+
+| Target | Default order | Other allowed `rank_by` policies |
 | --- | --- | --- |
-| `get_themes` | Reviewed themes, growth gaps and inferred exposure | Explain commercial progression across horizons and distinguish weakening from stale data. |
-| `get_market_changes` | Industry breadth, leaders and attributed events | Trace indirect beneficiaries across industries and compare two explicit review points. |
-| `get_company_timeline` | Retained company milestones and corrections | Connect events to one investment hypothesis and test quarterly completeness. |
-| `get_signal_history` | Frozen issuer or approved-theme snapshots | Explain a change in the underlying facts, including a change with no score. |
-| `get_event_evidence` | Exact event and revision in a completed run | Answer new topic questions outside an already selected event using the proposed search. |
+| `industries` | `breadth` — fraction of checked issuers with materiality ≥2, then highest assessed impact | `materiality` |
+| `themes` | `momentum` — meaningful change, commercial progression, independent issuer count, comparable 7-day change, persistence and recency | `breadth`, `novelty` |
+| `companies` | `research_priority` — supported theme-company cases by disclosed scale, independent developments, explicit exposure and recency | `materiality`, `novelty` |
+| `events` | `materiality` — eligible impact, independent support, then recency | `novelty` |
 
-The current timeline examines at most 128 completed runs within 366 days.
-A fast schedule can exhaust that limit quickly. A request for the last quarter
-must state the period actually covered. A longer-term history is a P0 outcome.
+**B v1 sort keys.** Evaluate each row left to right, highest first. Unknown
+sorts after measured values at each key. Final ties use ascending stable IDs
+including issuer and claim for company cases. Return the actual key values.
+An alternate policy prepends its key, then uses the default tuple.
 
-## One complete research session
+- **Materiality** uses a recorded eligible assessment, or the maximum eligible
+  assessment among the linked events for a company or industry. No imputation.
+  Industry breadth requires complete coverage and at least five checked issuers.
+  Theme breadth counts distinct issuers with independent supporting events.
+- **Momentum** prioritizes a material change over none. Count distinct commitments
+  with a changed commercial stage in 30 days, then independent issuers, absolute
+  change in participating issuer count across comparable adjacent weeks, and
+  covered weeks with a material development in the last 90 days. Show the sign,
+  mixed signals and [denominators](discovery-data-design.md#momentum-and-comparison-windows)
+  separately. A loss of participation can deserve attention.
+- **Company priority** uses an ordered scale category alone for its first key.
+  Impact with a cited comparable denominator precedes a disclosed commitment,
+  then unknown scale. Never sort raw amounts from different bases. Next count
+  independent developments and prefer disclosed exposure over inferred exposure.
+- **Support** for an event counts distinct independent origins after reprint
+  collapse. **Recency** uses the latest usable material revision time.
+  **Novelty** places first qualifying appearances since a comparable baseline
+  ahead of changed cases, then unchanged cases. Require that baseline explicitly.
+  No policy can promote a withdrawn claim.
 
-1. **Discover** — With no names supplied, May 9 has no approved theme. In the
-   positive branch, May 10 adds C’s independent production milestone and a
-   qualifying vote. Codex sees the same cutoff for results and follow-ups.
-2. **Trace** — Module maker A shipped modules and supplier B reported orders.
-   They participate in the same market. No direct contract is established.
-3. **Verify** — Recover A's release, B's $12m order statement, the earlier
-   $3m trial figure and C’s distinct disclosure. The evidence does not establish revenue growth.
-4. **Challenge** — Ask whether cancellations, equipment reuse or customer
-   concentration could undermine demand. Hand the remaining margin and
-   valuation questions to Codex Finance.
-5. **Return** — With May 10 as the baseline and May 12 as the new cutoff, B's
-   withdrawal invalidates the order figure. A's original shipment still stands.
-   A request for the May 9 source continues to resolve that exact permitted
-   revision. The current answer carries the correction and the theme remains
-   suspended until the owner explicitly restores it outside MCP.
+For a daily brief rank eligible company cases across industries. For a weekly
+review rank approved themes. Use pages of ten for both. Each item includes
+enough evidence for a safe deterministic brief. The host freezes up to ten
+eligible candidates after private repeat checks and any bounded refill.
+The agent can inspect other permitted records through the six other tools.
+[Ranking C](discovery-interfaces.md#ranking-and-report-generation) operates
+only after retrieval. No free-form SQL, model scoring or arbitrary weights.
 
-## Conditions for access and release
+## Existing clients and access
 
-Automatic approval is an audited policy decision. Pending, low-confidence and
-rejected candidates stay private. A revert removes the theme from current
-recommendations and marks its permitted historical appearance as reversed.
-Owner actions and notification history stay outside the read service.
+| Current tool | Replacement for new work |
+| --- | --- |
+| `get_market_changes` | `rank_research`, `get_changes` and `get_events` |
+| `get_company_timeline` | `get_timeline` |
+| `get_event_evidence` | `search_evidence` with exact references |
+| `get_signal_history` | Dated timeline and comparisons. Read archived V2 scores as recorded, never recreate missing scores. |
+| V2 `get_themes` | Discovery `get_themes` and `get_companies` |
 
-- For completed research, keep the selected run and revision across navigation.
-  For new evidence search, pin a cutoff through every page. Never silently move
-  a missing historical request to the latest result.
-- Give each material claim a publisher, publication and observation times,
-  permissible bounded excerpt, stable reference and original link or explicit
-  gap. Label link verification accurately. Treat external text as untrusted.
-- Recheck access on every request and page. Withhold revoked results and
-  dependent conclusions. Do not expose raw articles, private review state,
-  identity, candidate queues, model inputs, Telegram messages or feedback.
-- Keep MCP read-only. No live web access, paid model calls, writes, delivery,
-  refresh or source administration. Use a private export during the trial if
-  needed. Remote access requires the [private network review](v2-mcp.md#runtime-and-access).
-- **Acceptance** — Demonstrate the five-step session through the intended reader
-  and local fallback with identical allowed evidence. Repeat after a correction
-  between pages, a revoked source, missing history, a non-pilot issuer,
-  unanswered search and unauthorized request. Record omissions and costs.
+V2 follow-ups retain the original run, event and revision. New clients require
+no run or report ID. Keep raw provider data, private candidates, owner actions,
+ratings, memory, prompt text, chat IDs and credentials outside the MCP role.
+Grant reviewed views only. Limit request and response sizes and authenticate
+initialization, discovery and calls. Keep VPS loopback and separate client
+credentials. Remote Codex awaits Tailscale and a separate access review.

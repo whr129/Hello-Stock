@@ -17,9 +17,10 @@ source type and event family. Preserve exact terms for company names, tickers,
 units, amounts and product identifiers. Use related language to find passages
 such as “qualification moved into serial manufacturing” for “production ramp.”
 
-The [existing hybrid search](v2-capture.md#discovery-and-search) combines
-keyword and optional vector matches. P1 adds investor-facing passage selection
-and context checks.
+[P0 deduplication](discovery-data-design.md#deduplication) requires hybrid
+search to identify possible copies. P1 evaluates [hybrid search](v2-capture.md#discovery-and-search)
+for investor-facing passage selection and context checks. Freeze event grouping
+for this comparison so a ranking change cannot alter the underlying evidence.
 
 1. Search only authorized evidence known at the requested time. Rank relevant
    passages by directness, period match and independent support. Collapse copies.
@@ -77,12 +78,12 @@ A missing observation never becomes zero.
 that judgment rests on assumptions?
 
 Show seven separate judgments. A reader should be able to inspect the evidence
-for each. Start with factual comparisons. Test optional OpenAI Decisions
-assessments on ambiguous cases only after establishing that baseline.
+for each. Test the added explanations while holding the [report policy](discovery-interfaces.md#ranking-and-report-generation),
+eligible evidence and selection fixed.
 
 | Dimension | Evidence required | Example explanation |
 | --- | --- | --- |
-| Novelty | Previous compatible review and underlying event | First production order after trials |
+| Novelty | Compatible earlier cutoff and underlying event | First production order after trials |
 | Momentum | Comparable periods and distinct business milestones | Two manufacturers progressed to shipments |
 | Materiality | Disclosed scale relative to a relevant business measure | Order value known, segment share unknown |
 | Confirmation | Independent events, issuers and origins | Three articles repeat one announcement |
@@ -90,8 +91,7 @@ assessments on ambiguous cases only after establishing that baseline.
 | Attention gap | Dated peer measures from section 2 | Lower analyst coverage, mixed media attention |
 | Contradiction | Evidence against the current claim and its timing | Customer postponed deployment |
 
-The required P0 theme vote is a separate decision. Freeze the same approved
-themes for both arms of the optional P1 ordering experiment.
+The required P0 theme vote remains separate from report selection.
 For each dimension show the observation, uncertainty and effect on priority.
 A material contradiction can move a previous idea to reassessment even when
 other evidence is strong. Do not average away a withdrawal. Keep unassessed
@@ -100,15 +100,15 @@ fact would change the ordering.
 
 The [current materiality assessment](v2-scoring.md#budget-and-scoring) remains
 distinct from this proposal, the legacy attention score, alert urgency and
-future stock returns. Evaluate the optional model on the same eligible evidence
-as the simpler method. Preserve versions, costs and reasons for abstention.
+future stock returns. Record which evidence supports each explanation.
+Preserve versions, costs and reasons for abstention.
 Keep research and alert spending separate. Reuse unchanged assessments where
 permitted. Stop additional spending at the budget limit. An ambiguous request
 must be reconciled before another charge.
 
 **Accept when** a reviewer can explain a selection and the strongest excluded
 alternative without reading a single composite score. A timeout, missing score
-or exhausted budget preserves the evidence and labels the fallback. A P1 score
+or exhausted budget preserves the evidence and labels the fallback. A report decision
 cannot publish a theme. The P0 Decisions vote is necessary but cannot authorize
 spending, override evidence checks or send a message.
 
@@ -127,11 +127,11 @@ reconsider today?
 
 Opening a message, asking a question or rating an item does not mark it reviewed.
 Only the owner can set a private review point. Keep the private record outside
-MCP. A client may supply a permitted public snapshot reference for comparison.
+MCP. A client may supply an earlier cutoff or permitted evidence pin for comparison.
 If coverage, roster or scoring versions differ, compare only compatible facts.
 Show unavailable comparisons and let the investor establish a new baseline.
 
-**Accept when** two reviews of the same period agree, an intervening correction
+**Accept when** two reads at the same pin agree on the evidence, an intervening correction
 appears once as a change, and a new quarter updates the relevant milestone
 without rewriting the old rationale. Missing history cannot produce “unchanged.”
 A dismissed idea can return only after genuinely new evidence.
