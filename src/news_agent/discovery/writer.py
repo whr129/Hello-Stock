@@ -1,17 +1,22 @@
 """Synchronous PostgreSQL writer for isolated replay. The caller owns the transaction."""
 
-from collections.abc import Sequence
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from hashlib import sha256
 from typing import Literal
 
 from pydantic import AwareDatetime, Field
-from sqlalchemy import Connection, func, select, text
+from sqlalchemy import Connection, Row, Select, Text, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from news_agent.discovery import models as db
 from news_agent.discovery.coverage import Contract, Policy, Roster
+from news_agent.discovery.dedup import Match, Record, postgres_match_sync
 from news_agent.discovery.extraction import NEGATIVE, Passage, extract
+from news_agent.v2.discovery import valid_embedding
 
 
 def fingerprint(*parts: str) -> str:
@@ -74,8 +79,136 @@ class Document(Contract):
     imported: bool = False
 
 
+@dataclass(frozen=True)
+class RecordedVector:
+    model: str
+    available: datetime
+    values: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class ShadowMatch:
+    generation: int
+    passage: str
+    match: Match
+    truncated: bool
+
+
+def _shadow(
+    conn: Connection,
+    gen: int,
+    policy: Policy,
+    key: str,
+    doc: Document,
+    row: Passage,
+    ref: str,
+    now: datetime,
+    vectors: Mapping[str, RecordedVector],
+) -> ShadowMatch:
+    """Compare permitted canonical passages within the source and commercial period.
+
+    The comparison cannot write a link, change the event key or supply a vote.
+    An unavailable vector leaves exact and lexical comparisons intact.
+    """
+    embed = policy.allows(now, "embed")
+    vector = vectors.get(fingerprint(row.excerpt)) if embed else None
+    if vector and (
+        not vector.model
+        or vector.available.utcoffset() is None
+        or vector.available > now
+        or not valid_embedding(vector.values)
+    ):
+        vector = None
+    if vector:
+        conn.execute(
+            db.passages.update()
+            .where(db.passages.c.id == ref)
+            .values(embedding=list(vector.values), model=vector.model, embedded_at=now)
+        )
+    issuer = policy.issuer or policy.source
+    incoming = Record(
+        ref,
+        row.excerpt,
+        issuer,
+        doc.product,
+        row.period,
+        row.action,
+        now,
+        order_id=doc.commitment,
+        origin_id=doc.origin,
+        complete=False,
+        amount=Decimal(row.attributes["amount"]) if "amount" in row.attributes else None,
+        unit=row.attributes.get("currency"),
+        vector=vector.values if vector else None,
+        model=vector.model if vector else None,
+        embedded_at=now if vector else None,
+    )
+    # One current anchor per event. A coalesced reprint never becomes an anchor.
+    rows = conn.execute(
+        text("""
+        WITH anchors AS (
+          SELECT DISTINCT ON (e.event) e.id, e.commitment, e.action, e.validity,
+                 e.attributes, g.known_at, a.origin, p.excerpt, p.model, p.embedded_at,
+                 CASE WHEN :embed THEN p.embedding::text END AS embedding
+          FROM discovery_event_revisions e
+          JOIN discovery_generations g ON g.id=e.generation
+          JOIN discovery_event_evidence l ON l.event_id=e.id
+          JOIN discovery_passages p ON p.id=l.passage
+          JOIN discovery_article_revisions a ON a.id=p.article_id
+          WHERE e.product=:product AND e.period=:period AND l.field='action'
+            AND a.policy=:key AND NOT a.imported AND l.stance <> 'reprint'
+            AND g.known_at<=:now AND length(p.excerpt)<=:quote
+          ORDER BY e.event,e.revision DESC
+        )
+        SELECT * FROM anchors WHERE validity='active'
+        ORDER BY (commitment=:commitment) DESC, known_at DESC, id LIMIT 501
+    """),
+        dict(
+            product=doc.product,
+            period=row.period,
+            key=key,
+            now=now,
+            commitment=doc.commitment,
+            quote=policy.quote_limit,
+            embed=embed,
+        ),
+    ).all()
+    anchors = [
+        Record(
+            r.id,
+            r.excerpt,
+            issuer,
+            doc.product,
+            row.period,
+            r.action,
+            r.known_at,
+            order_id=r.commitment,
+            origin_id=r.origin,
+            complete=False,
+            amount=Decimal(r.attributes["amount"]) if "amount" in r.attributes else None,
+            unit=r.attributes.get("currency"),
+            vector=tuple(json.loads(r.embedding)) if r.embedding else None,
+            model=r.model,
+            embedded_at=r.embedded_at,
+        )
+        for r in rows[:500]
+    ]
+    return ShadowMatch(gen, ref, postgres_match_sync(conn, incoming, anchors), len(rows) > 500)
+
+
 def _event(
-    conn: Connection, gen: int, policy: Policy, doc: Document, article: str, row: Passage, slot: int
+    conn: Connection,
+    gen: int,
+    policy: Policy,
+    doc: Document,
+    article: str,
+    row: Passage,
+    slot: int,
+    *,
+    key: str,
+    now: datetime,
+    shadow: list[ShadowMatch] | None,
+    embeddings: Mapping[str, RecordedVector],
 ) -> str:
     # A scoped document may contain multiple independent rows. Only an explicit
     # commitment reference can target a correction of an earlier release.
@@ -104,6 +237,8 @@ def _event(
             excerpt=row.excerpt,
         )
     )
+    if shadow is not None and not doc.imported:
+        shadow.append(_shadow(conn, gen, policy, key, doc, row, ref, now, embeddings))
     if (
         prior
         and prior["action"] == row.action
@@ -175,7 +310,15 @@ def _cite(conn: Connection, item: str, ref: str, row: Passage, stance: str) -> N
 
 
 def _store(
-    conn: Connection, gen: int, key: str, policy: Policy, doc: Document, now: datetime
+    conn: Connection,
+    gen: int,
+    key: str,
+    policy: Policy,
+    doc: Document,
+    now: datetime,
+    *,
+    shadow: list[ShadowMatch] | None = None,
+    embeddings: Mapping[str, RecordedVector] | None = None,
 ) -> str:
     if (
         doc.published_at > doc.observed_at
@@ -215,8 +358,37 @@ def _store(
             **doc.model_dump(exclude={"body", "product", "commitment"}),
         )
     )
-    statuses = [_event(conn, gen, policy, doc, article, p, i) for i, p in enumerate(rows)]
+    statuses = [
+        _event(
+            conn,
+            gen,
+            policy,
+            doc,
+            article,
+            p,
+            i,
+            key=key,
+            now=now,
+            shadow=shadow,
+            embeddings=embeddings or {},
+        )
+        for i, p in enumerate(rows)
+    ]
     return "reprint" if all(s == "reprint" for s in statuses) else "admitted"
+
+
+def _policy(conn: Connection, source: str, now: datetime) -> tuple[str, Policy]:
+    roster = conn.scalar(select(db.rosters.c.id).order_by(db.rosters.c.generation.desc()).limit(1))
+    key = fingerprint(roster, source) if roster else ""
+    record = (
+        conn.execute(select(db.policies).where(db.policies.c.id == key)).mappings().one_or_none()
+    )
+    if not record:
+        raise ValueError("unknown source")
+    policy = Policy(**{k: v for k, v in record.items() if k in Policy.model_fields})
+    if not policy.allows(now, "store", "fetch"):
+        raise PermissionError("expired source")
+    return key, policy
 
 
 def capture(
@@ -230,29 +402,26 @@ def capture(
     cursor: str = "",
     complete: bool = True,
     job: str = "poll",
+    shadow: list[ShadowMatch] | None = None,
+    embeddings: Mapping[str, RecordedVector] | None = None,
 ) -> tuple[int, list[str]]:
-    """Checkpoint and articles commit or abort together. A failed interval never closes a gap."""
+    """Checkpoint and articles commit together. Discard shadow diagnostics on rollback."""
     if not start < now or len(documents) > (100 if job == "import" else 28):
         raise ValueError("invalid interval or batch")
     if job not in {"poll", "import"} or any(d.imported != (job == "import") for d in documents):
         raise ValueError("wrong capture channel")
     lock(conn)
-    roster = conn.scalar(select(db.rosters.c.id).order_by(db.rosters.c.generation.desc()).limit(1))
-    key = fingerprint(roster, source) if roster else ""
-    record = (
-        conn.execute(select(db.policies).where(db.policies.c.id == key)).mappings().one_or_none()
-    )
-    if not record:
-        raise ValueError("unknown source")
-    policy = Policy(**{k: v for k, v in record.items() if k in Policy.model_fields})
-    if not policy.allows(now, "store", "fetch"):
-        raise PermissionError("expired source")
+    key, policy = _policy(conn, source, now)
     cp = db.checkpoints
     last = conn.execute(select(cp).where(cp.c.policy == key, cp.c.job == job)).mappings().first()
     if (last["generation"] if last else 0) != expected:
         raise ValueError("stale checkpoint")
     gen = publish(conn, now, job)
-    statuses = [_store(conn, gen, key, policy, doc, now) for doc in documents]
+    diagnostics = [] if shadow is not None else None
+    statuses = [
+        _store(conn, gen, key, policy, doc, now, shadow=diagnostics, embeddings=embeddings)
+        for doc in documents
+    ]
     complete = complete and not set(statuses).intersection({"unresolved", "excluded"})
     if job == "poll":
         conn.execute(
@@ -272,4 +441,280 @@ def capture(
         .values(policy=key, job=job, **values)
         .on_conflict_do_update(index_elements=[cp.c.policy, cp.c.job], set_=values)
     )
+    if shadow is not None and diagnostics:
+        shadow.extend(diagnostics)
     return gen, statuses
+
+
+class BackfillManifest(Contract):
+    """Sealed inventory of public V2 revision IDs and digests supplied to every retry."""
+
+    policy_id: str
+    source: str
+    source_id: int = Field(gt=0)
+    product: str
+    rows: tuple[tuple[int, str], ...]
+
+    @property
+    def job(self) -> str:
+        return "legacy-v1:" + fingerprint(self.model_dump_json())
+
+
+def _legacy_policy(conn: Connection, source: str, now: datetime) -> tuple[str, Policy]:
+    if conn.scalar(text("SELECT current_database()")) != "news_agent_alert_tests":
+        raise PermissionError("isolated legacy rehearsal only")
+    key, policy = _policy(conn, source, now)
+    if not policy.allows(now, "store", "index", "quote"):
+        raise PermissionError("missing import permission")
+    return key, policy
+
+
+def _legacy_rows(source_id: int) -> Select:
+    # Read only captured revision excerpts, never the mutable articles table.
+    from news_agent.storage.models import Source
+    from news_agent.v2.models import MarketObservation
+
+    o = MarketObservation.__table__.c
+    s = Source.__table__.c
+    # A V2 fingerprint may predate shortening or an authorized date repair.
+    # Bind the actual available passage and access-relevant fields as well.
+    payload = func.jsonb_build_array(
+        o.provider_key,
+        o.revision,
+        o.fingerprint,
+        o.url,
+        o.origin,
+        o.excerpt,
+        func.extract("epoch", o.published_at),
+        func.extract("epoch", o.observed_at),
+        o.metadata_json["issuer_id"],
+        o.metadata_json["publication_time_precision"],
+    ).cast(Text)
+    seal = func.encode(func.sha256(func.convert_to(payload, "UTF8")), "hex")
+    return (
+        select(
+            o.id,
+            o.provider_key,
+            o.revision,
+            o.fingerprint,
+            seal.label("seal"),
+            o.url,
+            o.published_at,
+            o.observed_at,
+            o.origin,
+            o.excerpt,
+            o.metadata_json,
+        )
+        .join(Source.__table__, s.id == o.source_id)
+        .where(
+            o.source_id == source_id,
+            o.source_identity == f"source:{source_id}",
+            s.enabled,
+            s.owner_user_id.is_(None),
+            o.public,
+            s.provider != "gdelt_gal",
+        )
+    )
+
+
+def freeze_legacy(
+    conn: Connection, *, source: str, source_id: int, product: str, now: datetime
+) -> BackfillManifest:
+    """Freeze visible keys in one statement. A later commit needs a separate tail manifest."""
+    key, _ = _legacy_policy(conn, source, now)
+    available = _legacy_rows(source_id).subquery()
+    rows = conn.execute(
+        select(available.c.id, available.c.seal).order_by(
+            available.c.provider_key, available.c.revision, available.c.id
+        )
+    )
+    return BackfillManifest(
+        source=source,
+        source_id=source_id,
+        product=product,
+        policy_id=key,
+        rows=tuple((row.id, row.seal) for row in rows),
+    )
+
+
+def _legacy_document(
+    row: Row, manifest: BackfillManifest, policy: Policy, now: datetime
+) -> Document | str:
+    metadata = row.metadata_json
+    if metadata.get("discovery_only") or metadata.get("withdrawn"):
+        return "excluded:ineligible"
+    if policy.issuer and metadata.get("issuer_id") != policy.issuer:
+        return "excluded:wrong_issuer"
+    if not row.url or not policy.admits(row.url, now):
+        return "excluded:permission"
+    if (
+        not row.published_at
+        or row.published_at > row.observed_at
+        or row.observed_at > now
+        or metadata.get("publication_time_recovered")
+    ):
+        return "unresolved:time"
+    if not (row.excerpt or "").strip() or len(row.excerpt) >= 8000 or not row.origin.strip():
+        return "unresolved:excerpt"
+    # Never target a live order or replace a newer disclosure. Keep every archived
+    # revision individually addressable even when a different policy sees the same text.
+    scoped = "legacy-v1:" + fingerprint(
+        str(manifest.source_id), row.provider_key, str(row.revision), manifest.product
+    )
+    return Document(
+        provider_key=scoped,
+        commitment=scoped,
+        origin=row.origin,
+        product=manifest.product,
+        published_at=row.published_at,
+        observed_at=now,
+        body=row.excerpt,
+        url=row.url,
+        legacy_id=row.id,
+        imported=True,
+        precision="instant" if metadata.get("publication_time_precision") == "instant" else "day",
+    )
+
+
+def transfer_legacy(
+    conn: Connection,
+    manifest: BackfillManifest,
+    *,
+    now: datetime,
+    size: int = 100,
+) -> dict:
+    """Apply one idempotent batch. Persist counts, reasons and position in the same transaction."""
+    from news_agent.v2.models import MarketObservation
+
+    if not 1 <= size <= 100:
+        raise ValueError("expected 1 to 100 rows")
+    lock(conn)
+    key, policy = _legacy_policy(conn, manifest.source, now)
+    if key != manifest.policy_id:
+        raise ValueError("manifest policy changed")
+    cp = db.checkpoints
+    job = manifest.job
+    saved = conn.scalar(select(cp.c.cursor).where(cp.c.policy == key, cp.c.job == job))
+    state = (
+        json.loads(saved)
+        if saved
+        else {
+            "total": len(manifest.rows),
+            "position": 0,
+            "admitted": 0,
+            "excluded": 0,
+            "duplicate": 0,
+            "unresolved": 0,
+            "reasons": {},
+            "finished": False,
+        }
+    )
+    if state["finished"]:
+        return state
+    batch = manifest.rows[state["position"] : state["position"] + size]
+    gen = publish(conn, now, "import")
+    legacy = _legacy_rows(manifest.source_id).where(MarketObservation.id.in_([i for i, _ in batch]))
+    available = {r.id: r for r in conn.execute(legacy.with_for_update(read=True))}
+    for identity, digest in batch:
+        row = available.get(identity)
+        if row is None:
+            outcome = "excluded:inaccessible"
+        elif not row.fingerprint.strip() or row.seal != digest:
+            outcome = "unresolved:revision"
+        else:
+            doc = _legacy_document(row, manifest, policy, now)
+            if isinstance(doc, str):
+                outcome = doc
+            else:
+                outcome = _store(conn, gen, key, policy, doc, now)
+                if outcome == "unresolved":
+                    outcome = "unresolved:extraction"
+        category, _, reason = outcome.partition(":")
+        state[category] += 1
+        if reason:
+            reasons = state["reasons"]
+            reasons[reason] = reasons.get(reason, 0) + 1
+        state["position"] += 1
+    state["finished"] = state["position"] == state["total"]
+    values = dict(
+        generation=gen,
+        cursor=json.dumps(state, sort_keys=True),
+        complete=state["finished"] and state["unresolved"] == 0 and state["excluded"] == 0,
+    )
+    conn.execute(
+        insert(cp)
+        .values(policy=key, job=job, **values)
+        .on_conflict_do_update(index_elements=[cp.c.policy, cp.c.job], set_=values)
+    )
+    return state
+
+
+def reconcile_archive(
+    conn: Connection,
+    source: str,
+    inventory: Mapping[str, str] | None,
+    *,
+    start: datetime,
+    now: datetime,
+) -> dict:
+    """Compare independent provider-key → latest document digest to live capture.
+
+    Missing archives and broken polls stay visible. This diagnostic never
+    promotes coverage, moves the capture cursor, or treats imports as live.
+    """
+    if start >= now:
+        raise ValueError("invalid inventory interval")
+    key, policy = _policy(conn, source, now)
+    if not policy.allows(now, "index"):
+        raise PermissionError("no archive comparison")
+    a = db.articles.c
+    editions = (
+        select(
+            a.provider_key,
+            a.fingerprint,
+            a.published_at,
+            func.row_number()
+            .over(partition_by=a.provider_key, order_by=a.revision.desc())
+            .label("rank"),
+        )
+        .join(db.generations, db.generations.c.id == a.generation)
+        .where(a.policy == key, ~a.imported, db.generations.c.known_at <= now)
+        .subquery()
+    ).c
+    observed = dict(
+        conn.execute(
+            select(editions.provider_key, editions.fingerprint).where(
+                editions.rank == 1,
+                editions.published_at > start,
+                editions.published_at <= now,
+            )
+        ).all()
+    )
+    intervals = db.intervals.c
+    through = start
+    for lower, upper in conn.execute(
+        select(intervals.start_at, intervals.end_at)
+        .where(
+            intervals.policy == key,
+            intervals.complete,
+            intervals.end_at > start,
+            intervals.end_at <= now,
+        )
+        .order_by(intervals.start_at)
+    ):
+        if lower > through:
+            break
+        through = max(through, upper)
+    if inventory is None:
+        return {"status": "unverified", "checked_through": through, "captured": len(observed)}
+    missing = sorted(inventory.keys() - observed.keys())
+    changed = sorted(k for k in inventory.keys() & observed.keys() if inventory[k] != observed[k])
+    extra = sorted(observed.keys() - inventory.keys())
+    return {
+        "status": "gap" if missing or changed or extra or through < now else "matched",
+        "checked_through": through,
+        "captured": len(observed),
+        "missing": missing,
+        "changed": changed,
+        "unexpected": extra,
+    }
