@@ -451,7 +451,10 @@ def _select(
                 if within(r)
                 and all(t in r["excerpt"].casefold() for t in terms)
                 and (not q.source or r["publisher"] == q.source)
-                and (q.mode != "contrary" or r["action"] in {"withdrawal", "delay", "cancellation"})
+                and (
+                    q.mode != "contrary"
+                    or r["action"] in {"withdrawal", "delay", "cancellation", "correction"}
+                )
             ],
             [],
             [],

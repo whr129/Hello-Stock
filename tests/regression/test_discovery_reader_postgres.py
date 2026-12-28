@@ -279,3 +279,30 @@ def test_industry_denominator_is_frozen_including_silent_issuers(conn):
     assert item["material"] == 2 and item["checked"] == 5
     assert item["sort_keys"] == {"breadth": 0.4, "materiality": 3.0}
     assert not get("rank_research", **dict(args, start=day(3)))["items"]
+
+
+def test_seven_dimensions_explain_only_frozen_evidence(conn):
+    from news_agent.discovery.explanations import explain_selection
+
+    approve(conn)
+    restricted(conn)
+    get = reader(conn)
+    ranked = get("rank_research", target="companies", as_of=day(11))
+    pin = ranked["read_pin"]
+    themes = get("get_themes", read_pin=pin)
+    opposition = get("search_evidence", issuer="B", mode="contrary", read_pin=pin)
+    ids = [r["id"] for r in ranked["items"]]
+    args = dict(selected=ids[0], displayed=tuple(ids[:2]))
+    result = explain_selection(ranked, themes, opposition, **args)
+    assert result["difference"] == "scale" and result["alternative"] == ids[2]
+    assert len(result["dimensions"]) == 7 and not result["reassess"]
+    assert result["dimensions"]["confirmation"]["value"] == 3
+    assert len(result["dimensions"]["confirmation"]["refs"]) == 3
+    assert result["dimensions"]["exposure"]["value"] == "supplier"
+    for key in ("novelty", "materiality", "momentum", "attention", "contradiction"):
+        assert result["dimensions"][key]["value"] is None
+    with pytest.raises(ValueError, match="incompatible"):
+        explain_selection(ranked, themes, dict(opposition, read_pin="wrong"), **args)
+    with pytest.raises(ValueError, match="frozen"):
+        explain_selection(ranked, themes, opposition, selected=ids[2], displayed=(ids[2],))
+    assert ids == [r["id"] for r in ranked["items"]]

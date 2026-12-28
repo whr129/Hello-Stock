@@ -129,6 +129,7 @@ def compare_attention(
     else:
         gaps.append("fewer than five common measured peers or incomplete target")
     result.update(
+        issuer_id=target.issuer_id,
         analysts=_measure(a, analysts, "analysts"),
         reports=_measure(r, reports, "reports"),
         common_peers=len(common),
