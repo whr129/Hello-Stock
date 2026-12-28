@@ -1,11 +1,12 @@
 """Paired synthetic P1 development cases. Unit vectors are authored, never learned."""
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from news_agent.discovery.retrieval import Evidence, Query, exact, select_passages
+from news_agent.discovery.retrieval import Evidence, Method, Query, exact, select_passages
 
 PIN = datetime(2026, 5, 8, tzinfo=UTC)
 BEFORE = PIN - timedelta(days=1)
@@ -254,3 +255,129 @@ def test_lexical_identity_period_and_independent_support() -> None:
     query = replace(q("AX-7", 1), period="Q1")
     selected = select_passages(rows, query, method="lexical")
     assert [p.key for p in selected.passages] == ["order", "b", "a"]
+
+
+WITHDRAWAL = replace(
+    REVISED,
+    key="withdrawn",
+    fact="withdrawn",
+    action="withdrawal",
+    text="CFO: We withdraw this estimate.",
+    vector=axis(8),
+)
+SUPPLIER = replace(
+    RAMP,
+    publisher="SIM-S Gauges",
+    text="We supply inspection equipment. " + RAMP.text,
+)
+# Freeze grouping across methods and limits. The withdrawal drops the query
+# terms and the buyer uses a different action from the order announcement.
+PACK = (
+    *(row for row in ROWS if row not in (RAMP, TOTAL, DENIAL, REVISED)),
+    WITHDRAWAL,
+    SUPPLIER,
+    replace(TOTAL, permitted=False),
+    replace(DENIAL, action="delay"),
+)
+TASKS = (
+    (replace(q("FX backlog", 2, AFTER), family="order"), {"withdrawn"}),
+    (replace(q("AX-7 orders $350m", 1), family="order"), {"order", "denial"}),
+    (q("production ramp", 0), {"end"}),
+)
+
+
+@pytest.mark.parametrize(
+    "budget,method,expected_hits,expected_bytes",
+    [
+        (768, "lexical", 3, [354, 658, 650]),
+        (768, "vector", 4, [354, 658, 404]),
+        (768, "hybrid", 4, [354, 658, 687]),
+        (512, "lexical", 2, [354, 385, 366]),
+        (512, "vector", 3, [354, 385, 404]),
+        (512, "hybrid", 3, [354, 385, 403]),
+    ],
+)
+def test_matched_byte_limits(
+    budget: int, method: Method, expected_hits: int, expected_bytes: list[int]
+) -> None:
+    sizes = []
+    hits = incomplete = 0
+    for query, gold in TASKS:
+        result = select_passages(PACK, query, method=method, max_bytes=budget)
+        keys = {row.key for row in result.passages}
+        assert keys.isdisjoint({"private", "future", "wire", "old", "total"})
+        assert len(keys) == len(result.passages) <= 5
+        assert result.missing_context == (("order",) if "order" in gold else ())
+        assert result.opposition_incomplete == ("denial" in gold - keys)
+        if "end" in keys:
+            assert result.passages[0].publisher == SUPPLIER.publisher
+        sizes.append(len(result.packet()))
+        hits += len(keys & gold)
+        incomplete += result.opposition_incomplete
+    print(
+        f"{budget} bytes, {method}: withdrawal, missing total, supplier = {sizes}, "
+        f"citations={hits}/4, incomplete opposition={incomplete}/3"
+    )
+    assert hits == expected_hits
+    assert sizes == expected_bytes and max(sizes) <= budget
+
+
+def test_order_filter_preserves_withdrawal_without_reopening_restricted_history() -> None:
+    query = TASKS[0][0]
+    rows = (OLD, WITHDRAWAL)
+    before = select_passages(rows, replace(query, as_of=PIN), method="hybrid")
+    assert [p.key for p in before.passages] == ["old"]
+    after = select_passages(rows, query, method="hybrid", k=1)
+    assert [p.text for p in after.passages] == [WITHDRAWAL.text]
+    assert OLD.text.encode() not in after.packet()
+    assert exact(rows, "old", as_of=AFTER).superseded
+    for restricted in (
+        (replace(OLD, permitted=False), WITHDRAWAL),
+        (OLD, replace(WITHDRAWAL, permitted=False)),
+        (OLD, replace(WITHDRAWAL, complete=False)),
+        (OLD, replace(WITHDRAWAL, known_at=AFTER + timedelta(days=1))),
+        (OLD, replace(WITHDRAWAL, event="unrelated")),
+    ):
+        assert not select_passages(restricted, query, method="hybrid").passages
+
+
+def test_opposition_before_context_and_explicit_gaps_at_both_limits() -> None:
+    query = TASKS[1][0]
+    denial = replace(DENIAL, action="delay")
+    rows = (AMOUNT, TOTAL, denial)
+    two = select_passages(rows, query, method="lexical", k=2)
+    assert [p.key for p in two.passages] == ["order", "denial"]
+    assert two.missing_context == ("order",) and not two.opposition_incomplete
+    size = len(two.packet())
+    assert select_passages(rows, query, method="lexical", max_bytes=size) == two
+    tight = select_passages(rows, query, method="lexical", max_bytes=size - 1)
+    packet = json.loads(tight.packet())
+    assert packet["opposition_incomplete"] and packet["truncated"]
+    assert packet["missing_context"] == ["order"]
+    assert DENIAL.text.encode() not in tight.packet()
+
+    revision = replace(WITHDRAWAL, event="order", known_at=PIN, published_at=PIN)
+    corrected = select_passages((*rows, revision), query, method="lexical", k=1)
+    assert [p.key for p in corrected.passages] == ["withdrawn"]
+    assert corrected.opposition_incomplete and corrected.truncated
+    empty = select_passages((*rows, revision), query, method="lexical", max_bytes=128)
+    assert not empty.passages and empty.opposition_incomplete and empty.truncated
+    assert len(empty.packet()) <= 128
+    with pytest.raises(ValueError, match="Byte limit"):
+        select_passages(rows, query, method="lexical", max_bytes=1)
+
+
+def test_packet_counts_utf8_and_never_serializes_private_links() -> None:
+    amount = replace(AMOUNT, text="AX-7 orders reached €350m.", neighbor="private-denominator")
+    hidden = replace(TOTAL, key=amount.neighbor, permitted=False)
+    challenge = replace(DENIAL, key="secret-denial", permitted=False)
+    rows = (amount, hidden, challenge)
+    query = TASKS[1][0]
+    full = select_passages(rows, query, method="lexical")
+    packet = full.packet()
+    assert full.missing_context == ("order",) and not full.opposition_incomplete
+    assert b"private-denominator" not in packet and b"secret-denial" not in packet
+    assert b"$710m" not in packet and DENIAL.text.encode() not in packet
+    assert amount.text.encode() in packet and len(packet) > len(packet.decode())
+    tight = select_passages(rows, query, method="lexical", max_bytes=len(packet.decode()))
+    assert not tight.passages and tight.truncated and not tight.missing_context

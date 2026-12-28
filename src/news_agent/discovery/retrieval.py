@@ -5,10 +5,11 @@ reviewed event/fact IDs, and complete quotations. Ranking never derives a
 relationship, changes a grouping or authorizes a read. No provider or DB calls.
 """
 
+import json
 import re
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from math import hypot
 from typing import Literal
@@ -55,6 +56,10 @@ class Evidence(Record):
         if self.role not in ("support", "challenge", "revision", "context"):
             raise ValueError("Unknown evidence role")
 
+    @property
+    def identity(self) -> tuple[str, str, Role]:
+        return self.event, self.fact, self.role
+
 
 @dataclass(frozen=True)
 class Query:
@@ -90,6 +95,22 @@ class Selection:
     candidates: int
     vectors: int
     missing_context: tuple[str, ...]
+    opposition_incomplete: bool = False
+    truncated: bool = False
+
+    def packet(self) -> bytes:
+        """Exact offline input, including attribution and gaps but no private links."""
+        return json.dumps(
+            {
+                "passages": [asdict(row) for row in self.passages],
+                "missing_context": self.missing_context,
+                "opposition_incomplete": self.opposition_incomplete,
+                "truncated": self.truncated,
+            },
+            default=datetime.isoformat,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
 
 
 def _authorized(rows: Sequence[Evidence], cutoff: datetime) -> dict[str, Evidence]:
@@ -148,49 +169,89 @@ def _same_release(a: Evidence, b: Evidence) -> bool:
 
 
 def select_passages(
-    rows: Sequence[Evidence], query: Query, *, method: Method, k: int = 5
+    rows: Sequence[Evidence],
+    query: Query,
+    *,
+    method: Method,
+    k: int = 5,
+    max_bytes: int | None = None,
 ) -> Selection:
     """Apply identical safety, context and challenge handling to every search arm.
 
     Vector-only abstains without comparable vectors. Hybrid retains exact text.
     The limit includes neighboring context and opposing passages. An empty set
-    of challenges means none found in scope, never confirmation.
+    of challenges means none found in scope, never confirmation. max_bytes
+    caps the serialized evidence packet, including warnings and citations.
     """
     if method not in ("lexical", "vector", "hybrid") or not 1 <= k <= 50:
         raise ValueError("Invalid retrieval policy")
+    if max_bytes is not None and (
+        type(max_bytes) is not int or max_bytes < len(Selection((), 0, 0, ()).packet())
+    ):
+        raise ValueError("Byte limit must fit the empty evidence packet")
     if query.as_of.utcoffset() is None or (query.start and query.start.utcoffset() is None):
         raise ValueError("Time zone required")
     terms = _terms(query.text)
     if not terms or (query.start and query.start > query.as_of):
         raise ValueError("Invalid query")
-    pool = {
-        row.key: row
+    scope = [
+        row
         for row in _authorized(rows, query.as_of).values()
-        if (row.superseded_at is None or row.superseded_at > query.as_of)
-        and (query.start is None or query.start <= row.published_at)
+        if (query.start is None or query.start <= row.published_at)
         and (query.issuer is None or row.issuer_id == query.issuer)
         and (query.source_type is None or row.source_type == query.source_type)
-        and (query.family is None or row.action == query.family)
+    ]
+    # An order can be withdrawn. Keep linked opposition in the event family
+    # even when its action changes, without broadening any other filter.
+    family = {r.event for r in scope if r.action == query.family}
+    pool = {
+        row.key: row
+        for row in scope
+        if (row.superseded_at is None or row.superseded_at > query.as_of)
+        and (
+            query.family is None
+            or row.action == query.family
+            or (row.role in ("revision", "challenge") and row.event in family)
+        )
     }
     origins = defaultdict(set)
     lexical, semantic = {}, {}
     embedding = query.vector if method != "lexical" and valid_embedding(query.vector) else None
-    for key, row in pool.items():
-        if row.origin_id:
-            origins[row.event, row.fact, row.role].add(row.origin_id)
+
+    def score(key: str, row: Evidence) -> None:
         if method != "vector":
-            lexical[key] = len(terms & _terms(row.text))
+            lexical[key] = max(lexical.get(key, 0), len(terms & _terms(row.text)))
         if embedding and row.usable_vector(query.model, query.as_of):
-            semantic[key] = sum(a * b for a, b in zip(embedding, row.vector, strict=True)) / (
+            cosine = sum(a * b for a, b in zip(embedding, row.vector, strict=True)) / (
                 hypot(*embedding) * hypot(*row.vector)
             )
+            semantic[key] = max(semantic.get(key, 0), cosine)
+
+    revisions = defaultdict(list)
+    for key, row in pool.items():
+        if row.origin_id:
+            origins[row.identity].add(row.origin_id)
+        if row.role == "revision":
+            revisions[row.event].append(key)
+        score(key, row)
+
+    # A withdrawal may say only "we retract that figure". An authorized
+    # historical hit can locate a current revision, never supply the quote.
+    for row in scope:
+        if (
+            row.superseded_at is not None
+            and row.superseded_at <= query.as_of
+            and (query.family is None or row.action == query.family)
+        ):
+            for key in revisions.get(row.event, ()):
+                score(key, row)
 
     def priority(key: str) -> tuple:
         row = pool[key]
         return (
             row.period != query.period,
             not row.direct,
-            -len(origins[row.event, row.fact, row.role]),
+            -len(origins[row.identity]),
             -row.known_at.timestamp(),
             key,
         )
@@ -202,44 +263,78 @@ def select_passages(
     for channel in (lexical, semantic):
         seen = set()
         for key in sorted(channel, key=lambda i: (-channel[i], priority(i))):
-            row = pool[key]
-            identity = row.event, row.fact, row.role
+            identity = pool[key].identity
             if channel[key] <= 0 or identity in seen:
                 continue
             seen.add(identity)
             scores[identity] += 1 / (60 + len(seen))
             representatives[identity] = min(representatives.get(identity, key), key, key=priority)
     ranked = sorted(representatives, key=lambda i: (-scores[i], priority(representatives[i])))
-    # Search vetted opposing claims separately, even if phrased differently.
-    # Reserve a slot for the strongest challenge and a revision when available.
+    # Search linked opposition separately, even if it shares no query terms.
     anchors = [pool[representatives[i]] for i in ranked[:k]]
     events = {row.event for row in anchors}
-    ordered = [row for row in anchors[:1]]
-    for role in ("challenge", "revision"):
-        linked = [r for r in pool.values() if r.role == role and r.event in events]
-        if linked:
-            ordered.append(min(linked, key=lambda row: priority(row.key)))
-    ordered.extend(pool[representatives[i]] for i in ranked)
-    selected = {}
-    missing = []
-    for row in ordered:
-        identity = row.event, row.fact, row.role
-        if len(selected) == k:
-            break
-        if identity in selected:
-            continue
-        selected[identity] = row
-        if row.neighbor:
-            other = pool.get(row.neighbor)
-            if other and other.role == "context" and _same_release(row, other):
-                context = other.event, other.fact, other.role
-                if context in selected or len(selected) < k:
-                    selected[context] = other
-                    continue
-            missing.append(row.key)
-    return Selection(
-        tuple(_cite(r, query.as_of) for r in selected.values()),
-        len(pool),
-        len(semantic),
-        tuple(missing),
+    linked = sorted(
+        (r for r in pool.values() if r.role in ("revision", "challenge") and r.event in events),
+        key=lambda r: priority(r.key),
     )
+    return _bounded_selection(
+        pool,
+        anchors,
+        linked,
+        cutoff=query.as_of,
+        vectors=len(semantic),
+        truncated=len(ranked) > k,
+        k=k,
+        max_bytes=max_bytes,
+    )
+
+
+def _bounded_selection(
+    pool: dict[str, Evidence],
+    anchors: list[Evidence],
+    linked: list[Evidence],
+    *,
+    cutoff: datetime,
+    vectors: int,
+    truncated: bool,
+    k: int,
+    max_bytes: int | None,
+) -> Selection:
+    # Retain revisions first, then the lead hit, then other opposition.
+    required = {row.identity for row in linked}
+    revisions = [r for r in linked if r.role == "revision"]
+    challenges = [r for r in linked if r.role == "challenge"]
+    priority = [*revisions, *anchors[:1], *challenges]
+
+    # Display context beside its parent, but never spend a reserved slot
+    # on a neighbor. An equivalent fact is not the exact linked citation.
+    ordered = {}
+    neighbors = {}
+    for row in [*priority, *anchors[1:]]:
+        if row.identity in ordered:
+            continue
+        ordered[row.identity] = row
+        other = pool.get(row.neighbor) if row.neighbor else None
+        if other and other.role == "context" and _same_release(row, other):
+            ordered.setdefault(other.identity, other)
+            neighbors[row.key] = other.key
+
+    reserved = dict.fromkeys(row.identity for row in priority)
+    keep = list(reserved | ordered)[:k]
+    while True:
+        kept = set(keep)
+        passages = tuple(_cite(r, cutoff) for i, r in ordered.items() if i in kept)
+        keys = {r.key for r in passages}
+        selected = Selection(
+            passages,
+            len(pool),
+            vectors,
+            missing_context=tuple(
+                r.key for r in passages if pool[r.key].neighbor and neighbors.get(r.key) not in keys
+            ),
+            opposition_incomplete=not required <= kept,
+            truncated=truncated or len(kept) < len(ordered),
+        )
+        if max_bytes is None or len(selected.packet()) <= max_bytes:
+            return selected
+        keep.pop()

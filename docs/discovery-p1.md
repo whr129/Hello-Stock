@@ -10,9 +10,10 @@ verified P0 experience and label the missing comparison.
 **Next product decision** — Does a better evidence packet shorten a repeat
 investigation without hiding something that could change the conclusion?
 The [offline comparison](../reports/eval/discovery-cloud-run.md#matching-and-retrieval)
-found more citations with fusion and returned more passages. First test a
-withdrawal, a missing denominator and an unfamiliar supplier at equal input
-limits. Count time to a correct answer, tokens and uncited claims. Test peer
+found more citations with fusion and returned more passages. The
+[byte-limited check](#offline-packet-comparison) below tests what fits for
+three follow-ups. Next measure time to a correct answer, tokens and uncited
+claims with independent reviewers and a fixed model input budget. Test peer
 context and explanations separately so an improvement can be attributed to
 one change. Keep notifications in preview until the owner reviews misses.
 
@@ -47,6 +48,33 @@ relationship. A passage near the end of a long document beats opening boilerplat
 If $350m of orders is cited without the $710m total, retrieve both before giving
 a share. If the total is unavailable, omit the percentage. Missing vectors still
 allow exact search. Test the same query after a correction and access revocation.
+
+### Offline packet comparison
+
+The [synthetic benchmark](../tests/unit/test_discovery_retrieval.py) holds
+event groups fixed. Each query allows five whole quotations and the same
+UTF-8 byte limit per method. Sizes include compact JSON, citations, dates
+and gap flags. The question and internal search diagnostics are excluded.
+
+| Limit | Method | Withdrawal bytes | Missing total bytes | Supplier bytes | Required citations |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 768 | Text | 354 | 658 | 650 | 3/4 |
+| 768 | Vector | 354 | 658 | 404 | 4/4 |
+| 768 | Fusion | 354 | 658 | 687 | 4/4 |
+| 512 | Text | 354 | 385 | 366 | 2/4 |
+| 512 | Vector | 354 | 385 | 404 | 3/4 |
+| 512 | Fusion | 354 | 385 | 403 | 3/4 |
+
+All methods found the withdrawal through the permitted original terms. Only
+the withdrawal appeared in current results. All retained the $350m order and
+flagged the unavailable total, so no percentage is supported. At 512 bytes
+every method dropped the buyer’s denial and set `opposition_incomplete`.
+Hold the conclusion until the challenge can be reviewed. Text alone returned
+boilerplate for “production ramp” and missed the unfamiliar supplier.
+
+Reproduce with `PYTHONPATH=src .venv/bin/pytest -qs tests/unit/test_discovery_retrieval.py`.
+These hand-authored vectors and passages test retrieval only. Token use,
+answer quality, review time and cost remain unmeasured. MCP stays unchanged.
 
 ## 2. Attention gaps
 
