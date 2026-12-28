@@ -4,8 +4,11 @@
 
 This checklist starts from `0013_source_poll_health`. Verify the actual head
 before each release. The [offline checks](../tests/evaluation/discovery/README.md)
-can run now. New runtime schemas, flags, operational commands and jobs are
-planned. The [existing operating procedure](ci-cd.md#promote) governs
+can run now. Migrations 0014 through 0018 are present in the codebase.
+[Verification](../reports/eval/discovery-verification-20261228.md) used
+disposable databases. The discovery runtime remains disabled. Upgrading to
+0018 retains the coverage view grants. An isolated downgrade from 0018
+requires reapplying them. The [existing operating procedure](ci-cd.md#promote) governs
 production. No migration is authorized by checking off a design task.
 
 ## Isolate the change

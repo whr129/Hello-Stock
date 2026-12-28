@@ -2,9 +2,10 @@
 
 **Scope** — [PR #50](https://github.com/whr129/Hello-Stock/pull/50) at `3e484b7`,
 all five product documents and the owner decisions recorded below. Baseline
-application `bac3aee`, schema `0013_source_poll_health`. This revision adds
-[offline evaluation tools](../tests/evaluation/discovery/README.md) and five
-skill definitions. The V2 runtime is unchanged. Discovery, live trials, paid
+application `bac3aee`, schema `0013_source_poll_health`. The [current offline implementation](../reports/eval/discovery-verification-20261228.md)
+includes the restricted reader, five report skills, dated archive replay,
+recorded proposals and votes, diagnostic matching and the trial scorecard.
+See [reproduction steps](../tests/evaluation/discovery/README.md). The V2 runtime is unchanged. Discovery, live trials, paid
 calls and new deliveries remain disabled.
 
 **Recommendation** — Add one discovery workflow inside the current Python application.
