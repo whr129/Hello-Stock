@@ -106,37 +106,37 @@ def _coverage(
             SELECT roster FROM discovery_read_coverage
             WHERE roster_generation<=:g AND effective<=:at AND registered_at<=:at
             ORDER BY roster_generation DESC LIMIT 1
-        ), covered AS (
-            SELECT issuer,status,industry,
-                range_agg(tstzrange(
-                    greatest(start_at,effective,registered_at,source_start),end_at
-                )) FILTER (
-                    WHERE generation<=:g AND end_at<=:at AND permitted AND complete
-                      AND end_at>greatest(effective,registered_at,source_start)
-                ) AS intervals,
-                range_agg(tstzrange(start_at,end_at)) FILTER (
-                    WHERE generation<=:g AND end_at<=:at AND NOT complete
-                ) AS gaps,
-                bool_or(permitted) AS permitted
+        ), periods AS (
+            SELECT issuer,status,industry,policy,source_start,permitted,complete,
+                CASE WHEN generation<=:g AND end_at<=:at
+                     AND end_at>greatest(effective,registered_at,source_start)
+                     THEN tstzrange(greatest(start_at,effective,registered_at,source_start),end_at)
+                END AS span
             FROM discovery_read_coverage JOIN roster_at USING (roster)
-            GROUP BY issuer,status,industry,policy
+        ), covered AS (
+            SELECT issuer,status,industry,source_start,
+                range_agg(span) FILTER (WHERE permitted AND complete) AS intervals,
+                range_agg(span) FILTER (WHERE NOT complete) AS gaps,
+                bool_or(permitted) AS permitted
+            FROM periods GROUP BY issuer,status,industry,policy,source_start
         ), by_source AS (
-        SELECT issuer,status,industry,intervals && tstzrange(:start,:end) AS polled,
-          intervals @> tstzrange(:start,:end) AS covered_period,
-          NOT coalesce(permitted,false) OR
-          (gaps && tstzrange(:start,:end) AND NOT coalesce(
-              intervals @> (gaps * tstzmultirange(tstzrange(:start,:end))),false
-          )) AS unavailable,
-          intervals @> tstzrange(:prior,:at) AS comparable,
-          intervals @> tstzrange(:quarter,:at) AS quarter
-        FROM covered
+            SELECT issuer,status,industry,source_start<:end AS expected,source_start<:at AS active,
+                intervals && tstzrange(:start,:end) AS polled,
+                intervals @> tstzrange(:start,:end) AS covered_period,
+                NOT coalesce(permitted,false) OR
+                (gaps && tstzrange(:start,:end) AND NOT coalesce(
+                    intervals @> (gaps * tstzmultirange(tstzrange(:start,:end))),false
+                )) AS unavailable,
+                intervals @> tstzrange(:prior,:at) AS comparable,
+                intervals @> tstzrange(:quarter,:at) AS quarter
+            FROM covered
         )
         SELECT issuer,status,industry,
-               bool_and(coalesce(polled,false)) AS polled,
-               bool_and(coalesce(covered_period,false)) AS covered_period,
-               bool_or(coalesce(unavailable,false)) AS unavailable,
-               bool_and(coalesce(comparable,false)) AS comparable,
-               bool_and(coalesce(quarter,false)) AS quarter
+               bool_and(coalesce(polled,false)) FILTER (WHERE expected) AS polled,
+               bool_and(coalesce(covered_period,false)) FILTER (WHERE expected) AS covered_period,
+               bool_or(coalesce(unavailable,false)) FILTER (WHERE expected) AS unavailable,
+               bool_and(coalesce(comparable,false)) FILTER (WHERE active) AS comparable,
+               bool_and(coalesce(quarter,false)) FILTER (WHERE active) AS quarter
         FROM by_source GROUP BY issuer,status,industry
     """),
         dict(

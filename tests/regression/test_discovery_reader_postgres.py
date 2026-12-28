@@ -496,7 +496,8 @@ async def test_partial_period_keeps_second_page_of_corrections_without_ranking(c
     assert report.calls[0]["pin"] == report.calls[1]["pin"]
 
 
-def test_poll_success_cannot_cover_another_source_for_the_same_issuer(conn):
+@pytest.mark.parametrize("release_start", [3, 8])
+def test_poll_success_cannot_cover_another_source_for_the_same_issuer(conn, release_start):
     from test_discovery_walkthrough_postgres import PACK
 
     from news_agent.discovery.coverage import Policy, Roster
@@ -510,7 +511,7 @@ def test_poll_success_cannot_cover_another_source_for_the_same_issuer(conn):
             host=source + ".invalid",
             path="/news/",
             rights_ref="fixture-only",
-            valid_from=day(3),
+            valid_from=day(release_start if source == "releases" else 3),
             expires=day(3).replace(year=2099),
             uses={"fetch", "store", "index", "quote"},
             quote_limit=100,
@@ -528,8 +529,11 @@ def test_poll_success_cannot_cover_another_source_for_the_same_issuer(conn):
         day(3),
     )
     get = reader(conn)
-    args = dict(start=day(5), end=day(11))
-    capture(conn, "filings", [], start=day(1), now=day(12))
+    args = dict(start=day(max(5, release_start)), end=day(11))
+    gen, _ = capture(conn, "filings", [], start=day(1), now=day(7))
+    if release_start == 8:
+        assert get("get_events", start=day(5), end=day(7), as_of=day(7))["status"] == "ok"
+    capture(conn, "filings", [], start=day(7), now=day(12), expected=gen)
     absent = get("get_events", **args)
     assert absent["status"] == "partial" and absent["coverage"]["covered_period"] == 0
     gen, _ = capture(conn, "releases", [], start=day(5), now=day(12), complete=False)
@@ -538,3 +542,7 @@ def test_poll_success_cannot_cover_another_source_for_the_same_issuer(conn):
     capture(conn, "releases", [], start=day(5), now=day(13), expected=gen)
     assert get("get_events", **args)["status"] == "ok"
     assert get("get_events", **args, read_pin=failed["read_pin"])["status"] == "partial"
+    if release_start == 8:
+        mid = get("get_events", start=day(7), end=day(9))
+        assert mid["coverage"]["outages"] == 0 and mid["coverage"]["checked"] == 1
+        assert mid["status"] == "partial"  # The source mix changed during this window.
