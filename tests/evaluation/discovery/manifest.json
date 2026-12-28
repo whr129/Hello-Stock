@@ -1,0 +1,6 @@
+{
+  "benchmark": "discovery-v1",
+  "system": "adversarial-fixtures",
+  "split": "synthetic",
+  "labels_sha256": "f5fe0c40da2888fbb3602492404f54abdba8aa5d9174f546f1ccde04450c9024"
+}

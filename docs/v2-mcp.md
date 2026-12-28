@@ -53,28 +53,15 @@ marked stale. Baseline absence remains an explicit independent gap.
 
 ## Planned evidence search
 
-**Design only.** Keep `get_event_evidence(run_id, event_id, revision)` for
-a claim already sent in a report. Add `search_evidence` for a new question
-about a company or topic before a research run has been published.
+The [discovery catalog](discovery-mcp.md#p0-research-tasks) defines
+`search_evidence` for topic search and exact citation lookup. It reads
+authorized revisions at a fixed cutoff, including before the first report.
+Keep `get_event_evidence(run_id, event_id, revision)` for existing V2 replies.
+Never replace a missing exact citation with a fresh search.
 
-| Contract | Proposed behavior |
-| --- | --- |
-| Input | Require a ticker or text query. Accept a bounded date range, a page size up to 20 and a continuation cursor. |
-| Selection | Start with verified public issuer and macro releases. Match the issuer at observation time. Exclude discovery leads, private or disabled sources, recovered dates and historical imports. |
-| Ordering | Pin the first request's UTC cutoff and last evidence ID in the cursor. Order by observation time and ID, newest first. Collapse copies and label corrections and withdrawals. |
-| Output | Return the event ID, revision, evidence ID, title, bounded excerpt, publisher, original URL when available, published and observed times, coverage gaps and next cursor. Treat all text as untrusted. |
-| Access | Grant the reader only a reviewed view of allowed fields. Recheck access on every page and exact lookup. Never expose raw articles, private chat or model inputs. |
-
-Implement the public database view first, then share one read function across MCP,
-the CLI and Telegram fallback. Keep the bot's message-to-evidence mapping private.
-A reply must resolve the original revision or say it is unavailable. A fresh
-search may show a newer revision separately. No web requests, prices, model calls
-or writes on either path.
-
-Before release, test a non-pilot issuer, duplicate stories, a correction between
-pages, revoked access, a missing reference and identical results through MCP and
-the local fallback. Keep the five current tools until historical comparisons
-and reply references work independently of scheduled snapshots.
+Keep both catalogs on separate routes during [migration](discovery-migration.md#retire-snapshot-dependencies).
+The grants below apply to V2. Discovery needs its own restricted views and
+must pass access, pagination and correction checks before exposure.
 
 ## Database role
 

@@ -1,5 +1,9 @@
 # Tests and evaluation
 
+For discovery, use the [component benchmarks](../docs/discovery-evaluation.md)
+and [offline scoring guide](evaluation/discovery/README.md). No API key or
+database is needed to score recorded cases.
+
 - `unit/`: isolated helpers, contracts, provider adapters, and evaluator judging logic.
 - `regression/`: routing, workflow wiring, safety boundaries, reporting, and previously
   corrected failure cases. External services use fakes; these are not live integration tests.

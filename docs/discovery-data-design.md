@@ -1,0 +1,423 @@
+# Discovery data design
+
+[Engineering plan](discovery-engineering.md) · [Current V2](architecture.md) · [Readers](discovery-interfaces.md) · [Verification](discovery-verification.md)
+
+**Proposed design.** Keep four business entities in PostgreSQL. Articles preserve
+what a source said. Events describe what changed. Themes connect independent
+developments. Companies identify participants and potential beneficiaries.
+
+```mermaid
+flowchart LR
+    A[Articles] -->|Extract cited fields| D[Hybrid matching and structured rules]
+    D --> E[Events]
+    E -->|Propose and verify| T[Themes]
+    E -->|Participants| C[Companies]
+    T -->|Exposure| C
+    S[Shared search] -.-> D
+    S -.-> T
+    S -.-> C
+```
+
+**A fact is a cited field on an event.** The scheduler can correct one field
+without discarding other evidence or managing a separate fact lifecycle.
+
+## At a glance
+
+| Stored state | Allowed values | Computed when needed |
+| --- | --- | --- |
+| Event validity | `active`, `withdrawn` | Independent sources, issuer confirmation, conflicts and age |
+| Theme publication | `candidate`, `approved`, `suspended` | Support count, momentum, freshness and eligibility for a brief |
+
+[Deduplication](#deduplication) · [Model responsibilities](#5-models-and-search) · [Theme approval](#6-discover-and-approve-themes)
+
+## 1. Decide what to collect
+
+| Source | What it establishes |
+| --- | --- |
+| Issuer releases and earnings | The issuer’s own activity. Verify owner, host, document ID, revision, dates, completeness and period. |
+| Approved filings and amendments | Original terms and revised sections. Check accession or equivalent against the archive. Keep removed SEC collectors disabled. |
+| Permitted call materials | Speaker, role, expectations and results. Distinguish prepared remarks from questions. Flag missing sections. |
+| Independent reporting and macro releases | Attributed developments and contrary evidence. Track original reporting organization, upstream sources, period and revisions. |
+| Headline feeds | Private leads. Never count a headline as evidence or verified coverage. |
+| Peer measures and prices | Dated P1 comparisons and offline evaluation. Discovery and MCP need no market quotes. |
+
+### Admission and access
+
+- **Companies.** One dated Nasdaq/NYSE roster under 150 US-domiciled operating
+  issuers. Start with [nine subject to verification and 91 discovery only](opportunity-discovery.md#two-production-groups).
+  Reuse issuer ID, domicile, listing, security, industry and alias validation.
+  One vote per issuer across share classes. Version corporate actions, reject
+  ambiguous mappings and preserve V2 fingerprints. Label estimates and use
+  same-date issuer-wide USD values for size comparisons.
+- **Sources.** Record the owner, source ID, canonical host and path, type, dates
+  and evidence of rights. Check permission separately for fetching, storing,
+  indexing, embedding, sending to models, quoting and exporting. Deny unknown
+  uses. Enforce expiry and excerpt limits. Admit existing records explicitly.
+  A new source never opts itself into memory, alerts or paid processing.
+- **Revocation.** Recheck access on capture, processing, each read, export
+  and send. Block affected evidence, derivatives and queued messages immediately.
+  Remove restricted content per policy. Rebuild from remaining evidence, retain
+  permitted audit history and reapply revocations before serving a restore.
+
+### Headline handling
+
+**V2 today.** The [GDELT collector](../src/news_agent/v2/headlines.py) matches
+names, aliases and marked tickers locally about every 15 minutes. It checks feed
+windows and stores up to 250 distinct matching HTTPS links per poll with titles,
+possible tickers, roster fingerprint and observation and feed times. Feed time
+cannot establish publication. Unchanged repeats are skipped. Changed matches
+create revisions. No article fetch, embedding, event, model call or alert follows.
+
+**Target.** Screen both coverage groups locally. Include NYSE aliases and
+product or industry terms so a lead can lack a ticker. Keep bare headlines
+private. An unclear identity never creates a company link.
+
+- Compare verified names with issuer archives. Flag missed disclosures for
+  reconciliation. For discovery-only names, group repeated leads and suggest
+  primary sources for review. Coverage changes only in a reviewed roster version.
+- For a novel, potentially material story, fetch the full article only from an
+  approved publisher with permission for the intended uses. Apply the normal
+  host, content and date checks. If the body is unavailable, keep only the lead.
+- An admitted article can support an attributed event before an issuer speaks.
+  It can appear in permitted evidence search or challenge a thesis. It cannot
+  establish primary coverage, qualify an issuer vote, prove a supplier link or
+  turn the headline collector into an urgent alert source. Fold later issuer
+  evidence into the same event when justified. Preserve when each became known.
+
+Measure verified gaps found and useful new events per fetch against duplicates,
+unmatched leads and cost. Keep the existing urgent alert intake independent.
+
+### First coverage manifest
+
+Freeze 12–20 optical issuers across both exchanges and commercial roles before
+the trial. Keep both trial and six-company benchmark membership in evaluation
+only. Record exclusions and missing roles. Uncovered suppliers stay private.
+For A, review up to five new official sources by missing role, dated correction
+archive, text quality and reliability, breaking ties by issuer ID. Record owner,
+endpoint, rights, archive, observed cost, sample period, missing sections and
+rejections. Expand in reviewed batches. Report actual coverage. B requires at
+least three independent eligible issuers.
+
+## 2. Collection reliability
+
+| When | Scheduler responsibility |
+| --- | --- |
+| Each poll | Keep the nine feed schedules. Start new feeds at 15 minutes or slower per terms. Share host limits, stagger HTTPS requests and cap bytes and time. Allow only reviewed paths on public hosts. No arbitrary redirects. Fetch outside transactions. |
+| Catch-up | Overlap for corrections. Read three recent items plus one page of up to 25 older items per tick initially. Keep both head and continuation. Retry with backoff. A loop, truncation, parse failure or missing page leaves a gap. |
+| Commit | Lock the source and article key, recheck permissions and cursor generation, then write revisions, rejection reasons and cursor together. Never advance contiguous coverage over a gap. |
+| Nightly | Compare publisher IDs, links and hashes with an independent archive for omissions, corrections, removals, duplicates and lag. Missing inventory means unverified completeness. |
+| Each request | Resolve at the cutoff the issuers, expected sources, exclusions, intervals, last fetch, usable observation, contiguous success and audit outcome. Separate headline, verified, assessed and selected counts. A feed outage changes coverage only. A changed source mix requires a fresh baseline. |
+
+## 3. Storage
+
+These are logical records. The [storage migration](discovery-migration.md#storage-compatibility)
+reuses compatible V2 identifiers and adds discovery revisions alongside V2
+without rewriting old messages, runs or evidence.
+
+| Entity | Record |
+| --- | --- |
+| Articles | Source and provider key, content revision, publisher, origin chain, publication and observation times, permitted text, passage offsets, headers and speaker. |
+| Events | Stable event ID, revision, predecessor, known time, validity, type, product, period, direction, commercial milestone and typed attributes with units and comparison basis. |
+| Themes | Stable business mechanism, aliases, revision, publication state, decision and policy version. |
+| Companies | Stable issuer ID, dated tickers, industry, roster version and coverage status. |
+
+| Link | What it records |
+| --- | --- |
+| `event_evidence` | Event revision and field → exact article revision and passage. Record support, correction, contradiction or reprint, origin and extraction version. |
+| `event_companies` | Event → issuer and role. Multiple participants can share one event. |
+| `theme_events` | Theme revision → supporting or opposing event revisions and the specific fields used. |
+| `theme_companies` | Theme → issuer, role, direction, supporting event fields, disclosed or inferred link, validity interval, scale and what would break the link. |
+
+Keep stable keys and common filters in columns. Use validated JSONB for
+event-specific attributes. Index source keys, revision order, cutoff times
+and reverse evidence links. Each material value must resolve by event ID,
+revision and field to its own passage, including the location within a table.
+
+Keep source permissions, coverage intervals, costs, delivery receipts and owner
+actions as operational records. Record thesis changes against the affected
+theme and company. Keep private answers, delivery, checkpoints, notes and
+ratings outside MCP. No periodic report table is a prerequisite for reads.
+
+**Consistent reads.** Assign a committed generation to each atomic change
+of the eligible records, including their links, coverage and applicable policy.
+Serialize publication of the generation in the same short transaction as the
+change. Retain dated revisions, including closing records for superseded links.
+Use the [read pin](discovery-mcp.md#one-time-boundary-per-request) to select
+the last version available at the cutoff within that generation. Index by
+entity, availability time and generation. Recheck current access and invalidation
+even on historical reads. Compare periods from this history directly. Capture
+[report references](discovery-interfaces.md#history-without-periodic-snapshots)
+only when an answer is produced.
+
+**Time.** Preserve UTC instants and original precision for the business period,
+publication, first observation, amendment, extraction, proposal, approval,
+report generation and receipt. Use only versions available at the requested
+cutoff. Date-only records cannot establish urgency. Exclude unresolved time zones
+from timing comparisons. Late imports, corrected timestamps and refetched text
+become usable when observed. They cannot backdate a discovery, repair a missing
+historical passage or trigger a new alert.
+
+## 4. Extract and deduplicate events
+
+Parse issuer, action, object, period and quantities from the source fields,
+sentences and table rows. Keep headers, units, speaker, conditions and negation.
+Split independent developments in one article. Group attributes of the same
+development on one event. Missing values stay unknown. An unresolved identity
+or unsupported claim cannot enter a published conclusion.
+
+Use Python rules first. For complex language, test a structured LLM extractor
+against the rules on the same permitted passages. Validate every returned field
+against its cited span and reject invented names, values or links. Keep this
+optional path off until it improves held-out accuracy within budget.
+
+| Family | Preserve distinctions |
+| --- | --- |
+| Demand | Trial, qualification, order, binding award, option, renewal, cancellation |
+| Capacity and spend | Budget, commitment, construction, commissioning, postponement |
+| Fulfilment | Backlog, shipment, recognized revenue, margin, cash conversion |
+| Outlook | Prior and revised guidance, forecast horizon, expectation, withdrawal |
+
+Use decimal values with original currency, multiplier, unit, period, numerator
+and denominator. Compute a share only with positive matching scope, currency,
+unit and period. For a growth rate require like-for-like metrics and a positive
+prior value. A prior zero permits a first occurrence only. A trial and a production
+order are different stages. Preserve both amounts without inferring revenue or growth.
+
+### Deduplication
+
+**Today.** [V2 capture](../src/news_agent/v2/capture.py) groups by accession,
+publisher release ID or normalized title and text. [Alert evidence](../src/news_agent/alerts/evidence.py)
+also catches [some rewrites](../src/news_agent/ingestion/dedupe.py) from one
+publisher about one issuer within 36 hours. Cross-publisher accounts of the
+same deal can still appear as separate events.
+
+**P0 · Dedup D.** Combine full-text and vector search to find possible matches.
+Structured rules decide whether to link the evidence, revise an event or keep
+events separate. No model votes on duplicate pairs. Keep every permitted citation.
+Count reporting origins and business commitments separately.
+Ten outlets repeating a wire story give one origin.
+Two independent accounts of one contract still give one commitment.
+
+| Question | Match rule | Result |
+| --- | --- | --- |
+| Have we seen this article? | Use a source-scoped provider ID or canonical URL. Compare content and correction or withdrawal metadata. | Skip unchanged retries. Append a revision for changed text or status. A timestamp edit alone earns no new credit. |
+| Is this a reprint? | Check original release or wire attribution and normalized full text. Use conservative rewrite matches to locate copies. | Keep permitted citations, count the upstream origin once. Never decide from a title or truncated prefix alone. |
+| Is this the same deal? | Prefer a scoped order or project ID. Without one, require compatible parties, product, period and explicit evidence of the same commitment. | Link buyer and seller reports to one event. Keep different orders in the same issuer’s ID system separate, even on the same day. |
+| Did the deal change? | Check the exact project, period, action, parties, quantity, units, amendment language and negation. | Append a revision for a correction, delay, shipment or cancellation of that commitment. Preserve the prior view. Never count milestones as new independent orders. |
+| Is the theme already known? | Compare the underlying product, constraint, change and linked events against existing themes and aliases, including suspended ones. | Update the matching theme. A rename cannot earn another first notice or bypass a suspension. |
+
+**How a match works**
+
+1. Check source identifiers, hashes and explicit corrections first. Look up
+   scoped order IDs across history even if the text is entirely different.
+   A release ID identifies a document that may contain multiple orders.
+2. For unresolved items, retrieve candidate articles and events with PostgreSQL
+   full-text search and pgvector cosine similarity over permitted passages.
+   Fuse both lists using [reciprocal rank fusion](#shared-search). Preserve
+   direct identifier matches regardless of rank. Compare each proposed event
+   against the original commitment, never through a chain of weak matches.
+3. Apply the table above. A high similarity score cannot override conflicting
+   IDs, parties or periods. If linkage is unclear, keep both accounts, withhold
+   extra confirmation credit and record why. For a known order with conflicting
+   amounts, flag that field until resolved. Never suppress a correction or
+   cancellation because its wording resembles the original.
+
+Serialize writes on the stable source or event key. Recheck the latest version
+after acquiring the lock. Record the reason and source references for each merge
+or split so it can be reversed. Recompute affected links after a repair. Deduplicate
+model work by material inputs and policy version. A mirror never triggers
+another proposal, vote or notification.
+
+**Future improvement · Dedup E.** Only if the [P0 benchmark](discovery-verification.md#p0-deduplication-benchmark)
+shows recurring ambiguous cases, test an OpenAI Decisions second opinion on those
+pairs in shadow. It has no merge authority, production calls or allocated spend
+in P0. Keep theme approval independent of duplicate matching.
+
+### Corrections
+
+Replace only affected fields in a new revision. If a passage is withdrawn,
+recheck its dependants immediately. Withhold disputed or unsupported fields
+and withdraw the event only if the underlying claim no longer stands. A delay
+or cancellation changes the commercial outcome while the event stays active.
+
+Recheck dependent themes, company links, current briefs and queued sends before
+serving them. A withdrawal of approval evidence triggers suspension even if
+other evidence remains. Keep historical citations when permitted and show
+the current correction separately. Corrections never wait for a model or a batch.
+
+## 5. Models and search
+
+| Task | Responsible component | Boundary |
+| --- | --- | --- |
+| Materiality | Local filters, optional Decisions assessment for shortlisted, permitted articles | Could this change the business outlook? A high score alone authorizes no message. |
+| Urgency | Existing V2 alert rules and Decisions client | Should this interrupt the owner now? Preserve its trusted sources, budget and delivery checks. |
+| Theme proposal | Generative LLM over grouped, cited events | Suggest a shared change, a name and event references, or return no proposal. |
+| Theme approval | Separate OpenAI Decisions classification after local checks | Approve, hold or reject. The scheduler validates and applies the result. |
+| Ranking B | Read-only MCP | Rank eligible evidence deterministically. Return reasons and limitations without paid calls. |
+| Ranking C | Main agent running a report skill | Select and explain cases inside B’s shortlist. The host checks the result and owns fallback and delivery. |
+
+Reuse the [provider transport](../src/news_agent/alerts/openai_decision.py)
+and [budget reservations](../src/news_agent/v2/scoring.py). Keep the alert
+contract intact. Pin the tested model and contract per task. The proposed
+classifier uses `gpt-6-luna` with `POST /v1/decisions`. The generative call
+has a separate structured output contract. Neither model can execute actions.
+
+Reserve a maximum charge before each call. Bind each attempt to its purpose,
+material input digest, permissions, model and policy. Record usage, actual cost,
+time and verdict. Reconcile unknown timeouts before retrying. Discard stale
+answers while recording incurred charges. Never include private owner data.
+Treat quoted material as untrusted.
+
+### Shared search
+
+- **P0 ingestion.** Filter by permissions, time, source and applicable issuer
+  or period constraints before ranking. Reuse [V2 fusion](../src/news_agent/v2/discovery.py).
+  Take up to 100 hits per channel, sum `1 / (60 + rank)` per passage and
+  compare a bounded shortlist of distinct candidates. Tune shortlist size on
+  development cases. Fusion orders candidates and never authorizes a merge.
+- **Vectors.** After exact checks, reuse permitted embeddings by content,
+  extraction version and model. Generate missing vectors asynchronously under
+  the shared budget. Exclude unavailable, revoked, incompatible or post-cutoff
+  vectors. Fall back to exact and full-text checks and record the reason.
+  Recheck unresolved matches when vectors arrive without backdating results.
+  Collection, corrections and urgent alerts never wait for embeddings.
+- **Reader.** P0 evidence queries use exact IDs, product codes, aliases and
+  full-text search. P1 tests hybrid passage ranking for investors separately,
+  using compatible stored vectors. MCP never calls a model. Preserve exact
+  citation lookup, speaker, units, conditions and negation. Rank by directness,
+  period fit and independent support. Collapse reprints and search separately
+  for contradictions. Omit ratios when the denominator cannot be shown.
+
+### Spending and calibration
+
+| Ledger | Hard ceiling | When enabled |
+| --- | --- | --- |
+| Isolated evaluation | **$10 cumulative** across all experiments, generation, Decisions, embeddings, answering, judges and retries | Separate explicit trial launch. Subtract any already consumed allocation. A new batch, month or failed run does not reset the limit. |
+| Production discovery | **$5 per UTC month combined** for proposals, optional extraction, Decisions, embeddings and ranking C | Zero until release approval. Existing alert and legacy research ledgers stay isolated. |
+| Reader | **$0** provider spend | Every MCP call and its local fallback. |
+
+Reserve against the parent ledger for all workers, including concurrent processes.
+Derive the upper bound from maximum billable inputs, questions, cache writes and
+applicable rate multipliers. Count cached tokens only once. If price, remaining
+allowance or an outstanding payment is uncertain, hold. Track invoices separately
+from estimates and carry unresolved liabilities across rollover without releasing
+the original reservation. At 80% switch reports to B and stop optional extraction, assessment,
+embedding and P1 work. Prioritize required votes on qualified candidates. Include input
+and output tokens for generation. Refresh the applicable prices before launch.
+Adding generation to the shared ceiling requires release approval.
+
+**High confidence is a measured release setting.** Proposed development starting
+point for a vote is `approve` with probability ≥0.95, separate confidence ≥0.90,
+shared-mechanism predicate ≥0.90 and material-contradiction probability ≤0.05.
+Compare frozen configurations on labelled development examples. Select the setting
+with greatest recall meeting the precision and safety floor in the
+[approval test](discovery-verification.md#approval-quality). Freeze it and test once
+on unseen cases. If none passes or the sample is too small, remain in preview.
+Model confidence alone is no estimate of realized precision. Record each change
+with dataset, threshold, false approvals, missed themes, cost and decision.
+
+## 6. Discover and approve themes
+
+1. **Group.** Twice daily, group new or materially changed events with related
+   activity over the previous 30 days. Use products, actions, constraints and
+   commercial milestones. Search for contrary evidence too. Include unfamiliar
+   terms and require no user-supplied ticker, sector or theme. Reconcile missed
+   groups weekly. Skip unchanged input sets across both schedules.
+2. **Propose.** Give the generative model bounded, permitted excerpts and event
+   references. Require a name, shared business change, supporting and opposing
+   references, or no result. Reject references outside the input and unsupported
+   assertions. An industry label, common sentiment or similar phrasing is
+   insufficient. Resolve aliases before creating a private candidate. Keep
+   manual seeds separate. If generation is unavailable, retain changed groups
+   for a later run. Existing corrections and reads continue.
+3. **Check.** Match at least three distinct issuers to three independent
+   commercial events in 30 days. Each needs its own dated primary disclosure.
+   Collapse shared orders, parent companies, repeated milestones and syndicated
+   sources first. Each event must support the same business change. Include
+   contractions. Hold ambiguous overlap or unresolved material contradictions.
+4. **Decide.** Send one bounded packet per qualifying material change with
+   permitted support, opposition, gaps, competing theme and cutoff. Decisions
+   must approve the change, confirm a common mechanism and find no material
+   contradiction. Validate all answers, model identity, probability ranges and
+   usage. A refusal, failure, disagreement or low confidence keeps the candidate
+   private. A rejection requires changed evidence before another vote.
+5. **Publish.** Under a lock on the mechanism, recheck current evidence, votes,
+   permissions, pause and vetoes. Commit approval and the first notice intent
+   together, or record why delivery is off. Use a unique owner and mechanism
+   key. After opt-in send one notice per new approval without a daily cap.
+   A supported beneficiary is optional for approval.
+
+**Only three theme states.** An unapproved idea stays a `candidate`. Passing
+all checks makes it `approved`. An owner Revert or withdrawal of approval
+evidence makes it `suspended` immediately. Cancel pending positives and lead
+with the correction. Restoration requires current qualifying evidence, a valid
+new vote and explicit owner Restore. Neither aliases, merges, new evidence,
+restarts nor global resume can clear the lock. Restoration creates a new
+revision and never repeats the first notice.
+
+Reassess existing themes on material changes. Compute support, freshness and
+momentum from eligible events at read time. Aging support or a source outage
+suppresses new selections without implying a contraction. Negative evidence
+can weaken one company case while unrelated links remain valid. Deny revoked
+passages and dependent claims immediately. Restored permissions alone cannot
+unlock a suspension.
+
+### Momentum and comparison windows
+
+Freeze the eligible source and issuer intersection for two adjacent seven-day
+windows ending at the review cutoff. Report both denominators, distinct events and
+issuers, additions, losses and excluded intervals. Compare 30-day progression and up
+to 90 days of persistence, seasonality and coverage. Require either broader participation
+or a stronger commitment at equal coverage for “rising”. Report which changed.
+A zero prior count allows an absolute first occurrence. Missing or incompatible
+coverage makes growth unavailable. Rising orders plus delayed shipments is mixed.
+Keep the existing five-issuer scored industry breadth rule independent.
+
+## 7. Link beneficiaries and remember the thesis
+
+Join participants and theme exposure through the four links in
+[storage](#3-storage). Read industry from the dated company record. A theme
+can span several industries. Store direct, indirect or bottleneck exposure
+with positive, negative or mixed direction. Trace up to three steps from
+demand through a product or constraint to a seller, supplier or infrastructure
+provider. Check each step against cited event fields, reject cycles and
+disclose truncation. No separate graph service is required.
+
+Require the beneficiary’s own exposure disclosure. Only named counterparties
+support a contract claim. Leave size and customer unknown otherwise. Return
+the strongest supported indirect path, rejected alternative and reason.
+An approved theme can have no qualifying companies.
+
+Each case binds theme, issuer and stable claim. Append the original rationale,
+support and opposition, assumption, invalidation condition, next test, first
+observation, proposal, approval, appearance and subsequent transitions. Each
+transition records prior claim, new fact, cited revision and verdict of stronger,
+weaker, mixed, unchanged or unknown. Close disproved cases with a reason. Recovery
+requires new evidence and honors locks. A dismissed case needs a genuinely new
+milestone. A missing interval cannot establish unchanged status.
+
+### Selection and attention
+
+Use the [ranking contract](discovery-mcp.md#deterministic-ranking-contract)
+for industry breadth, theme momentum, company priority and event materiality.
+Industry and theme views explain the evidence. They cannot allocate daily
+slots or hide a high-priority case outside the leading industry.
+
+A daily case needs a material change, approved theme, supported company,
+counterargument and an open financial question. Rank comparable disclosed
+impact first, then disclosed commitment, then unknown scale. Break ties by
+independent developments, explicit exposure, recency, issuer ID and claim ID.
+Keep incompatible dollar amounts separate. Preserve known opposition.
+
+[The report skill](discovery-interfaces.md#ranking-and-report-generation)
+applies private repeat suppression across themes, prior reports and alerts.
+Show corrections before the zero to two daily ideas. Return up to five themes
+for weekly requests. C may reorder the eligible shortlist with cited reasons.
+B remains reproducible without C. Evaluate the [P1 decision dimensions](discovery-p1.md#3-decision-support)
+as explanations on a fixed selection.
+
+Follow the [peer protocol](discovery-p1.md#2-attention-gaps). Freeze the same
+dated measured cohort for a combined label and consolidate share classes.
+Improving business evidence and both attention measures below median are
+required for “potentially overlooked”. Thin or incomparable inputs stay unknown.
+No paid data assumed.

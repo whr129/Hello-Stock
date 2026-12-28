@@ -1,5 +1,9 @@
 # V2 Telegram cutover
 
+This page covers the existing bot. See [dynamic reports](discovery-interfaces.md)
+for the proposed skill flow and [cutover](discovery-migration.md#retire-snapshot-dependencies)
+for preserving replies to earlier reports.
+
 Hello Stock supports one private Telegram user. Set `TELEGRAM_OWNER_USER_ID`
 to your positive user ID. The sender and private chat must match that ID, including
 for V2 reads and feedback. Groups are excluded. Configure delivery separately.

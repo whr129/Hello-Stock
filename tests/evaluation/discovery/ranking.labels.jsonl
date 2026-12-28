@@ -1,0 +1,6 @@
+{"id":"daily-useful-reorder","kind":"daily","data":{"block_id":"synthetic-week-1","eligible":{"a":false,"b":true,"c":true,"missed":true},"expected_corrections":["withdrawn"]}}
+{"id":"daily-fallback","kind":"daily","data":{"block_id":"synthetic-week-1","eligible":{"a":false,"b":true},"expected_corrections":[]}}
+{"id":"daily-quiet","kind":"daily","data":{"block_id":"synthetic-week-2","eligible":{},"expected_corrections":[]}}
+{"id":"daily-duplicate-output","kind":"daily","data":{"block_id":"synthetic-week-2","eligible":{"a":true,"b":true},"expected_corrections":[]}}
+{"id":"weekly-selection","kind":"weekly","data":{"block_id":"synthetic-month-1","eligible":{"t1":true,"t2":false,"t3":true,"t4":false,"t5":true,"t6":true},"expected_corrections":["old-theme"]}}
+{"id":"weekly-failure","kind":"weekly","data":{"block_id":"synthetic-month-2","eligible":{"t1":true},"expected_corrections":[]}}

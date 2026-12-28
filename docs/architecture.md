@@ -1,5 +1,10 @@
 # Hello Stock architecture
 
+This page describes the existing V2 application. The [discovery engineering
+plan](discovery-engineering.md) and [migration checklist](discovery-migration.md)
+describe the next release path. Dynamic reports, automatic approvals and
+new notification rules are planned changes. V2 remains the runtime described here.
+
 [Migration and operating status](v2-migration-report.md) · [Evaluation protocol](v2-benchmark.md) ·
 [Data infrastructure review](../reports/eval/data-infrastructure-20261225.md)
 · [Collection reliability and next experiments](collection-reliability.md)
@@ -40,6 +45,20 @@ flowchart TD
 | [Telegram](v2-telegram.md) | Deliver urgent alerts, summarize daily changes when enabled and answer private follow-ups. | Replies use the saved evidence version. General chat and admin commands stay separate. |
 | [Evaluation](v2-replay.md) | Compare prior rankings with later market outcomes. | Price sampling is opt-in. Replay cannot send alerts or tune live policy. |
 
+## From V2 to dynamic reports
+
+The [V2 daily renderer](../src/news_agent/scheduler/reports.py) reads completed
+runs directly. It bypasses MCP. Its delivery switch is independent of capture.
+The [target architecture](discovery-engineering.md#target-architecture) moves
+scheduled and requested research to the same [five skills](discovery-interfaces.md#skill-catalog)
+and [seven MCP tools](discovery-mcp.md). Ranking B works without model calls.
+Ranking C can select from B’s shortlist after evaluation. Both read versioned
+evidence at a fixed cutoff even if there has never been a report.
+
+Preserve old reply references and separate scoring from projection publication
+before [retiring scheduled snapshots](discovery-migration.md#retire-snapshot-dependencies).
+The independent alert path stays in place.
+
 ## Fast market alerts
 
 Group reports about **one event**, never the whole ticker or industry. Syndicated
@@ -78,10 +97,8 @@ memory and shared tables remain supported independently.
 - Use the 100-company discovery pool to identify missing direct feeds in a future
   review. Keep current matches as leads only. Validate ownership, timestamps,
   text quality and duplicates before adding a publisher.
-- [Plan a public evidence search](v2-mcp.md#planned-evidence-search) over the latest
-  eligible revisions. Keep exact references for replies and replay. Replacing
-  scheduled snapshots remains open until history and report comparisons have
-  an equivalent data source.
+- Add [permitted evidence search](v2-mcp.md#planned-evidence-search) over
+  dated revisions. Keep exact references for replies and replay.
 
 ### Other deferred work
 

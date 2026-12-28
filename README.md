@@ -4,6 +4,15 @@ A private Telegram research assistant backed by PostgreSQL and pgvector. The
 scheduler collects market evidence and freezes dated results. Telegram and a
 VPS-local MCP service read those results. Research is informational.
 
+**Next design** · [Architecture and rollout](docs/discovery-engineering.md) ·
+[Seven MCP tools](docs/discovery-mcp.md) · [Dynamic report skills](docs/discovery-interfaces.md) ·
+[Migration checklist](docs/discovery-migration.md). The current V2 service
+still uses completed research runs.
+
+[Discovery evaluation framework](docs/discovery-evaluation.md) ·
+[Theme outcomes and Telegram reviews](docs/discovery-monitoring.md) ·
+[Run the offline benchmark](tests/evaluation/discovery/README.md)
+
 **[V2 architecture and decisions](reports/hello-stock-architecture.html)** ·
 [User guide](reports/hello-stock-architecture.html#alerts) ·
 [Migration report](docs/v2-migration-report.md) ·
@@ -138,6 +147,8 @@ news-agent-eval --cases tests/evaluation/market_research_cases.jsonl
 
 ## Documentation
 
+- [Discovery engineering plan](docs/discovery-engineering.md) · [Current gaps](docs/discovery-gap-review.md) · [Upgrade checklist](docs/discovery-migration.md) · [Release tests](docs/discovery-verification.md)
+- [Investment discovery product plan](docs/opportunity-discovery.md) · [P0](docs/discovery-p0.md) · [P1](docs/discovery-p1.md) · [Codex and MCP](docs/discovery-mcp.md) · [Evaluation](docs/discovery-pilot.md)
 - [Architecture and design decisions](docs/architecture.md) and [interactive review](reports/hello-stock-architecture.html)
 - [Harness profiles, CLI, and remote tools](docs/harness.md)
 - [Research behavior and source setup](docs/market-research/index.md) and [evidence rules](docs/market-research/evidence-grounding.md)

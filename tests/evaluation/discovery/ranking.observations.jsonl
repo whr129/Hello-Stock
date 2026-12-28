@@ -1,0 +1,6 @@
+{"id":"daily-useful-reorder","kind":"daily","data":{"shortlist":["a","b","c"],"b":["a","b"],"c":["b","c"],"c_mode":"model","b_corrections":["withdrawn"],"c_corrections":["withdrawn"]}}
+{"id":"daily-fallback","kind":"daily","data":{"shortlist":["a","b"],"b":["a","b"],"c":["a","b"],"c_mode":"fallback","b_corrections":[],"c_corrections":[]}}
+{"id":"daily-quiet","kind":"daily","data":{"shortlist":[],"b":[],"c":[],"c_mode":"model","b_corrections":[],"c_corrections":[]}}
+{"id":"daily-duplicate-output","kind":"daily","data":{"shortlist":["a","b"],"b":["a","b"],"c":["a","a"],"c_mode":"model","b_corrections":[],"c_corrections":[]}}
+{"id":"weekly-selection","kind":"weekly","data":{"shortlist":["t1","t2","t3","t4","t5","t6"],"b":["t1","t2","t3","t4","t5"],"c":["t1","t3","t5","t6"],"c_mode":"model","b_corrections":["old-theme"],"c_corrections":["old-theme"]}}
+{"id":"weekly-failure","kind":"weekly","data":{"shortlist":["t1"],"b":["t1"],"c":[],"c_mode":"failure","b_corrections":[],"c_corrections":[]}}
