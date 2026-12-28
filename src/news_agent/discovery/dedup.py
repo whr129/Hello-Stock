@@ -98,7 +98,7 @@ def _compare(new: Record, old: Record, *, retrieved: bool) -> Match:
         value.strip() for row in (new, old) for value in (row.product, row.period, row.action)
     ):
         return unclear
-    if new.product != old.product or new.period != old.period:
+    if new.product != old.product:
         return different
     if new.buyer and old.buyer and new.buyer != old.buyer:
         return different
@@ -113,10 +113,20 @@ def _compare(new: Record, old: Record, *, retrieved: bool) -> Match:
     order = False
     if new.order_id and old.order_id:
         if (new.order_scope or new.issuer_id) != (old.order_scope or old.issuer_id):
-            return unclear
+            return different if new.period != old.period else unclear
         if new.order_id != old.order_id:
             return different
         order = True
+    if new.period != old.period:
+        if order and new.action in {
+            "withdrawal",
+            "cancellation",
+            "delay",
+            "correction",
+            "amendment",
+        }:
+            return Match("unresolved", None, "period_conflict")
+        return different
     new_body, old_body = normalize_title(new.text), normalize_title(old.text)
     copy = (
         new.complete
@@ -190,6 +200,11 @@ def _prepare(new: Record, history: list[Record], mode: Mode, limit: int) -> Matc
         key=lambda row: row.key,
     )
     exact = [_compare(new, row, retrieved=False) for row in eligible]
+    # An ID shared across reporting periods needs the actual revised disclosure.
+    # Do not let a similar headline or a second possible anchor override the hold.
+    for result in exact:
+        if result.reason == "period_conflict":
+            return result
     links = [result for result in exact if result.key]
     if len(links) > 1:
         return Match("unresolved", None, "ambiguous_anchor")

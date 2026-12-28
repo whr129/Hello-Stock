@@ -97,6 +97,11 @@ class ShadowMatch:
     truncated: bool
 
 
+@dataclass(frozen=True)
+class _PeriodConflict:
+    event_id: str
+
+
 # Resolve the latest known revision *before* filtering its canonical evidence.
 # A revoked correction must not make a superseded order eligible again.
 _SHADOW_ANCHORS = text("""
@@ -109,7 +114,8 @@ _SHADOW_ANCHORS = text("""
     ), anchors AS (
         SELECT e.*, l.passage, l.extractor, count(*) OVER (PARTITION BY e.id) AS originals
         FROM latest e JOIN discovery_event_evidence l ON l.event_id=e.id
-        WHERE e.validity='active' AND e.product=:product AND e.period=:period
+        WHERE e.validity='active' AND e.product=:product
+          AND (e.period=:period OR (:reversal AND e.commitment=:commitment))
           AND l.field='action' AND l.stance<>'reprint'
     ), permitted AS (
         SELECT s.*, r.generation AS enrollment, g.known_at AS registered
@@ -122,7 +128,7 @@ _SHADOW_ANCHORS = text("""
           AND r.generation<=:gen AND r.effective<=:now AND g.known_at<=:now
           AND ((s.issuer=:issuer AND m.status='verified') OR (s.issuer IS NULL AND s.id=:key))
     )
-    SELECT e.id, e.commitment, e.action, e.attributes, e.known_at,
+    SELECT e.id, e.commitment, e.action, e.attributes, e.known_at, e.period,
            a.origin, a.url, s.host, s.path, s.issuer, s.source, p.excerpt, p.model, p.embedded_at,
            CASE WHEN p.model=:model AND p.embedded_at BETWEEN e.known_at AND :now
                   AND e.extractor=:extractor AND s.uses ? 'embed' AND c.uses ? 'embed'
@@ -157,7 +163,7 @@ def _shadow(
     now: datetime,
     vectors: Mapping[str, RecordedVector],
 ) -> ShadowMatch:
-    """Compare canonical passages for the same verified issuer, product and period.
+    """Compare one issuer and product. Only exact-ID reversals can cross periods.
 
     The comparison cannot write a link, change the event key or supply a vote.
     An unavailable vector leaves exact and lexical comparisons intact.
@@ -205,6 +211,7 @@ def _shadow(
             gen=gen,
             product=doc.product,
             period=row.period,
+            reversal=row.action in NEGATIVE | {"correction"},
             key=key,
             issuer=policy.issuer,
             now=now,
@@ -221,7 +228,7 @@ def _shadow(
             r.excerpt,
             r.issuer or r.source,
             doc.product,
-            row.period,
+            r.period,
             r.action,
             r.known_at,
             order_id=r.commitment,
@@ -250,7 +257,7 @@ def _event(
     now: datetime,
     shadow: list[ShadowMatch] | None,
     embeddings: Mapping[str, RecordedVector],
-) -> str:
+) -> str | _PeriodConflict:
     # Retain the original single-statement identifier. Sentence order cannot
     # reliably identify a commitment when a publisher edits a multi-row release.
     event = fingerprint(policy.issuer or policy.source, doc.commitment, "0")
@@ -282,13 +289,14 @@ def _event(
     if shadow is not None and not doc.imported:
         diagnostic = _shadow(conn, gen, policy, key, doc, row, ref, now, embeddings)
     if prior:
-        if prior["period"] != row.period or prior["product"] != doc.product:
+        if prior["product"] != doc.product:
             return "unresolved"
         # Compare against all versions before advancing the chain. A delayed copy
         # belongs to the original event even if that event has since been withdrawn.
         history = conn.execute(
             text("""
-            SELECT e.id, p.excerpt, a.published_at
+            SELECT e.id, p.excerpt, a.published_at, a.observed_at, a.precision, a.imported,
+                   a.policy, a.provider_key, a.url, a.origin
             FROM discovery_event_revisions e
             JOIN discovery_event_evidence l ON l.event_id=e.id
             JOIN discovery_passages p ON p.id=l.passage
@@ -306,6 +314,28 @@ def _event(
                 return "reprint"
         if history and doc.published_at < history[0].published_at:
             return "unresolved"
+        if prior["period"] != row.period:
+            # Only a revision of the same primary disclosure can override a
+            # period disagreement. A second release can flag a disputed case.
+            if (
+                not history
+                or history[0].id != prior["id"]
+                or row.action not in NEGATIVE | {"correction"}
+                or not policy.issuer
+            ):
+                return "unresolved"
+            old = history[0]
+            if (
+                old.imported
+                or old.policy != key
+                or old.origin != doc.origin
+                or old.precision != "instant"
+                or doc.precision != "instant"
+                or old.observed_at >= doc.observed_at
+            ):
+                return "unresolved"
+            if old.provider_key != doc.provider_key or old.url != doc.url:
+                return _PeriodConflict(prior["id"])
         if prior["reason"] == "correction" and row.action not in NEGATIVE | {"correction"}:
             return "unresolved"
     if shadow is not None and diagnostic is not None:
@@ -425,10 +455,17 @@ def _store(
             shadow=shadow,
             embeddings=embeddings or {},
         )
-        if status == "unresolved":
+        if status == "unresolved" or isinstance(status, _PeriodConflict):
             # Roll back the provisional citation so a retry cannot report a duplicate.
             savepoint.rollback()
-            return status
+    if isinstance(status, _PeriodConflict):
+        # The safety hold must survive rollback of the unverified link.
+        from news_agent.discovery.publication import invalidate
+
+        invalidate(conn, status.event_id, gen, "period_conflict")
+        return "unresolved"
+    if status == "unresolved":
+        return status
     return "reprint" if status == "reprint" else "admitted"
 
 

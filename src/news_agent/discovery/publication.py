@@ -153,9 +153,35 @@ def _observations(conn: Connection, product: str, mechanism: str, now: datetime)
           SELECT DISTINCT ON (event) e.*, g.known_at
           FROM discovery_event_revisions e JOIN discovery_generations g ON g.id=e.generation
           WHERE g.known_at<=:now ORDER BY event,revision DESC
+        ), origins AS (
+          -- A rewording on another feed cannot erase gaps on the original one.
+          SELECT h.event, a.policy, min(h.generation) AS first_generation
+          FROM discovery_event_revisions h
+          JOIN discovery_generations g ON g.id=h.generation
+          JOIN discovery_event_evidence l ON l.event_id=h.id
+          JOIN discovery_passages p ON p.id=l.passage
+          JOIN discovery_article_revisions a ON a.id=p.article_id
+          WHERE g.known_at<=:now AND h.product=:product AND NOT a.imported
+            AND l.field='action' AND l.stance<>'reprint'
+          GROUP BY h.event, a.policy
         )
         SELECT e.id,e.revision,e.commitment,e.action,e.known_at,a.published_at,
-               a.origin,s.issuer,m.parent,m.ticker,m.aliases,p.excerpt
+               a.origin,s.issuer,m.parent,m.ticker,m.aliases,p.excerpt,
+               NOT EXISTS (
+                   SELECT FROM origins o
+                   JOIN discovery_coverage_intervals gap ON gap.policy=o.policy
+                   JOIN discovery_generations gg ON gg.id=gap.generation
+                   WHERE o.event=e.event AND NOT gap.complete
+                     AND gap.generation>=o.first_generation
+                     AND gg.known_at<=:now AND NOT coalesce((
+                         SELECT range_agg(tstzrange(fix.start_at,fix.end_at))
+                                @> tstzrange(gap.start_at,gap.end_at)
+                         FROM discovery_coverage_intervals fix
+                         JOIN discovery_generations fg ON fg.id=fix.generation
+                         WHERE fix.policy=gap.policy AND fix.complete
+                           AND fix.generation>gap.generation AND fg.known_at<=:now
+                     ),false)
+               ) AS coverage_intact
         FROM current e JOIN discovery_event_evidence l ON l.event_id=e.id
         JOIN discovery_passages p ON p.id=l.passage
         JOIN discovery_article_revisions a ON a.id=p.article_id
@@ -181,6 +207,7 @@ def _observations(conn: Connection, product: str, mechanism: str, now: datetime)
             r.published_at,
             r.known_at,
             revision=r.revision,
+            permitted=r.coverage_intact,
             parent_id=r.parent,
             cited=not conflicting_subject(r.excerpt, r.issuer, r.ticker, r.aliases or []),
             contradicts=r.action in {"cancellation", "delay", "correction"},
