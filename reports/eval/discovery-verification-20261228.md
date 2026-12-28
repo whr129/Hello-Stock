@@ -81,7 +81,7 @@ specific customer nor an overlooked valuation follows from these two reports.
 After withdrawal the positive case disappears. Revoked evidence cannot be
 reopened on the old pin.
 
-The [equal-size P1 comparison](../../docs/discovery-p1.md#offline-packet-comparison)
+The [P1 comparison at equal byte limits](../../docs/discovery-p1.md#offline-packet-comparison)
 found 3/4 required citations with text alone and 4/4 with hybrid retrieval at
 768 UTF-8 bytes. At 512 bytes all three methods omitted a buyer's denial and
 flagged incomplete opposition. Keep the denial available before drawing a
