@@ -17,6 +17,10 @@ judge verdicts here are synthetic. No application or provider runs in the scorer
 A successful command means the inputs were scored. Read the section screens.
 `Independent review required` is the strongest possible automated result.
 
+For the source and extraction stages, [replay dated issuer releases](replay/README.md)
+against a separately reviewed archive. That command runs the local extractor
+and uses a different input format from the recordings below.
+
 ## Evaluate a new recording
 
 1. Use one private folder under ignored `data/` for each system and split.

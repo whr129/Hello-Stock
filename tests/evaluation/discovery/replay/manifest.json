@@ -1,0 +1,30 @@
+{
+  "dataset": "synthetic",
+  "reviewed_at": "2026-05-15T00:00:00Z",
+  "cutoffs": [
+    "2026-05-10T20:00:00Z",
+    "2026-05-12T20:00:00Z",
+    "2026-05-13T20:00:00Z"
+  ],
+  "policies": [
+    {
+      "source": "issuer-a",
+      "publisher": "Fictional A",
+      "issuer": "A",
+      "host": "a.invalid",
+      "path": "/news/",
+      "rights_ref": "synthetic-only",
+      "valid_from": "2026-01-01T00:00:00Z",
+      "expires": "2027-01-01T00:00:00Z",
+      "uses": [
+        "fetch",
+        "store",
+        "index",
+        "quote"
+      ],
+      "quote_limit": 250
+    }
+  ],
+  "observations_sha256": "87e3c4b168a1a5d3f426ef774ad67e87f11462afc24653871cab2ca327521cf9",
+  "archive_sha256": "d912782748bb9b41745a9332dc245feba76c85f1356f7baeac3267d3ae05c8d3"
+}
