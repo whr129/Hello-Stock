@@ -1,6 +1,6 @@
 # Discovery cloud implementation record
 
-**In progress · no promotion.** Based on `cbb552c064bc09320566c02d85677d1be633b805`.
+**[PR #54](https://github.com/whr129/Hello-Stock/pull/54) · offline verification in progress · no promotion.** Based on `cbb552c064bc09320566c02d85677d1be633b805`.
 Python 3.12.14, isolated PostgreSQL 16 and pgvector, virtual dates, fictional companies,
 reviewed local fixtures, no private data or paid API access. No VPS, Telegram or
 production operations. PR #53 reference 888 passed, one skip. Own frozen V2
@@ -13,7 +13,12 @@ reply replay passed 13/13 with zero calls or sends. Disposable baseline 888 pass
   replies use runtime references and pinned revisions. Replay, exports, regression
   and retention require those histories. Urgent alerts use a separate outbox.
   Keep all these paths until a later authenticated cutover.
-- R1–R8 pending. Run the [engineering checklist](../../docs/discovery-engineering.md).
+- R1–3. Synthetic coverage, capture, checkpointed import, evidence and vote rehearsal.
+- R4–5. Restricted views, seven on-demand reads, five skills, B ordering, recorded C.
+- R6. P1 offline retrieval and peer comparisons only. Broader trials remain pending.
+- R7. Private receipt, approval and correction previews without a transport.
+- R8. Scoring-only rehearsal behind an explicit switch. No legacy retirements.
+- [Engineering checklist](../../docs/discovery-engineering.md) and [product plan](../../docs/opportunity-discovery.md).
 - A–E pending. Mandatory unresolved checks include independent archives, rights,
   real decisions, owner ratings, elapsed sessions, market exits, opt-in and recovery.
 
@@ -77,3 +82,32 @@ D passes the tiny wiring challenge only. Real holdout, alert latency and source
 rights remain required. The separate adversarial scorer intentionally observes
 four false approvals, one missed suspension and a missed agent correction.
 It must keep blocking release on those controls.
+
+### Verification checkpoints
+
+First review revision 344618a reproduced 994 passed, one skipped in 98.47 s.
+[CI](https://github.com/whr129/Hello-Stock/actions/runs/52290870289/job/161713843496)
+matched 994 and one in 63.39 s. Ruff and container passed as well. One synthetic
+V2 report retained the same reference, passage and vector dimension after
+0013 → 0016 → 0013 → 0016 and an independent restore. No live backup involved.
+
+The reader review (f72e4ec) corrected future-poll leakage in historical counts,
+an omitted supersession warning and cutoff handling. Four new failing controls
+showed a rename could get past a prior approval or veto, reduced quote limits
+went unnoticed at vote time, and an amendment could supply positive support.
+6857cf4 now holds those cases. Different names for one product need a reviewed
+split. The focused discovery suite passed 170 tests in 15.12 s after the fixes.
+
+### Evidence retrieval · 5ad3a4f
+
+Eight synthetic searches, 12 required citations, three challenges, 24 eligible
+passages per search, 22 with available fixture vectors. Each arm has five slots.
+
+| Method | Query hits | Citations | Challenges | Passages returned |
+| --- | --- | --- | --- | --- |
+| Text | 6/8 | 9/12 | 2/3 | 16 |
+| Vector | 6/8 | 10/12 | 3/3 | 17 |
+| Fusion | 8/8 | 12/12 | 3/3 | 22 |
+
+Fusion returns more text. No real token savings or quality advantage established.
+P1 retrieval is an offline experiment, separate from the read catalog.
