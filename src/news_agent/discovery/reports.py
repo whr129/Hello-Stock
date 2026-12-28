@@ -167,7 +167,13 @@ class _Session:
         if self.usage > 262_144:
             raise _Gap("partial")
         status = data.get("status")
-        if status not in {"ok", "complete"}:
+        # A gap at one issuer cannot hide an authorized withdrawal from another.
+        partial_changes = (
+            tool == "get_changes"
+            and status == "partial"
+            and data.get("gaps") == ["incomplete_coverage"]
+        )
+        if status not in {"ok", "complete"} and not partial_changes:
             trace["status"] = (
                 status
                 if status in {"denied", "invalid", "stale", "partial", "unavailable"}
@@ -191,7 +197,7 @@ class _Session:
         if len(rows) > 40 or any(not isinstance(row, dict) for row in rows):
             raise _Gap("unavailable")
         refs = list(dict.fromkeys(ref for row in rows for ref in row.get("refs", [])))
-        trace.update(status="complete", pin=pin, refs=refs)
+        trace.update(status="partial" if partial_changes else "complete", pin=pin, refs=refs)
         return data
 
     async def pages(self, tool: str, **args: Any):
@@ -199,6 +205,8 @@ class _Session:
         while True:
             data = await self.call(tool, **args, **({"cursor": cursor} if cursor else {}))
             yield data
+            if data.get("status") == "partial":
+                raise _Gap("partial")
             cursor = data.get("next_cursor")
             if not cursor:
                 break

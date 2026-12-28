@@ -374,3 +374,20 @@ async def test_brief_context_and_attribution_survive_fallback(skill: str) -> Non
         assert f"Filing issuer · {START.isoformat()}" in result.text
     else:
         assert "3 independent issuers · Weekly comparison unavailable" in result.text
+
+
+async def test_gap_preserves_authorized_reversal_without_ranking():
+    async def outage(tool, args):
+        assert tool == "get_changes"
+        return response(
+            card(1),
+            status="partial",
+            gaps=["incomplete_coverage"],
+            corrections_complete=True,
+            corrections=[card(99)],
+        )
+
+    result = await run_report(request(), outage)
+    assert result.status == "partial" and result.text.startswith("Correction — Order 99")
+    assert not result.items and len(result.calls) == 1
+    assert result.calls[0]["status"] == "partial"

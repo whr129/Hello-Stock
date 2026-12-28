@@ -140,3 +140,32 @@ async def test_synthetic_new_product_without_a_ticker_in_the_request(conn, produ
     assert name in report.text and "3 independent issuers" in report.text
     assert "optical" not in report.text.casefold()
     assert len(report.items[0]["refs"]) == 3
+
+
+def test_full_page_after_a_catch_up_burst(conn):
+    seed = document(1)
+    documents = [
+        seed.model_copy(update=dict(commitment=f"order-{i}", provider_key=f"report-{i}"))
+        for i in range(24)
+    ]
+    capture(conn, "B", documents, start=day(4), now=day(10))
+    for source in ("A", "C"):
+        capture(conn, source, [], start=day(4), now=day(10))
+    restricted(conn)
+    cipher = Fernet(Fernet.generate_key())
+    durations = []
+    for _ in range(20):
+        start = perf_counter()
+        batch = read(conn, "get_events", {"limit": 20}, cipher=cipher, clock=day(11))
+        durations.append((perf_counter() - start) * 1000)
+        assert batch["status"] == "ok" and len(batch["items"]) == 20
+    rest = read(
+        conn,
+        "get_events",
+        {"limit": 20, "read_pin": batch["read_pin"], "cursor": batch["next_cursor"]},
+        cipher=cipher,
+        clock=day(11),
+    )
+    assert len(rest["items"]) == 4 and not rest["next_cursor"]
+    assert len({r["id"] for r in batch["items"] + rest["items"]}) == 24
+    print(f"20-row page n=20 median={median(durations):.2f} p95={sorted(durations)[18]:.2f} ms")
