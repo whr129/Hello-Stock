@@ -96,7 +96,9 @@ def _decode(cipher: Fernet, value: str, kind: str, clock: datetime) -> dict:
     return data
 
 
-def _coverage(conn: Connection, gen: int, at: datetime, start: datetime, end: datetime) -> dict:
+def _coverage(
+    conn: Connection, gen: int, at: datetime, start: datetime, end: datetime
+) -> tuple[dict, dict[str, dict[str, bool]]]:
     # Keep companies with no poll yet, and never carry a dropped issuer into a new roster.
     records = conn.execute(
         text("""
@@ -105,7 +107,7 @@ def _coverage(conn: Connection, gen: int, at: datetime, start: datetime, end: da
             WHERE roster_generation<=:g AND effective<=:at AND registered_at<=:at
             ORDER BY roster_generation DESC LIMIT 1
         ), covered AS (
-            SELECT issuer,status,
+            SELECT issuer,status,industry,
                 range_agg(tstzrange(greatest(start_at,effective,registered_at),end_at)) FILTER (
                     WHERE generation<=:g AND end_at<=:at AND permitted AND complete
                       AND end_at>greatest(effective,registered_at)
@@ -115,9 +117,9 @@ def _coverage(conn: Connection, gen: int, at: datetime, start: datetime, end: da
                 ) AS gaps,
                 bool_or(permitted) AS permitted
             FROM discovery_read_coverage JOIN roster_at USING (roster)
-            GROUP BY issuer,status
+            GROUP BY issuer,status,industry
         )
-        SELECT issuer,status,intervals && tstzrange(:start,:end) AS polled,
+        SELECT issuer,status,industry,intervals && tstzrange(:start,:end) AS polled,
           intervals @> tstzrange(:start,:end) AS covered_period,
           NOT coalesce(permitted,false) OR
           (gaps && tstzrange(:start,:end) AND NOT coalesce(
@@ -138,6 +140,9 @@ def _coverage(conn: Connection, gen: int, at: datetime, start: datetime, end: da
     ).all()
     verified = [r for r in records if r.status == "verified"]
     checked = [r for r in verified if r.polled and not r.unavailable]
+    industries = defaultdict(dict)
+    for r in verified:
+        industries[r.industry][r.issuer] = bool(r.covered_period and not r.unavailable)
     return {
         "screened": len(records),
         "verified": len(verified),
@@ -146,7 +151,7 @@ def _coverage(conn: Connection, gen: int, at: datetime, start: datetime, end: da
         "outages": sum(bool(r.unavailable) for r in verified),
         "comparable_14d": sum(bool(r.comparable) for r in checked),
         "continuous_90d": sum(bool(r.quarter) for r in checked),
-    }
+    }, industries
 
 
 def _facts(
@@ -364,34 +369,17 @@ def _cases(
 
 
 def _industries(
-    conn: Connection, facts: list[dict], q: Query, gen: int, start: datetime, end: datetime
+    facts: list[dict], q: Query, roster: dict[str, dict[str, bool]]
 ) -> tuple[list, list, list[str]]:
     # Include checked issuers even when they reported no event. Never count a missing
     # assessment as zero or shrink the denominator to make a partial period rankable.
     if any((q.issuer, q.company, q.theme, q.role, q.event_ids, q.product, q.event_type)):
         raise ValueError("industry breadth needs an unfiltered denominator")
-    records = conn.execute(
-        text("""
-        WITH active AS (
-          SELECT roster FROM discovery_read_coverage WHERE roster_generation<=:g
-          AND registered_at<=:end AND effective<=:end ORDER BY roster_generation DESC LIMIT 1
-        )
-        SELECT issuer,industry,
-          range_agg(tstzrange(start_at,end_at)) FILTER (
-            WHERE permitted AND generation<=:g AND complete AND end_at<=:end
-          ) @> tstzrange(:start,:end) AS checked
-        FROM discovery_read_coverage JOIN active USING (roster)
-        WHERE status='verified' GROUP BY industry,issuer
-    """),
-        dict(g=gen, start=start, end=end),
-    )
-    roster = defaultdict(dict)
-    for r in records:
-        if not q.industry or q.industry.casefold() == r.industry.casefold():
-            roster[r.industry][r.issuer] = r.checked
     items = []
     gaps = set()
     for name, members in roster.items():
+        if q.industry and q.industry.casefold() != name.casefold():
+            continue
         events = [f for f in facts if f["industry"] == name and f["issuer"] in members]
         if len(members) < 5 or not all(members.values()):
             gaps.add("insufficient_industry_coverage")
@@ -430,6 +418,7 @@ def _select(
     gen: int,
     export: bool,
     coverage: dict,
+    industries: dict[str, dict[str, bool]],
 ) -> tuple[list, list, list[str]]:
     # Direct event queries need no theme join. Keep superseding revisions
     # through the pin, even when the requested historical window ends earlier.
@@ -508,9 +497,7 @@ def _select(
         items = {"get_events": visible, "get_themes": themes, "get_companies": companies}[tool]
         return [item for item in items if within(item)], [], []
     if q.target == "industries":
-        return _industries(
-            conn, [f for f in visible if within(f) and f["eligible"]], q, gen, start, end
-        )
+        return _industries([f for f in visible if within(f) and f["eligible"]], q, industries)
     ranked = [
         r
         for r in {"events": visible, "themes": themes, "companies": companies}[q.target]
@@ -591,9 +578,9 @@ def read(
             offset = page["offset"]
         if tool == "get_changes" and q.baseline:
             start = q.baseline
-        coverage = _coverage(conn, pin["generation"], at, start, end)
+        coverage, industries = _coverage(conn, pin["generation"], at, start, end)
         rows, corrections, gaps = _select(
-            conn, tool, q, at, start, end, pin["generation"], export, coverage
+            conn, tool, q, at, start, end, pin["generation"], export, coverage, industries
         )
         if not coverage["screened"]:
             gaps.append("no_roster")

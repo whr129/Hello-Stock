@@ -202,12 +202,17 @@ class _Session:
 
     async def pages(self, tool: str, **args: Any):
         cursor = None
+        partial = False
         while True:
             data = await self.call(tool, **args, **({"cursor": cursor} if cursor else {}))
             yield data
-            if data.get("status") == "partial":
-                raise _Gap("partial")
+            partial |= data.get("status") == "partial"
             cursor = data.get("next_cursor")
+            # Only get_changes can return partial pages from call(). Keep
+            # authorized corrections through the pinned cursor, then stop
+            # before considering routine items or advancing any baseline.
+            if partial and (not cursor or data.get("corrections_complete") is not False):
+                raise _Gap("partial")
             if not cursor:
                 break
 

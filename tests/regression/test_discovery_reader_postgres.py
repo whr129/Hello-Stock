@@ -248,9 +248,10 @@ def test_industry_denominator_is_frozen_including_silent_issuers(conn):
     register(
         conn, Roster(version="five", effective=day(2), companies=companies, sources=sources), day(2)
     )
+    checkpoints = {}
     for i, source in enumerate("ABCDE"):
         gen, _ = capture(conn, source, [document(i)] if i < 3 else [], start=day(4), now=day(12))
-        capture(conn, source, [], start=day(12), now=day(13), expected=gen)
+        checkpoints[source], _ = capture(conn, source, [], start=day(12), now=day(13), expected=gen)
     args = dict(target="industries", start=day(4), end=day(13))
     get = reader(conn)
     first = get("rank_research", **args)
@@ -280,6 +281,15 @@ def test_industry_denominator_is_frozen_including_silent_issuers(conn):
     assert item["material"] == 2 and item["checked"] == 5
     assert item["sort_keys"] == {"breadth": 0.4, "materiality": 3.0}
     assert not get("rank_research", **dict(args, start=day(3)))["items"]
+    earlier = get("rank_research", **dict(args, end=day(13).replace(hour=15)))
+    assert earlier["coverage"]["covered_period"] == 5 and earlier["items"] == [item]
+    conn.execute(text("RESET ROLE"))
+    for source, gen in checkpoints.items():
+        capture(conn, source, [], start=day(1), now=day(15), expected=gen)
+    restricted(conn)
+    too_early = get("rank_research", target="industries", start=day(1), end=day(15))
+    assert too_early["coverage"]["covered_period"] == 0 and not too_early["items"]
+    assert "insufficient_industry_coverage" in too_early["gaps"]
 
 
 def test_seven_dimensions_explain_only_frozen_evidence(conn):
@@ -459,3 +469,28 @@ def test_old_archive_and_theme_links_do_not_exhaust_recent_event_scan(conn, monk
     assert get("search_evidence", query="optical", **request)["items"] == recent["items"]
     assert get("search_evidence", mode="exact", references=[ref])["items"] == recent["items"]
     assert "bounded_scan" in get("get_events", start=day(5), end=day(11))["gaps"]
+
+
+async def test_partial_period_keeps_second_page_of_corrections_without_ranking(conn):
+    from test_discovery_walkthrough_postgres import document
+
+    from news_agent.discovery.writer import capture
+
+    docs = [
+        document(3).model_copy(update={"provider_key": f"release-{n}", "commitment": f"order-{n}"})
+        for n in range(6)
+    ]
+    for source in "ABC":
+        capture(conn, source, docs if source == "B" else [], start=day(11), now=day(13))
+    restricted(conn)
+    get = reader(conn)
+
+    async def raw(tool, args):
+        return get(tool, **args)
+
+    request = ReportRequest(skill="daily-research", start=day(11), end=day(14))
+    report = await run_report(request, raw)
+    assert report.status == "partial" and not report.items
+    assert len(report.corrections) == 6
+    assert [c["tool"] for c in report.calls] == ["get_changes", "get_changes"]
+    assert report.calls[0]["pin"] == report.calls[1]["pin"]
