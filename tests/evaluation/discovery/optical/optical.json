@@ -1,0 +1,210 @@
+{
+  "version": "optics-v1",
+  "effective": "2026-01-01T00:00:00Z",
+  "mechanism": "Volume optical testing",
+  "companies": [
+    {
+      "issuer": "A",
+      "ticker": "SIMA",
+      "aliases": [],
+      "name": "Fictional A",
+      "role": "manufacturer",
+      "industry": "Optics",
+      "exchange": "NASDAQ",
+      "domicile": "US",
+      "operating": true,
+      "status": "verified"
+    },
+    {
+      "issuer": "B",
+      "ticker": "SIMB",
+      "aliases": [
+        "SIMB.A"
+      ],
+      "name": "Fictional B",
+      "role": "supplier",
+      "industry": "Optics",
+      "exchange": "NYSE",
+      "domicile": "US",
+      "operating": true,
+      "status": "verified"
+    },
+    {
+      "issuer": "C",
+      "ticker": "SIMC",
+      "aliases": [],
+      "name": "Fictional C",
+      "role": "seller",
+      "industry": "Optics",
+      "exchange": "NASDAQ",
+      "domicile": "US",
+      "operating": true,
+      "status": "verified"
+    },
+    {
+      "issuer": "D",
+      "ticker": "SIMD",
+      "aliases": [],
+      "name": "Fictional D",
+      "role": "manufacturer",
+      "industry": "Optics",
+      "exchange": "NYSE",
+      "domicile": "US",
+      "operating": true,
+      "status": "discovery_only"
+    },
+    {
+      "issuer": "E",
+      "ticker": "SIME",
+      "aliases": [],
+      "name": "Fictional E",
+      "role": "supplier",
+      "industry": "Optics",
+      "exchange": "NASDAQ",
+      "domicile": "US",
+      "operating": true,
+      "status": "discovery_only"
+    },
+    {
+      "issuer": "F",
+      "ticker": "SIMF",
+      "aliases": [],
+      "name": "Fictional F",
+      "role": "seller",
+      "industry": "Optics",
+      "exchange": "NYSE",
+      "domicile": "US",
+      "operating": true,
+      "status": "discovery_only"
+    },
+    {
+      "issuer": "G",
+      "ticker": "SIMG",
+      "aliases": [],
+      "name": "Fictional G",
+      "role": "infrastructure",
+      "industry": "Optics",
+      "exchange": "NASDAQ",
+      "domicile": "US",
+      "operating": true,
+      "status": "discovery_only"
+    },
+    {
+      "issuer": "H",
+      "ticker": "SIMH",
+      "aliases": [],
+      "name": "Fictional H",
+      "role": "supplier",
+      "industry": "Optics",
+      "exchange": "NYSE",
+      "domicile": "US",
+      "operating": true,
+      "status": "discovery_only"
+    },
+    {
+      "issuer": "I",
+      "ticker": "SIMI",
+      "aliases": [],
+      "name": "Fictional I",
+      "role": "seller",
+      "industry": "Optics",
+      "exchange": "NASDAQ",
+      "domicile": "US",
+      "operating": true,
+      "status": "discovery_only"
+    },
+    {
+      "issuer": "J",
+      "ticker": "SIMJ",
+      "aliases": [],
+      "name": "Fictional J",
+      "role": "buyer",
+      "industry": "Optics",
+      "exchange": "NYSE",
+      "domicile": "US",
+      "operating": true,
+      "status": "discovery_only"
+    },
+    {
+      "issuer": "K",
+      "ticker": "SIMK",
+      "aliases": [],
+      "name": "Fictional K",
+      "role": "supplier",
+      "industry": "Optics",
+      "exchange": "NASDAQ",
+      "domicile": "US",
+      "operating": true,
+      "status": "discovery_only"
+    },
+    {
+      "issuer": "L",
+      "ticker": "SIML",
+      "aliases": [],
+      "name": "Fictional L",
+      "role": "buyer",
+      "industry": "Optics",
+      "exchange": "NYSE",
+      "domicile": "US",
+      "operating": true,
+      "status": "discovery_only"
+    }
+  ],
+  "disclosures": [
+    [
+      "05-06",
+      "A",
+      "A1",
+      "A shipped optical modules for production in Q2 2026."
+    ],
+    [
+      "05-09",
+      "B",
+      "B1",
+      "B received optical production orders of $12m in Q2 2026."
+    ],
+    [
+      "05-10",
+      "C",
+      "C1",
+      "C commissioned optical volume testing in Q2 2026."
+    ],
+    [
+      "05-12",
+      "B",
+      "B1",
+      "B withdrew optical production orders of $12m in Q2 2026."
+    ]
+  ],
+  "controls": {
+    "trial": "B reported optical trial orders of $3m in Q1 2026.",
+    "copies": 10,
+    "different_order": "B2",
+    "shared_project": "A1",
+    "late_import": "05-13",
+    "revoke": "A",
+    "outage": "C",
+    "empty_archive": true,
+    "supplier_with_only_headline": "D",
+    "vector": [
+      1,
+      0,
+      0
+    ]
+  },
+  "vote": {
+    "verdict": "approve",
+    "probability": 0.98,
+    "confidence": 0.96,
+    "shared": 0.95,
+    "contradiction": 0.02
+  },
+  "expected": {
+    "05-06": "candidate",
+    "05-09": "candidate",
+    "05-10": "approved",
+    "05-12": "suspended",
+    "shared_project": "candidate",
+    "refused": "candidate"
+  }
+}

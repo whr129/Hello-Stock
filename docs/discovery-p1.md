@@ -7,6 +7,15 @@ idea, compare it with peers and revisit only what changed. Test each improvement
 independently. If a data source, model or feature is unavailable, keep the
 verified P0 experience and label the missing comparison.
 
+**Next product decision** — Does a better evidence packet shorten a repeat
+investigation without hiding something that could change the conclusion?
+The [offline comparison](../reports/eval/discovery-cloud-run.md#matching-and-retrieval)
+found more citations with fusion and returned more passages. First test a
+withdrawal, a missing denominator and an unfamiliar supplier at equal input
+limits. Count time to a correct answer, tokens and uncited claims. Test peer
+context and explanations separately so an improvement can be attributed to
+one change. Keep notifications in preview until the owner reviews misses.
+
 ## 1. Evidence retrieval
 
 **Investor question** — Can you find the relevant part of an old release without

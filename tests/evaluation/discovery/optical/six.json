@@ -1,0 +1,164 @@
+{
+  "events": [
+    {
+      "event_id": 1,
+      "independent_sources": 1,
+      "issuer_ids": [
+        "sec-cik-0001045810"
+      ],
+      "known_timestamp": 100,
+      "materiality": 2,
+      "status": "active"
+    },
+    {
+      "event_id": 2,
+      "independent_sources": 1,
+      "issuer_ids": [
+        "sec-cik-0000002488"
+      ],
+      "known_timestamp": 101,
+      "materiality": 1,
+      "status": "active"
+    },
+    {
+      "event_id": 3,
+      "independent_sources": 1,
+      "issuer_ids": [
+        "sec-cik-0000050863"
+      ],
+      "known_timestamp": 102,
+      "materiality": 3,
+      "status": "active"
+    },
+    {
+      "event_id": 4,
+      "independent_sources": 1,
+      "issuer_ids": [
+        "sec-cik-0000319201"
+      ],
+      "known_timestamp": 103,
+      "materiality": 0,
+      "status": "active"
+    },
+    {
+      "event_id": 5,
+      "independent_sources": 1,
+      "issuer_ids": [
+        "sec-cik-0000827054"
+      ],
+      "known_timestamp": 104,
+      "materiality": null,
+      "status": "active"
+    },
+    {
+      "event_id": 6,
+      "independent_sources": 1,
+      "issuer_ids": [
+        "sec-cik-0000097210"
+      ],
+      "known_timestamp": 105,
+      "materiality": 2,
+      "status": "active"
+    }
+  ],
+  "expected": [
+    {
+      "checked": true,
+      "event_ids": [
+        1
+      ],
+      "independent_sources": 1,
+      "issuer_id": "sec-cik-0001045810",
+      "known_timestamp": 100,
+      "materiality": 2,
+      "review_eligible": true,
+      "ticker": "NVDA"
+    },
+    {
+      "checked": true,
+      "event_ids": [
+        2
+      ],
+      "independent_sources": 1,
+      "issuer_id": "sec-cik-0000002488",
+      "known_timestamp": 101,
+      "materiality": 1,
+      "review_eligible": true,
+      "ticker": "AMD"
+    },
+    {
+      "checked": true,
+      "event_ids": [
+        3
+      ],
+      "independent_sources": 1,
+      "issuer_id": "sec-cik-0000050863",
+      "known_timestamp": 102,
+      "materiality": 3,
+      "review_eligible": true,
+      "ticker": "INTC"
+    },
+    {
+      "checked": true,
+      "event_ids": [
+        4
+      ],
+      "independent_sources": 1,
+      "issuer_id": "sec-cik-0000319201",
+      "known_timestamp": 103,
+      "materiality": 0,
+      "review_eligible": true,
+      "ticker": "KLAC"
+    },
+    {
+      "checked": false,
+      "event_ids": [
+        5
+      ],
+      "independent_sources": 1,
+      "issuer_id": "sec-cik-0000827054",
+      "known_timestamp": 104,
+      "materiality": null,
+      "review_eligible": true,
+      "ticker": "MCHP"
+    },
+    {
+      "checked": true,
+      "event_ids": [
+        6
+      ],
+      "independent_sources": 1,
+      "issuer_id": "sec-cik-0000097210",
+      "known_timestamp": 105,
+      "materiality": 2,
+      "review_eligible": true,
+      "ticker": "TER"
+    }
+  ],
+  "members": [
+    {
+      "issuer_id": "sec-cik-0001045810",
+      "ticker": "NVDA"
+    },
+    {
+      "issuer_id": "sec-cik-0000002488",
+      "ticker": "AMD"
+    },
+    {
+      "issuer_id": "sec-cik-0000050863",
+      "ticker": "INTC"
+    },
+    {
+      "issuer_id": "sec-cik-0000319201",
+      "ticker": "KLAC"
+    },
+    {
+      "issuer_id": "sec-cik-0000827054",
+      "ticker": "MCHP"
+    },
+    {
+      "issuer_id": "sec-cik-0000097210",
+      "ticker": "TER"
+    }
+  ]
+}

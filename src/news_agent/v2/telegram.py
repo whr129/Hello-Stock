@@ -341,9 +341,6 @@ async def handle_v2(update, context) -> bool:
         return True
     factory = data["session_factory"]
     if command in COMMANDS:
-        if command == "/themes" and settings.theme_discovery_mode != "publish":
-            await message.reply_text("Published themes are not enabled yet.")
-            return True
         if command == "/timeline":
             request = _timeline_request(parts[1:])
             if request is None:
@@ -390,16 +387,32 @@ async def handle_v2(update, context) -> bool:
                     ],
                 )
         elif command == "/themes":
+            archive = settings.theme_discovery_mode != "publish"
+            enabled = getattr(settings, "v2_theme_reads_enabled", None)
+            if enabled is None:
+                enabled = not archive
+            if enabled is not True:
+                await message.reply_text("Published themes are not enabled yet.")
+                return True
             envelope = await query_view(settings, factory, "get_themes", {"limit": 10})
-            text = (
-                coverage_text(envelope)
-                + "\n\n"
-                + "\n".join(theme_text(theme) for theme in envelope.get("items", []))
-            )
+            themes = envelope.get("items", [])
             if (
-                envelope.get("status") not in {"unavailable", "invalid_request"}
-                and not envelope.get("items")
+                envelope.get("status") != "ok"
+                or not envelope.get("as_of")
+                or (
+                    archive
+                    and any(
+                        theme.get("status") not in {"emerging", "active", "cooling"}
+                        for theme in themes
+                    )
+                )
             ):
+                await message.reply_text(coverage_text({"status": "unavailable"}))
+                return True
+            text = ("V2 theme archive\n" if archive else "") + coverage_text(envelope)
+            if themes:
+                text += "\n\n" + "\n".join(theme_text(theme) for theme in themes)
+            else:
                 text += "\nNo approved themes are available in this snapshot."
             await _reply_chunks(message, text)
         else:

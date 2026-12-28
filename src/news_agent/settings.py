@@ -70,6 +70,11 @@ class Settings(BaseSettings):
     theme_discovery_mode: Literal["off", "observe", "publish"] = Field(
         default="off", alias="THEME_DISCOVERY_MODE"
     )
+    discovery_mode: Literal["off", "capture", "shadow", "private"] = Field(
+        default="off", alias="DISCOVERY_MODE"
+    )
+    # Unset preserves the pre-handoff Telegram visibility policy.
+    v2_theme_reads_enabled: bool | None = Field(default=None, alias="V2_THEME_READS_ENABLED")
     research_decisions_enabled: bool = Field(default=False, alias="RESEARCH_DECISIONS_ENABLED")
     research_monthly_budget_usd: float = Field(
         default=0, ge=0, allow_inf_nan=False, alias="RESEARCH_MONTHLY_BUDGET_USD"
@@ -355,6 +360,19 @@ class Settings(BaseSettings):
     eval_max_cases: int = Field(default=50, alias="EVAL_MAX_CASES")
     eval_output_path: str = Field(default="reports/eval", alias="EVAL_OUTPUT_PATH")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+
+    def require_legacy_theme_writer(self) -> None:
+        if self.discovery_mode not in {"off", "capture"}:
+            raise ValueError(
+                "Legacy theme writes and manual approvals require DISCOVERY_MODE=off or capture. "
+                "Set THEME_DISCOVERY_MODE=off before shadow or private discovery."
+            )
+
+    @model_validator(mode="after")
+    def validate_theme_modes(self) -> "Settings":
+        if self.theme_discovery_mode != "off":
+            self.require_legacy_theme_writer()
+        return self
 
     @model_validator(mode="after")
     def validate_poll_retention(self) -> "Settings":

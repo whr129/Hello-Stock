@@ -42,6 +42,36 @@ async def run_scheduler_once(
     return result
 
 
+async def _research_cycle(
+    factory: async_sessionmaker,
+    score: Callable[[], Awaitable[dict[str, int]]],
+    *,
+    publish: bool,
+) -> dict[str, int | None]:
+    """Allow scoring-only rehearsals. Live latest readers still require publication."""
+    result = await score()
+    if not publish:
+        return dict(result)
+    from news_agent.v2.projection import publish_projection
+
+    run_id = await publish_projection(factory, cutoff=datetime.now(UTC))
+    return {**result, "run_id": run_id}
+
+
+async def _legacy_theme_cycle(factory: async_sessionmaker, settings: Settings) -> dict:
+    """Recheck local settings around writes. A live handoff still needs a database fence."""
+    from news_agent.v2.discovery import discover_themes
+
+    async with factory.begin() as session:
+        settings.require_legacy_theme_writer()
+        mode = settings.theme_discovery_mode
+        result = await discover_themes(session, mode=mode)
+        settings.require_legacy_theme_writer()
+        if mode != settings.theme_discovery_mode:
+            raise ValueError("Legacy theme mode changed during discovery")
+        return result
+
+
 async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) -> None:
     from news_agent.alerts.config import resolve_alert_settings
 
@@ -57,19 +87,17 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
             tasks.create_task(_bulk_scheduler_loop(settings, factory, stop), name="bulk-research")
             if settings.change_capture_enabled:
                 from news_agent.v2.headlines import collect_headlines
-                from news_agent.v2.projection import publish_projection
                 from news_agent.v2.scoring import ResearchScoringService
 
                 scoring = ResearchScoringService(factory, settings)
                 stack.push_async_callback(scoring.aclose)
 
-                async def research():
-                    result = await scoring.process_once()
-                    run_id = await publish_projection(factory, cutoff=datetime.now(UTC))
-                    return {**result, "run_id": run_id}
-
                 tasks.create_task(
-                    _market_periodic("research_projection", research, 900, trace, stop),
+                    _market_periodic(
+                        "research_projection",
+                        lambda: _research_cycle(factory, scoring.process_once, publish=True),
+                        900, trace, stop,
+                    ),
                     name="research-projection",
                 )
                 tasks.create_task(
@@ -88,14 +116,11 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
                         name="issuer-releases",
                     )
             if settings.change_capture_enabled and settings.theme_discovery_mode != "off":
-                from news_agent.v2.discovery import discover_themes
-
-                async def discover():
-                    async with factory.begin() as session:
-                        return await discover_themes(session, mode=settings.theme_discovery_mode)
-
                 tasks.create_task(
-                    _market_periodic("theme_discovery", discover, 3600, trace, stop),
+                    _market_periodic(
+                        "theme_discovery", lambda: _legacy_theme_cycle(factory, settings),
+                        3600, trace, stop,
+                    ),
                     name="theme-discovery",
                 )
             if not alert_settings.market_alerts_enabled:

@@ -127,3 +127,17 @@ for the previous complete New York week. The pack's approval counts must use
 first decisions, with no daily duplicates. A missing pack shows review pending.
 No Telegram credentials, scheduled process, publication, model or network
 request is involved. Prices are evaluation inputs only.
+
+## Correction controls
+
+The offline writer binds one unambiguous statement to one commitment. Split
+multi-statement disclosures only with independently assigned commitment IDs.
+Otherwise the checkpoint stays incomplete. A later reprint cites its original
+revision. A reworded positive claim after withdrawal requires review, even on
+retry. The [walkthrough](../../regression/test_discovery_walkthrough_postgres.py)
+covers these cases. A partial preview can deliver authorized corrections only
+and never moves the baseline. Revoking access to the evidence for a suspension
+must keep the old approved version locked.
+
+The security view changed during development of migration 0016. Recreate
+disposable databases that ran its earlier draft before testing this revision.

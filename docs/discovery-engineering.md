@@ -181,11 +181,11 @@ and recheck versions and permissions on commit.
 
 ## Next implementation increment
 
-Start [R0](discovery-migration.md) by freezing V2 behavior. The synthetic
-scoring pack checks the evaluator. To exercise the application, create a
-versioned optical fixture pack and a coverage manifest validator.
-Include two exchanges, three independent disclosures, a duplicate, a different order,
-a withdrawal, late import, lost access and an outage. Include a database with
-no projection runs or prior reports. Assert the old six-company
-control is byte-for-byte unchanged. Publish the gap report before adding a live
-source. R0 needs no production configuration change, model key or migration.
+The [offline run](../reports/eval/discovery-cloud-run.md) records the frozen
+V2 controls, coverage gaps, disabled prototype, verification commands and
+remaining gates. Keep [R0](discovery-migration.md) as a regression check.
+Resume at R2–R3 with independently audited archives and cross-source event
+matching. Resolve ambiguous revisions, writer ownership and correction
+recovery before bringing in a provider. The previous offline scorecard
+deliberately includes bad observations. Keep those negative controls separate
+from application results. No production change is authorized by a fixture.
