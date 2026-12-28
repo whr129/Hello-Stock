@@ -103,6 +103,38 @@ corrections never rewrite earlier snapshots.
   or investment outcomes. Follow the [pilot](../../../../docs/discovery-pilot.md)
   for those separate checks.
 
+## Check collection before replay
+
+On the machine with the existing SSH tunnel, verify that a read-only
+connection already points to the intended V2 database. In a fresh shell with
+that connection configured, run the [issuer audit](../../../../scripts/audit-issuer-capture.sql)
+from the project root. Never put a password or connection string on the command
+line. Stop if the tunnel, endpoint or read-only role cannot be confirmed.
+
+```bash
+psql -X -v ON_ERROR_STOP=1 -f scripts/audit-issuer-capture.sql
+```
+
+The script uses one read-only snapshot and rolls back. Share only the nine
+issuer rows and total. It reads no article text, chat, user history or keys.
+For the 30 days ending at `measured_utc`, interpret the columns as follows.
+
+| Column | Meaning |
+| --- | --- |
+| `configured`, `recent_poll` | Fixed public issuer sources passing the collector configuration checks and those with a successful poll in the last two hours. Zero can indicate an unconfigured or disabled feed. |
+| `public_observations` | Public arrivals on those feeds. This includes rows rejected by the next two checks. |
+| `excluded_identity`, `excluded_clock_or_import` | Identity, URL or scope mismatch first, then imports, imprecise or inconsistent timestamps. The groups do not overlap. |
+| `originals`, `revisions` | Remaining first versions and later versions. An amendment may retain the original publication time. |
+| `within_30m`, `median_minutes`, `p95_minutes` | Count captured within 30 minutes, median and nearest-rank p95 from publication to observation, for originals only. Null delay means no qualifying originals. The total pools arrivals. |
+
+Investigate stale polls, rejected rows and low counts before deciding how
+much history to replay. Thirty minutes is a diagnostic cutoff. Feed success
+and low delay among observed releases cannot establish completeness. This
+query does not check current usage rights, excerpt quality, processing time,
+missed disclosures or discovery quality. For those, continue separately
+with a reviewed archive and an isolated snapshot. Never point the replay
+CLI or test suite at the tunnel.
+
 ## Use public V2 observations without writing a text export
 
 For the nine [fixed V2 issuer feeds](../../../../src/news_agent/v2/pilot_sources.py),

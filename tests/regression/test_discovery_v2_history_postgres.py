@@ -2,8 +2,11 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
+from psycopg.rows import dict_row
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 from test_alert_storage_postgres import URL, safe_url
@@ -100,6 +103,92 @@ def insert(conn, index, *, meta=None, **changes):
 def readonly(conn):
     conn.commit()
     conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+
+
+def _capture_audit(conn):
+    script = (Path(__file__).parents[2] / "scripts/audit-issuer-capture.sql").read_text()
+    conn.commit()
+    conn.execution_options(isolation_level="AUTOCOMMIT")
+    results = []
+    with conn.connection.driver_connection.cursor(row_factory=dict_row) as cursor:
+        cursor.execute(script)
+        while True:
+            if cursor.description:
+                results.append(cursor.fetchall())
+            if not cursor.nextset():
+                break
+        assert cursor.statusmessage == "ROLLBACK"
+    (rows,) = results
+    assert len(rows) == len(ISSUER_FEEDS) + 1
+    return {row["issuer"]: row for row in rows}
+
+
+def test_capture_audit_measures_only_original_arrivals(conn):
+    now = conn.scalar(text("SELECT now()"))
+    conn.execute(Source.__table__.update().values(last_success_at=now))
+    clock = dict(observed_at=now, published_at=now - timedelta(minutes=5))
+    insert(conn, 1, **clock)
+    insert(conn, 2, observed_at=now, published_at=now - timedelta(hours=30))
+    other = RELEASE + "-second"
+    insert(
+        conn, 3, revision=1, url=other, provider_key=other,
+        meta={"release_id": other, "publication_time_recovered": False},
+        observed_at=now, published_at=now - timedelta(minutes=65),
+    )
+    insert(conn, 4, meta={"historical_partial": True}, **clock)
+    insert(conn, 5, meta={"partial_history": None}, **clock)
+    insert(conn, 6, observed_at=now, published_at=now + timedelta(minutes=1))
+    insert(conn, 7, meta={"publication_time_recovered": True}, **clock)
+    insert(conn, 8, meta={"publication_time_precision": "date"}, **clock)
+    insert(conn, 9, origin="other.example", **clock)
+    insert(conn, 10, meta={"discovery_only": True}, **clock)
+    insert(conn, 11, public=False, **clock)
+    insert(conn, 12, observed_at=now - timedelta(days=31))
+    insert(conn, 13, observed_at=now + timedelta(days=1))
+    invalid = RELEASE + "?tracking"
+    insert(conn, 14, url=invalid, provider_key=invalid, meta={"release_id": invalid}, **clock)
+
+    rows = _capture_audit(conn)
+    expected = dict(
+        measured_utc=rows["AMD"]["measured_utc"], issuer="AMD", configured=1, recent_poll=1,
+        public_observations=11, excluded_identity=3, excluded_clock_or_import=5,
+        originals=2, revisions=1, within_30m=1, median_minutes=35, p95_minutes=65,
+    )
+    assert rows["AMD"] == expected and rows["TOTAL"] == dict(expected, issuer="TOTAL")
+    assert rows["INTC"]["configured"] == 0 and rows["INTC"]["median_minutes"] is None
+    assert rows["INTC"]["p95_minutes"] is None
+
+
+def test_capture_audit_tracks_fixed_issuer_bindings_and_omits_private_feeds(conn):
+    now = conn.scalar(text("SELECT now()"))
+    conn.execute(Source.__table__.update().values(owner_user_id=42, last_success_at=now))
+    insert(conn, 1, observed_at=now, published_at=now)
+    for index, (ticker, (feed, prefix, issuer)) in enumerate(ISSUER_FEEDS.items(), start=2):
+        if ticker == "AMD":
+            continue
+        host = urlsplit(feed).hostname
+        detail = {"NVDA": "", "TSLA": "press-release/"}.get(ticker, "1/")
+        url = f"https://{host}{prefix}{detail}fictional"
+        conn.execute(
+            Source.__table__.insert().values(
+                id=index, url=feed, external_account=feed, provider="issuer_rss", enabled=True,
+                last_success_at=now - timedelta(hours=3),
+                config=dict(
+                    issuer_id=issuer, issuer_ticker=ticker, research_review_kind="issuer_release",
+                    research_enabled=True, pipeline_tier="v2_issuer", alert_enabled=False,
+                ),
+            )
+        )
+        insert(
+            conn, index, source_id=index, source_identity=f"source:{index}", revision=1,
+            origin=host, url=url, provider_key=url, observed_at=now, published_at=now,
+            meta=dict(issuer_id=issuer, issuer_ticker=ticker, release_id=url),
+        )
+    rows = _capture_audit(conn)
+    assert rows["AMD"]["configured"] == rows["AMD"]["public_observations"] == 0
+    assert rows["TOTAL"]["originals"] == len(ISSUER_FEEDS) - 1
+    assert rows["TOTAL"]["recent_poll"] == 0
+    assert all(rows[ticker]["originals"] == 1 for ticker in ISSUER_FEEDS if ticker != "AMD")
 
 
 def test_replay_preserves_original_time_and_late_corrections(conn, tmp_path):
