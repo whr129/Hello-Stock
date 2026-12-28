@@ -116,10 +116,13 @@ establishes issuer identity. Keep general reporting outside primary coverage.
 
 Both the original grant and the source's current grant must permit the text,
 including its full excerpt length. A change of publisher, host, path or issuer
-excludes the older source. Require precise publication and observation times,
-exclude imports and reprints as anchors, and never substitute an older revision
-when the latest is withdrawn or inaccessible. Use vectors only with compatible
-models, extraction, timestamps and embedding rights on both sides.
+excludes the older source. Recheck stored URLs with the same parser used at
+capture before counting anchors. Reject malformed URLs, paths that escape the
+allowed directory, query strings and fragments. Require precise publication and
+observation times, exclude imports and reprints as anchors, and never substitute
+an older revision when the latest is withdrawn or inaccessible. Use vectors
+only with compatible models, extraction, timestamps and embedding rights on
+both sides.
 
 The [PostgreSQL cases](../tests/regression/test_discovery_cross_source_postgres.py)
 use fictional publishers and recorded vectors. The diagnostic checks exact IDs

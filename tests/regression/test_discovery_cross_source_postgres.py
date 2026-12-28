@@ -234,3 +234,39 @@ def test_inaccessible_latest_revision_never_revives_a_superseded_anchor(original
         shadow=result,
     )
     assert not result[1].match.candidates and not result[1].match.fallback
+
+
+@pytest.mark.parametrize(
+    ("url", "permitted"),
+    [
+        ("https://b.invalid/%72eleases/B1", True),
+        ("HTTPS://b.invalid/releases/B1", True),
+        ("https://b.invalid/releases/%2e%2e/private/B1", False),
+        ("https://b.invalid/releases/B1?token=x", False),
+        ("https://b.invalid/releases/B1#anchor", False),
+        ("https://b.invalid/releases/%252e%252e/B1", False),
+        ("https://b.invalid/releases/%5cprivate/B1", False),
+        ("https://[broken/releases/B1", False),
+    ],
+)
+def test_shadow_rechecks_the_capture_url_policy(
+    conn: Connection,  # noqa: F811
+    url: str,
+    permitted: bool,
+) -> None:
+    _enroll(conn, 2)
+    doc = document(1).model_copy(update={"url": url})
+    gen, statuses = capture(conn, "B", [doc], now=day(9), start=day(8))
+    assert statuses == (["admitted"] if permitted else ["excluded"])
+    if not permitted:
+        # Simulate a legacy or damaged URL on an otherwise eligible anchor.
+        capture(conn, "B", [document(1)], now=day(10), start=day(9), expected=gen)
+        conn.execute(db.articles.update().values(url=url))
+    anchor = conn.scalar(select(db.events.c.id))
+    results = []
+    capture(conn, "other", [_article("other", "B1")], now=day(11), start=day(10), shadow=results)
+    match = results[0].match
+    if permitted:
+        assert match.kind == "copy" and match.key == anchor
+    else:
+        assert match.key is None and not match.candidates and not match.fallback

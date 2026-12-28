@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
+from itertools import islice
 from typing import Literal
 
 from pydantic import AwareDatetime, Field
@@ -13,7 +14,7 @@ from sqlalchemy import Connection, Row, Select, Text, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from news_agent.discovery import models as db
-from news_agent.discovery.coverage import Contract, Policy, Roster
+from news_agent.discovery.coverage import Contract, Policy, Roster, matches_source_url
 from news_agent.discovery.dedup import Match, Record, postgres_match_sync
 from news_agent.discovery.extraction import NEGATIVE, Passage, extract
 from news_agent.v2.discovery import valid_embedding
@@ -122,7 +123,7 @@ _SHADOW_ANCHORS = text("""
           AND ((s.issuer=:issuer AND m.status='verified') OR (s.issuer IS NULL AND s.id=:key))
     )
     SELECT e.id, e.commitment, e.action, e.attributes, e.known_at,
-           a.origin, s.issuer, s.source, p.excerpt, p.model, p.embedded_at,
+           a.origin, a.url, s.host, s.path, s.issuer, s.source, p.excerpt, p.model, p.embedded_at,
            CASE WHEN p.model=:model AND p.embedded_at BETWEEN e.known_at AND :now
                   AND e.extractor=:extractor AND s.uses ? 'embed' AND c.uses ? 'embed'
                 THEN p.embedding::text END AS embedding
@@ -137,12 +138,11 @@ _SHADOW_ANCHORS = text("""
       AND a.generation=e.generation AND s.enrollment<=e.generation AND s.registered<=e.known_at
       AND s.valid_from<=a.published_at AND a.published_at<=a.observed_at
       AND a.observed_at<=e.known_at
-      AND starts_with(a.url, 'https://' || s.host || s.path)
       AND length(p.excerpt) BETWEEN 1 AND least(s.quote_limit,c.quote_limit)
       AND (s.issuer IS NULL OR EXISTS (
           SELECT 1 FROM discovery_event_companies ec WHERE ec.event_id=e.id AND ec.issuer=s.issuer
       ))
-    ORDER BY (e.commitment=:commitment) DESC, e.known_at DESC, e.id LIMIT 501
+    ORDER BY (e.commitment=:commitment) DESC, e.known_at DESC, e.id
 """)
 
 
@@ -198,8 +198,9 @@ def _shadow(
         model=vector.model if vector else None,
         embedded_at=now if vector else None,
     )
-    rows = conn.execute(
-        _SHADOW_ANCHORS,
+    # Stream in priority order so a denied URL cannot use a slot or signal truncation.
+    with conn.execute(
+        _SHADOW_ANCHORS.execution_options(yield_per=100),
         dict(
             gen=gen,
             product=doc.product,
@@ -211,7 +212,9 @@ def _shadow(
             model=incoming.model,
             extractor=_EXTRACTOR,
         ),
-    ).all()
+    ) as stream:
+        permitted = (r for r in stream if matches_source_url(r.url, r.host, r.path))
+        rows = list(islice(permitted, 501))
     anchors = [
         Record(
             r.id,
