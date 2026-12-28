@@ -1,0 +1,3 @@
+{"source":"issuer-a","provider_key":"orders","revision":1,"published_at":"2026-05-09T12:00:00Z","facts":[{"action":"order","period":"Q2 2026","amount":"12000000","currency":"USD"}]}
+{"source":"issuer-a","provider_key":"orders","revision":2,"published_at":"2026-05-12T12:00:00Z","facts":[{"action":"withdrawal","period":"Q2 2026","amount":"12000000","currency":"USD"}]}
+{"source":"issuer-a","provider_key":"old","revision":1,"published_at":"2026-05-08T12:00:00Z","facts":[{"action":"shipment","period":"Q2 2026"}]}
