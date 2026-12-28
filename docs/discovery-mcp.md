@@ -167,3 +167,26 @@ ratings, memory, prompt text, chat IDs and credentials outside the MCP role.
 Grant reviewed views only. Limit request and response sizes and authenticate
 initialization, discovery and calls. Keep VPS loopback and separate client
 credentials. Remote Codex awaits Tailscale and a separate access review.
+
+### Indirect supplier evidence
+
+In the offline catalog, `get_companies` scoped to an approved theme and
+`rank_research` for companies can include `indirect_path`. This is a
+hypothesis about demand. It cannot supply a theme vote, rank bonus, customer
+identity, contract, sales share or attention label. The daily and theme
+previews retain the two source references together and explain the alternative
+that the orders could relate to another project.
+
+The [initial rule](../src/news_agent/discovery/exposure.py) recognizes
+attributed orders received by a supplier alongside an independent buyer
+placing orders or a manufacturer reporting shipments in the same product
+and period. Roles come from the dated roster. A buyer's order takes
+precedence over a manufacturer's shipment for the same path. Both endpoints
+require their own eligible primary disclosure within the approved evidence,
+current access, complete period coverage and precise publication times.
+A role alone, a news mention or a similarity match cannot form a path.
+A withdrawal, owner lock or revocation removes the affected hypothesis.
+
+The rule abstains on unrecognized wording. Expanding to spending plans,
+infrastructure and bottleneck suppliers, choosing among multiple suppliers
+and measuring recall on independent news remain open.

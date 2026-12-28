@@ -11,6 +11,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import Connection, text
 
+from .exposure import indirect_path
 from .ranking import VERSION, rank_research
 
 TOOLS = (
@@ -354,6 +355,16 @@ def _cases(
         for row, fact in zip(group, facts, strict=True):
             if fact not in scoped:
                 continue
+            path = None
+            if (
+                eligible
+                and row.disclosed
+                and row.issuer == fact["issuer"]
+                and row.role == fact["role"]
+                and cohort
+                and coverage["covered_period"] == cohort
+            ):
+                path = indirect_path(fact, facts)
             companies.append(
                 dict(
                     **common,
@@ -371,6 +382,7 @@ def _cases(
                     claim=row.event_id,
                     developments=len(ids),
                     disclosed=row.disclosed,
+                    indirect_path=path,
                     scale="commitment" if fact["action"] == "order" else "unknown",
                     materiality=fact["materiality"],
                 )
