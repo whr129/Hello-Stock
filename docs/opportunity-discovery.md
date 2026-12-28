@@ -187,7 +187,12 @@ existing Telegram, alerts, research, administration and memory available.
 
 ## First engineering milestone
 
-Start with A. Use isolated evidence and keep V2 outputs as a control.
+**Current decision** — Keep discovery in private preview. The
+[offline walkthrough and evidence](../reports/eval/discovery-cloud-run.md)
+cover the fictional optical case. No real discovery, savings or investment
+outcome has been established. Keep the following as repeatable acceptance checks.
+
+Use isolated evidence and keep V2 outputs as a control.
 Demonstrate the new reads and report skills with zero prior research runs.
 No remote connection, production write, model spend or Telegram send is needed.
 

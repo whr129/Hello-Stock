@@ -7,6 +7,14 @@ follow the evidence to a company and return months later to learn what changed.
 Each section describes proposed behavior and a test the engineering team can
 demonstrate. An optical example alone does not complete P0.
 
+**Next product decision** — Can the investor trust a discovery enough to
+spend an hour investigating it? The [offline walkthrough](../reports/eval/discovery-cloud-run.md#walkthrough-and-source-gap-report)
+shows the supplier’s order, a held two-company case and a later withdrawal.
+The next review needs an independent inventory of releases, including missed
+ones, and a beneficiary outside the obvious issuers. Measure the delay from
+the third qualifying disclosure to the first supported brief. Record which
+ideas the investor already knew before seeing them.
+
 ## 1. Coverage and source quality
 
 **Investor question** — Which parts of the US market did you actually check?
