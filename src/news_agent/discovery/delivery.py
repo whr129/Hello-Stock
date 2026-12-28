@@ -233,13 +233,16 @@ class PrivateInbox:
         zone: str = "America/New_York",
     ) -> str | None:
         """Bind private quality sections only after the public skill has finished."""
-        if request.trigger != "scheduled" or report.status != "complete":
+        partial = report.status == "partial" and bool(report.corrections) and not report.items
+        if request.trigger != "scheduled" or (report.status != "complete" and not partial):
             return None
+        if partial:
+            weekly, monthly = "", None
         local = request.end.astimezone(ZoneInfo(zone))
         state = self._state(db)
         channel = "weekly" if request.skill == "weekly-review" else "daily"
         if channel == "daily":
-            if local.weekday() == 0 and "weekly" in state["enabled"]:
+            if local.weekday() == 0 and "weekly" in state["enabled"] and not partial:
                 return None
             if weekly or monthly:
                 raise ValueError("weekly attachments only")
@@ -266,6 +269,7 @@ class PrivateInbox:
                 "text": text,
                 "refs": refs,
                 "policy": report.policy,
+                "partial": partial,
                 "fallback": report.fallback,
                 "skill_digest": report.skill_digest,
                 "zone": zone,
@@ -389,7 +393,7 @@ class PrivateInbox:
             (
                 datetime.fromisoformat(payload["cutoff"])
                 for payload in payloads
-                if payload.get("zone") == zone
+                if payload.get("zone") == zone and not payload.get("partial")
             ),
             default=None,
         )

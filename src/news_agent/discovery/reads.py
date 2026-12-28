@@ -206,10 +206,7 @@ def _bound_links(conn: Connection, at: datetime, gen: int) -> list:
             WHERE generation<=:gen AND known_at<=:at
             ORDER BY mechanism,revision DESC
         )
-        SELECT s.*, EXISTS (
-          SELECT 1 FROM discovery_read_support x WHERE x.mechanism=s.mechanism
-          AND x.revision>s.revision AND x.status='suspended'
-        ) AS locked
+        SELECT s.*
         FROM discovery_read_support s JOIN latest ON s.id=latest.id
         ORDER BY s.mechanism,s.issuer LIMIT 2001
     """),

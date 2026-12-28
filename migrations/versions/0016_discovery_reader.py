@@ -54,7 +54,10 @@ def upgrade() -> None:
     op.execute("""
         CREATE VIEW discovery_read_support WITH (security_barrier=true) AS
         SELECT t.id,t.mechanism,t.revision,t.status,t.generation,g.known_at,
-               l.event_id, x.issuer,x.role,x.disclosed,x.risk,x.question
+               l.event_id, x.issuer,x.role,x.disclosed,x.risk,x.question,
+               EXISTS (SELECT 1 FROM discovery_theme_revisions newer
+                       WHERE newer.mechanism=t.mechanism AND newer.revision>t.revision
+                         AND newer.status='suspended') AS locked
         FROM discovery_theme_revisions t
         JOIN discovery_generations g ON g.id=t.generation
         JOIN discovery_theme_events l ON l.theme_id=t.id

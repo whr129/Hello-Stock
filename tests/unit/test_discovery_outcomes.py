@@ -260,3 +260,15 @@ def test_synthetic_cli_preserves_aggregate_boundary(capsys, monkeypatch):
     assert data["cohort"] == "synthetic" and data["signals"] == 6
     assert "2025-12" in data["monthly_preview"] and "grouping" in data["weekly_preview"]
     assert "approval_refs" not in str(data) and "business_refs" not in str(data)
+
+
+def test_backfilled_older_disclosure_does_not_overwrite_newer_contradiction():
+    older = _review(
+        published_at="2025-10-24T12:00:00Z",
+        observed_at="2025-11-03T13:00:00Z",
+        verdict="confirmed",
+        ref="earlier",
+    )
+    rows = evaluate([_approval()], [_review(), older], _market(), CUTOFF)
+    assert rows[1]["business"] == "contradicted"
+    assert rows[1]["business_refs"] == ["review"]

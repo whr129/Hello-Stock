@@ -203,16 +203,15 @@ def _event(
     doc: Document,
     article: str,
     row: Passage,
-    slot: int,
     *,
     key: str,
     now: datetime,
     shadow: list[ShadowMatch] | None,
     embeddings: Mapping[str, RecordedVector],
 ) -> str:
-    # A scoped document may contain multiple independent rows. Only an explicit
-    # commitment reference can target a correction of an earlier release.
-    event = fingerprint(policy.issuer or policy.source, doc.commitment, str(slot))
+    # Retain the original single-statement identifier. Sentence order cannot
+    # reliably identify a commitment when a publisher edits a multi-row release.
+    event = fingerprint(policy.issuer or policy.source, doc.commitment, "0")
     prior = (
         conn.execute(
             select(db.events)
@@ -237,26 +236,38 @@ def _event(
             excerpt=row.excerpt,
         )
     )
+    diagnostic = None
     if shadow is not None and not doc.imported:
-        shadow.append(_shadow(conn, gen, policy, key, doc, row, ref, now, embeddings))
-    if (
-        prior
-        and prior["action"] == row.action
-        and prior["product"] == doc.product
-        and prior["period"] == row.period
-        and prior["attributes"] == row.attributes
-    ):
-        previous = conn.scalar(
-            select(db.passages.c.excerpt)
-            .join(db.evidence, db.evidence.c.passage == db.passages.c.id)
-            .where(db.evidence.c.event_id == prior["id"])
-            .limit(1)
-        )
-        if previous == row.excerpt:
-            _cite(conn, prior["id"], ref, row, "reprint")
-            return "reprint"
-    if prior and (prior["period"] != row.period or prior["product"] != doc.product):
-        raise ValueError("commitment scope changed")
+        diagnostic = _shadow(conn, gen, policy, key, doc, row, ref, now, embeddings)
+    if prior:
+        if prior["period"] != row.period or prior["product"] != doc.product:
+            return "unresolved"
+        # Compare against all versions before advancing the chain. A delayed copy
+        # belongs to the original event even if that event has since been withdrawn.
+        history = conn.execute(
+            text("""
+            SELECT e.id, p.excerpt, a.published_at
+            FROM discovery_event_revisions e
+            JOIN discovery_event_evidence l ON l.event_id=e.id
+            JOIN discovery_passages p ON p.id=l.passage
+            JOIN discovery_article_revisions a ON a.id=p.article_id
+            WHERE e.event=:event AND l.field='action' AND l.stance<>'reprint'
+            ORDER BY e.revision DESC
+        """),
+            dict(event=event),
+        ).all()
+        for older in history:
+            if older.excerpt == row.excerpt:
+                if shadow is not None and diagnostic is not None:
+                    shadow.append(diagnostic)
+                _cite(conn, older.id, ref, row, "reprint")
+                return "reprint"
+        if history and doc.published_at < history[0].published_at:
+            return "unresolved"
+        if prior["reason"] == "correction" and row.action not in NEGATIVE | {"correction"}:
+            return "unresolved"
+    if shadow is not None and diagnostic is not None:
+        shadow.append(diagnostic)
     if row.action in NEGATIVE or row.action == "correction":
         stance = "correction"
     else:
@@ -330,7 +341,8 @@ def _store(
     ):
         return "excluded"
     rows = extract(doc.body, product=doc.product, limit=policy.quote_limit)
-    if not rows:
+    # A document with several statements needs explicit per-row commitment IDs.
+    if len(rows) != 1:
         return "unresolved"
     articles = db.articles.c
     previous = (
@@ -348,33 +360,34 @@ def _store(
         return "duplicate"
     revision = previous["revision"] + 1 if previous else 1
     article = fingerprint(key, doc.provider_key, str(revision))
-    conn.execute(
-        db.articles.insert().values(
-            id=article,
-            generation=gen,
-            policy=key,
-            revision=revision,
-            fingerprint=digest,
-            **doc.model_dump(exclude={"body", "product", "commitment"}),
+    with conn.begin_nested() as savepoint:
+        conn.execute(
+            db.articles.insert().values(
+                id=article,
+                generation=gen,
+                policy=key,
+                revision=revision,
+                fingerprint=digest,
+                **doc.model_dump(exclude={"body", "product", "commitment"}),
+            )
         )
-    )
-    statuses = [
-        _event(
+        status = _event(
             conn,
             gen,
             policy,
             doc,
             article,
-            p,
-            i,
+            rows[0],
             key=key,
             now=now,
             shadow=shadow,
             embeddings=embeddings or {},
         )
-        for i, p in enumerate(rows)
-    ]
-    return "reprint" if all(s == "reprint" for s in statuses) else "admitted"
+        if status == "unresolved":
+            # Roll back the provisional citation so a retry cannot report a duplicate.
+            savepoint.rollback()
+            return status
+    return "reprint" if status == "reprint" else "admitted"
 
 
 def _policy(conn: Connection, source: str, now: datetime) -> tuple[str, Policy]:

@@ -124,8 +124,10 @@ def evaluate(
         row["business"] = "unresolved"
         known = [d for d in evidence[approval.mechanism] if timestamp(d.observed_at) <= closed]
         if known:
-            latest = max(timestamp(d.observed_at) for d in known)
-            current = [d for d in known if timestamp(d.observed_at) == latest]
+            # Observation controls availability. Backfilling an older release cannot
+            # supersede a newer published disclosure already known by this horizon.
+            latest = max(timestamp(d.published_at) for d in known)
+            current = [d for d in known if timestamp(d.published_at) == latest]
             if all(d.permitted for d in current):
                 verdicts = {d.verdict for d in current}
                 if len(verdicts) == 1:

@@ -25,6 +25,9 @@ MONEY = re.compile(
 )
 PERIOD = re.compile(r"\b(?:Q[1-4] |FY ?)\d{4}\b", re.I)
 NEGATIVE = {"cancellation", "delay", "withdrawal"}
+DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?"
+MAY_DATE = re.compile(rf"\b(?:May\s+(?:{DAY}|(?:19|20)\d{{2}})|{DAY}\s+May)\b", re.I)
+UNCERTAIN = re.compile(r"\b(?:no|not|never|might|may|expects?|if|could|unless)\b|n['’]t\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -44,15 +47,16 @@ def extract(body: str, *, product: str, limit: int = 2000) -> list[Passage]:
     """Preserve the full sentence or row. No extrapolation from clipped fragments."""
     if not product.strip():
         return []
+    subject = re.compile(rf"(?<!\w){re.escape(product.strip())}(?!\w)", re.I)
     rows = []
     for fragment in re.finditer(r"(?:[^\n.!?]|\.(?=\d))+[.!?]?", body):
         line = fragment[0].strip()
         if (
             not line
             or len(line) > min(limit, 2000)
-            or product.casefold() not in line.casefold()
+            or not subject.search(line)
             or line.endswith("?")
-            or re.search(r"\b(no|not|never|might|may|expects?|if|could|unless)\b", line, re.I)
+            or UNCERTAIN.search(MAY_DATE.sub(" ", line))
         ):
             continue
         periods = PERIOD.findall(line)
@@ -65,7 +69,7 @@ def extract(body: str, *, product: str, limit: int = 2000) -> list[Passage]:
             continue
         attributes = {}
         amounts = list(MONEY.finditer(line))
-        if len(amounts) == 1 and not re.search(r"[,~]|\d\s*[-–]\s*\d", line):
+        if len(amounts) == 1 and not re.search(r"\d,\d|~|\d\s*[-–]\s*\d", line):
             money = amounts[0]
             unit = (money["unit"] or "").lower()
             currency = "USD" if money["currency"].strip().upper() in {"$", "USD"} else "EUR"

@@ -340,3 +340,62 @@ async def test_async_transaction_rejects_an_application_role():
                 await connection.execute(text(f"DROP ROLE {role}"))
     finally:
         await admin.dispose()
+
+
+def test_old_pin_stays_locked_when_the_suspension_itself_loses_read_access(conn):
+    from news_agent.discovery import models as db
+    from news_agent.discovery.publication import owner_action
+
+    approve(conn)
+    get = reader(conn)
+    original = get("get_themes", as_of=day(11))
+    assert original["items"]
+    owner_action(
+        conn,
+        owner=7,
+        sender=7,
+        chat=7,
+        action="revert",
+        expected=1,
+        mechanism=MECHANISM,
+        now=day(12),
+    )
+    # A restricted supporting reference removes the newer revision from the
+    # projection. The earlier public records must still carry the current veto.
+    expected = conn.scalar(
+        text(
+            "SELECT c.generation FROM discovery_checkpoints c JOIN discovery_source_policies p "
+            "ON c.policy=p.id WHERE p.issuer='A'"
+        )
+    )
+    poll(
+        conn,
+        0,
+        commitment="D1",
+        provider_key="D1",
+        expected=expected,
+        body="A shipped optical equipment for an additional site in a separate market in Q2 2026.",
+        observed_at=day(13),
+    )
+    newer = conn.scalar(
+        db.themes.select()
+        .with_only_columns(db.themes.c.id)
+        .where(db.themes.c.status == "suspended")
+    )
+    event = conn.scalar(
+        db.events.select().with_only_columns(db.events.c.id).where(db.events.c.commitment == "D1")
+    )
+    conn.execute(
+        db.support.insert().values(theme_id=newer, event_id=event, field="action", stance="support")
+    )
+    conn.execute(db.policies.update().where(db.policies.c.source == "A").values(quote_limit=60))
+    restricted(conn)
+    assert (
+        conn.scalar(text("SELECT count(*) FROM discovery_read_support WHERE status='suspended'"))
+        == 0
+    )
+    assert (
+        conn.scalar(text("SELECT count(*) FROM discovery_read_support WHERE status='approved'"))
+        == 3
+    )
+    assert not get("get_themes", read_pin=original["read_pin"])["items"]

@@ -218,3 +218,28 @@ async def test_quiet_period_and_known_presend_failure(db: sa.Connection) -> None
     assert OWNER.reconcile(db, again, now=NOW, message=2)
     assert OWNER.notice(db, notice(6), now=NOW, expires=EXPIRY)
     assert not OWNER.claim(db, EXPIRY, revalidate=lambda _: True)
+
+
+async def test_authorized_partial_corrections_do_not_advance_summary_baseline(db):
+    async def outage(tool, args):
+        assert tool == "get_changes"
+        return dict(
+            status="partial",
+            gaps=["incomplete_coverage"],
+            corrections=[item(1)],
+            items=[],
+            read_pin="X",
+            corrections_complete=True,
+        )
+
+    OWNER.configure(db, **AUTH, enabled=ALL)
+    review = request()
+    report = await run_report(review, outage)
+    assert report.status == "partial"
+    assert OWNER.summary(db, review, report, expires=EXPIRY, weekly="Unrelated weekly")
+    preview = OWNER.claim(
+        db, NOW, revalidate=lambda payload: payload["refs"] == {"Item-1": ["event.1@1.fact"]}
+    )
+    assert preview and preview.text.startswith("Correction") and "Unrelated" not in preview.text
+    assert OWNER.reconcile(db, preview, now=NOW, message=55)
+    assert OWNER.baseline(db, "weekly") is None

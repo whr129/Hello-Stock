@@ -248,3 +248,52 @@ def test_unresolved_correction_cannot_be_third_confirmation(conn):
     poll(conn, 2, body="C amended optical volume testing in Q2 2026.")
     packet = prepare(conn, "optical", MECHANISM, day(10))
     assert not packet.eligibility.eligible
+
+
+def test_dated_withdrawal_and_late_reprint_never_restore_positive(conn):
+    approve(conn)
+    prior = conn.scalar(
+        text(
+            "SELECT generation FROM discovery_checkpoints c "
+            "JOIN discovery_source_policies p ON p.id=c.policy WHERE p.issuer='B'"
+        )
+    )
+    gen, statuses = poll(conn, 3, expected=prior, body="On May 12, " + document(3).body)
+    assert statuses == ["admitted"]
+    assert conn.scalar(select(db.notices.c.status)) == "cancelled"
+    old = document(1).model_copy(update={"provider_key": "late", "observed_at": day(13)})
+    _, statuses = capture(conn, "B", [old], start=day(12), now=day(13), expected=gen)
+    assert statuses == ["reprint"]
+    assert conn.scalars(
+        select(db.events.c.validity)
+        .where(db.events.c.commitment == "B1")
+        .order_by(db.events.c.revision)
+    ).all() == ["active", "withdrawn"]
+    assert not prepare(conn, "optical", MECHANISM, day(14)).eligibility.eligible
+
+
+def test_ambiguous_multi_statement_correction_does_not_reassign_events(conn):
+    gen, _ = poll(conn, 1)
+    gen, changes = poll(conn, 3, expected=gen, body=document(1).body + " " + document(3).body)
+    assert changes == ["unresolved"]
+    assert not conn.scalar(select(db.checkpoints.c.complete))
+    assert conn.scalar(select(func.count()).select_from(db.events)) == 1
+
+
+def test_unresolved_post_withdrawal_retry_never_becomes_a_duplicate(conn):
+    gen, _ = poll(conn, 1)
+    gen, _ = poll(conn, 3, expected=gen)
+    late = document(1).model_copy(
+        update={
+            "provider_key": "reworded",
+            "body": "B reported optical production orders in Q2 2026.",
+            "published_at": day(13),
+            "observed_at": day(13),
+        }
+    )
+    for n in (14, 15):
+        gen, statuses = capture(conn, "B", [late], start=day(n - 1), now=day(n), expected=gen)
+        assert statuses == ["unresolved"]
+        assert not conn.scalar(select(db.checkpoints.c.complete))
+        for table in (db.events, db.articles, db.passages):
+            assert conn.scalar(select(func.count()).select_from(table)) == 2
