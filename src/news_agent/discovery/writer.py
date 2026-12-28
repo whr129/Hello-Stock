@@ -114,7 +114,8 @@ _SHADOW_ANCHORS = text("""
     ), anchors AS (
         SELECT e.*, l.passage, l.extractor, count(*) OVER (PARTITION BY e.id) AS originals
         FROM latest e JOIN discovery_event_evidence l ON l.event_id=e.id
-        WHERE e.validity='active' AND e.product=:product AND e.period=:period
+        WHERE e.validity='active' AND e.product=:product
+          AND (e.period=:period OR (:reversal AND e.commitment=:commitment))
           AND l.field='action' AND l.stance<>'reprint'
     ), permitted AS (
         SELECT s.*, r.generation AS enrollment, g.known_at AS registered
@@ -127,7 +128,7 @@ _SHADOW_ANCHORS = text("""
           AND r.generation<=:gen AND r.effective<=:now AND g.known_at<=:now
           AND ((s.issuer=:issuer AND m.status='verified') OR (s.issuer IS NULL AND s.id=:key))
     )
-    SELECT e.id, e.commitment, e.action, e.attributes, e.known_at,
+    SELECT e.id, e.commitment, e.action, e.attributes, e.known_at, e.period,
            a.origin, a.url, s.host, s.path, s.issuer, s.source, p.excerpt, p.model, p.embedded_at,
            CASE WHEN p.model=:model AND p.embedded_at BETWEEN e.known_at AND :now
                   AND e.extractor=:extractor AND s.uses ? 'embed' AND c.uses ? 'embed'
@@ -162,7 +163,7 @@ def _shadow(
     now: datetime,
     vectors: Mapping[str, RecordedVector],
 ) -> ShadowMatch:
-    """Compare canonical passages for the same verified issuer, product and period.
+    """Compare one issuer and product. Only exact-ID reversals can cross periods.
 
     The comparison cannot write a link, change the event key or supply a vote.
     An unavailable vector leaves exact and lexical comparisons intact.
@@ -210,6 +211,7 @@ def _shadow(
             gen=gen,
             product=doc.product,
             period=row.period,
+            reversal=row.action in NEGATIVE | {"correction"},
             key=key,
             issuer=policy.issuer,
             now=now,
@@ -226,7 +228,7 @@ def _shadow(
             r.excerpt,
             r.issuer or r.source,
             doc.product,
-            row.period,
+            r.period,
             r.action,
             r.known_at,
             order_id=r.commitment,

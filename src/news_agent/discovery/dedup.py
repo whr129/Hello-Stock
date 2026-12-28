@@ -113,7 +113,7 @@ def _compare(new: Record, old: Record, *, retrieved: bool) -> Match:
     order = False
     if new.order_id and old.order_id:
         if (new.order_scope or new.issuer_id) != (old.order_scope or old.issuer_id):
-            return unclear
+            return different if new.period != old.period else unclear
         if new.order_id != old.order_id:
             return different
         order = True

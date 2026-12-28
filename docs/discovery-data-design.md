@@ -269,8 +269,9 @@ affected approval for review and leave the poll incomplete. Other unverified
 changes remain unresolved. Imports cannot reverse a current claim.
 
 A pending vote must recheck source coverage. An incomplete interval recorded
-at or after a supporting event blocks approval until later successful collection
-covers the gap in full. Only repairs known at the requested cutoff count.
+since the commitment's first revision blocks approval until later successful
+collection covers the gap in full. Rewording a claim cannot reset that clock.
+Only repairs known at the requested cutoff count.
 An unrelated successful poll cannot clear the gap. A suspended approval
 still requires explicit restoration. See the [cross-period controls](../tests/regression/test_discovery_reversal_period_postgres.py).
 

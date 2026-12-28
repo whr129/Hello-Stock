@@ -172,7 +172,9 @@ any promotion.
 
 Pass a `shadow` list to the [isolated writer](../src/news_agent/discovery/writer.py)
 to compare the latest known revision of each commitment across reviewed
-sources for the same verified issuer, product and period. An unbound publisher
+sources for the same verified issuer, product and period. Reversals with an
+exact scoped ID can surface a [period conflict](discovery-data-design.md#corrections)
+for review without any automatic pair match. An unbound publisher
 stays within its own policy. A matching name, origin or order number never
 establishes issuer identity. Keep general reporting outside primary coverage.
 

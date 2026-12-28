@@ -39,7 +39,19 @@ def _states(connection):
 def test_same_disclosure_supersedes_order_even_if_period_changes(conn, verb):  # noqa: F811
     approve(conn)
     body = f"B {verb} optical production orders of $12m in Q3 2026."
-    gen, statuses = poll(conn, 3, expected=_checkpoint(conn), body=body)
+    diagnostic = []
+    gen, statuses = capture(
+        conn,
+        "B",
+        [document(3).model_copy(update={"body": body})],
+        start=day(11),
+        now=day(12),
+        expected=_checkpoint(conn),
+        shadow=diagnostic,
+    )
+    # The pair matcher lacks the full revision history available to the writer.
+    assert diagnostic[0].match.reason == "period_conflict"
+    assert diagnostic[0].match.key is None
     assert statuses == ["admitted"]
     assert _states(conn) == ["approved", "suspended"]
     assert conn.scalar(select(db.notices.c.status)) == "cancelled"
@@ -95,6 +107,9 @@ def test_id_alone_flags_period_for_review_without_linking(conn):  # noqa: F811
             assert held.reason == "period_conflict"
             assert run(replace(new, order_id="different"), [old], mode=mode).kind == "distinct"
             assert run(replace(new, action="order"), [old], mode=mode).kind == "distinct"
+            us = replace(old, order_scope="US")
+            uk = replace(old, key="uk", order_scope="UK", period="Q3")
+            assert run(uk, [us], mode=mode).kind == "distinct"
 
 
 def test_outstanding_vote_cannot_bypass_unreconciled_revision(conn):  # noqa: F811
@@ -108,8 +123,16 @@ def test_outstanding_vote_cannot_bypass_unreconciled_revision(conn):  # noqa: F8
     gen, _ = capture(conn, "B", [incoming], start=day(11), now=day(12), expected=_checkpoint(conn))
     assert replay_vote(conn, pending, VOTE, day(12)) == "stale_or_ineligible"
     assert prepare(conn, "optical", MECHANISM, day(10)).eligibility.eligible
-    # A later unrelated success leaves the original interval unresolved.
-    gen, _ = capture(conn, "B", [], start=day(12), now=day(13), expected=gen)
+    # Neither a later poll nor a rewording of the old order repairs a missed interval.
+    reworded = document(1).model_copy(
+        update={
+            "published_at": day(13),
+            "observed_at": day(13),
+            "body": "B reported optical orders of $12m in Q2 2026.",
+        }
+    )
+    gen, status = capture(conn, "B", [reworded], start=day(12), now=day(13), expected=gen)
+    assert status == ["admitted"]
     assert not prepare(conn, "optical", MECHANISM, day(13)).eligibility.eligible
     capture(conn, "B", [], start=day(11), now=day(14), expected=gen)
     assert prepare(conn, "optical", MECHANISM, day(14)).eligibility.eligible

@@ -150,7 +150,8 @@ def _observations(conn: Connection, product: str, mechanism: str, now: datetime)
     # Replace revisions before filtering. Never count mirrors, imported history or news.
     query = text("""
         WITH current AS (
-          SELECT DISTINCT ON (event) e.*, g.known_at
+          SELECT DISTINCT ON (event) e.*, g.known_at,
+                 min(e.generation) OVER (PARTITION BY event) AS first_generation
           FROM discovery_event_revisions e JOIN discovery_generations g ON g.id=e.generation
           WHERE g.known_at<=:now ORDER BY event,revision DESC
         )
@@ -159,7 +160,8 @@ def _observations(conn: Connection, product: str, mechanism: str, now: datetime)
                NOT EXISTS (
                    SELECT FROM discovery_coverage_intervals gap
                    JOIN discovery_generations gg ON gg.id=gap.generation
-                   WHERE gap.policy=s.id AND NOT gap.complete AND gap.generation>=e.generation
+                   WHERE gap.policy=s.id AND NOT gap.complete
+                     AND gap.generation>=e.first_generation
                      AND gg.known_at<=:now AND NOT coalesce((
                          SELECT range_agg(tstzrange(fix.start_at,fix.end_at))
                                 @> tstzrange(gap.start_at,gap.end_at)
