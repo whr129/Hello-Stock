@@ -3,6 +3,22 @@
 import re
 
 
+def conflicting_subject(
+    excerpt: str, issuer: str | None, ticker: str | None, aliases: list
+) -> bool:
+    """Do not treat a different named actor as the issuer filing the statement."""
+    if not issuer:
+        return False
+    actor = re.match(
+        r"^([\w.-]+)\s+(?:placed|received|secured|won|shipped|commissioned)\b",
+        excerpt,
+        re.I,
+    )
+    return bool(
+        actor and actor[1].casefold() not in {v.casefold() for v in [issuer, ticker, *aliases] if v}
+    )
+
+
 def _activity(fact: dict) -> str | None:
     """Require an issuer-attributed action and product in one controlled clause."""
     if (

@@ -49,7 +49,8 @@ def extract(body: str, *, product: str, limit: int = 2000) -> list[Passage]:
         return []
     subject = re.compile(rf"(?<!\w){re.escape(product.strip())}(?!\w)", re.I)
     rows = []
-    for fragment in re.finditer(r"(?:[^\n.!?]|\.(?=\d))+[.!?]?", body):
+    # A line wrap can separate a negation or condition from its subject.
+    for fragment in re.finditer(r"(?:[^.!?]|\.(?=\d))+[.!?]?", body):
         line = fragment[0].strip()
         if (
             not line
