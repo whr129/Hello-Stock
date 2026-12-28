@@ -142,13 +142,16 @@ Keep the private packets and reviewer notes out of Git.
    `Packet(incoming, tuple(history))` with 1–500 unique, authorized prior
    anchors at that cutoff. Use opaque keys. Verify rights before each run,
    including embedding permissions. Preserve actual model names and vector
-   availability times. Only use identifiers observable from the passages.
+   availability times. A vector dated before its own passage invalidates the
+   pack. Only use identifiers observable from the passages.
 2. Independently adjudicate each query. Use
    `Label(query, relation, prior, direct=False)` for a canonical prior and
    `copy`, `same` (independent account), `update` or `conflict`. Mark
-   `direct=True` for pairs matching by exact body or scoped order before
-   retrieval. Use `Label(query, "distinct")` or `Label(query, "unresolved")`
-   when no link is justified. Reject an incomplete census or missing anchor.
+   `direct=True` for a complete normalized body match or a shared scoped
+   order ID. A period mismatch can still lose the update. That miss counts
+   against end-to-end recall and stays outside candidate recall. Use
+   `Label(query, "distinct")` or `Label(query, "unresolved")` when no link
+   is justified. Reject an incomplete census or missing anchor.
 3. Pass the two lists to `compare(packets, labels, dataset="development", conn=conn, k=10)`.
    Supply a SQLAlchemy connection in a read-only transaction on isolated
    pgvector with SQL logging off and hidden parameters. Freeze K and code

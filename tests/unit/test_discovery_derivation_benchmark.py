@@ -31,7 +31,8 @@ BASE = Record(
     model="fixture",
     embedded_at=NOW,
 )
-REPRINT = replace(BASE, key="reprint", known_at=NOW + timedelta(days=1))
+ARRIVAL = NOW + timedelta(days=1)
+REPRINT = replace(BASE, key="reprint", known_at=ARRIVAL, embedded_at=ARRIVAL)
 ORDER = replace(BASE, order_id="AW-1")
 COPY = replace(REPRINT, order_id="AW-1")
 #: id, prior, incoming. Label these separately from the observed evidence.
@@ -113,6 +114,33 @@ def _benchmark(conn: Connection | None = None) -> None:
     assert report["hybrid_fallback"]["B"]["candidate_hits"] == 1
     assert BASE.text not in json.dumps(report) and "plant-west" not in json.dumps(report)
     _adverse_controls(conn)
+    _clock_and_stratum_controls(conn)
+
+
+def _clock_and_stratum_controls(conn: Connection | None) -> None:
+    # A vector cannot predate the passage it represents on either side of q06.
+    query = replace(REPRINT, key="q06", text="Tester bookings", origin_id="wire")
+    label = Label(query.key, "same", BASE.key)
+    for invalid in (
+        Packet(query, (replace(BASE, embedded_at=NOW - timedelta(days=1)),)),
+        Packet(replace(query, embedded_at=NOW), (BASE,)),
+    ):
+        with pytest.raises(ValueError, match="predate"):
+            compare([invalid], [label], dataset="synthetic", conn=conn)
+
+    # An extracted period error can block the link, but it must never
+    # reclassify the scoped order or a complete verbatim copy as a search.
+    withdrawn = replace(COPY, action="withdrawal", text="Withdrawn order AW-1", period="Q2")
+    for packet, relation in (
+        (Packet(withdrawn, (ORDER,)), "update"),
+        (Packet(replace(REPRINT, text="  " + BASE.text.upper(), period="Q2"), (BASE,)), "copy"),
+    ):
+        label = Label(packet.incoming.key, relation, BASE.key, direct=True)
+        report = compare([packet], [label], dataset="synthetic", conn=conn)
+        for row in report["arms"].values():
+            assert row["labelled_links"] == row["missed_duplicates"] == 1
+            assert row["candidate_queries"] == 0 and row["candidate_recall"] is None
+            assert row["missed_updates"] == int(relation == "update")
 
 
 def _adverse_controls(conn: Connection | None) -> None:
@@ -168,6 +196,8 @@ def test_require_separate_complete_labels_and_known_permitted_anchors() -> None:
         ([packet], [replace(label, query="other")]),
         ([packet], [replace(label, relation="distinct")]),
         ([packet], [replace(label, direct=False)]),
+        ([Packet(replace(COPY, order_scope="other", text="Booked"), (ORDER,))], [label]),
+        ([Packet(replace(REPRINT, complete=False), (BASE,))], [label]),
         ([replace(packet, history=(BASE, BASE))], [label]),
         ([replace(packet, history=(REPRINT,))], [label]),
         ([replace(packet, history=(replace(BASE, permitted=False),))], [label]),

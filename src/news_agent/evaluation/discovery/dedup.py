@@ -10,7 +10,7 @@ from typing import Literal
 
 from sqlalchemy import Connection, text
 
-from news_agent.discovery.dedup import Match, Record, _compare, match, postgres_match_sync
+from news_agent.discovery.dedup import Match, Record, match, postgres_match_sync
 from news_agent.ingestion.dedupe import normalize_title
 
 
@@ -45,6 +45,11 @@ def _validate(packet: Packet, label: Label) -> None:
         for row in (new, *history)
     ):
         raise ValueError("Expected only admitted passages known by the query cutoff")
+    if any(
+        row.vector is not None and row.embedded_at is not None and row.embedded_at < row.known_at
+        for row in (new, *history)
+    ):
+        raise ValueError("A vector cannot predate its passage")
     if type(label.direct) is not bool:
         raise ValueError("Expected a reviewed direct-match flag")
     if label.relation in ("distinct", "unresolved"):
@@ -53,10 +58,20 @@ def _validate(packet: Packet, label: Label) -> None:
     elif label.relation not in ("copy", "same", "update", "conflict") or label.prior not in anchors:
         raise ValueError("Unknown relationship or missing labelled anchor")
     else:
-        # Validate the frozen stratum even if multiple exact matches later
-        # force an abstention. Never remove missed links from the denominator.
-        direct = _compare(new, anchors[label.prior], retrieved=False)
-        if label.direct != (direct.key is not None):
+        # Freeze retrieval eligibility independently of the decision rules.
+        # A disagreement on period, action or buyer can still lose an exact pair.
+        prior = anchors[label.prior]
+        scoped_order = (
+            new.order_id is not None
+            and new.order_id == prior.order_id
+            and (new.order_scope or new.issuer_id) == (prior.order_scope or prior.issuer_id)
+        )
+        same_body = (
+            new.complete
+            and prior.complete
+            and normalize_title(new.text) == normalize_title(prior.text)
+        )
+        if label.direct != (scoped_order or same_body):
             raise ValueError("Review inconsistent direct-match label")
 
 
