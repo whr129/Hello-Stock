@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from collections import Counter
 from datetime import UTC, datetime
 from math import ceil
@@ -68,6 +69,7 @@ def _snapshot(
             o.observed_at,
             o.published_at,
             o.excerpt,
+            o.title,
         )
         .where(o.source_id.in_(bindings), o.public, o.observed_at <= manifest.cutoffs[-1])
         .order_by(o.source_id, o.provider_key, o.revision)
@@ -96,10 +98,16 @@ def _snapshot(
         ):
             excluded["identity_or_scope"] += 1
             continue
+        title = (row.title or "").strip()
+        if meta.get("withdrawn") or re.match(r"withdrawn\s*:", title, re.I):
+            # A withdrawn title can accompany an old positive excerpt even when
+            # the new timestamp is unusable. Do not leave its predecessor current.
+            raise ValueError("Title withdrawal requires independent revision review")
         if (
             meta.get("historical_partial") is not False
             or meta.get("partial_history") is not False
             or meta.get("publication_time_recovered")
+            or meta.get("backfill")
             or meta.get("publication_time_precision") not in (None, "instant")
             or not row.published_at
             or row.published_at > row.observed_at
@@ -107,16 +115,19 @@ def _snapshot(
         ):
             excluded["import_or_time"] += 1
             continue
+        excerpt = (row.excerpt or "").strip()
+        if (
+            not title
+            or re.match(r"draft\s*:", title, re.I)
+            or len(excerpt) < 30
+            or len(row.excerpt) >= 8000
+            or " ".join(title.casefold().split()) == " ".join(excerpt.casefold().split())
+        ):
+            raise ValueError("Draft, missing or potentially clipped issuer excerpt")
         # Later revisions can carry the original publication timestamp. Including
         # them here would inflate the lag observed for first announcements.
         if row.revision == 1:
             lag.append((row.observed_at - row.published_at).total_seconds())
-        if meta.get("withdrawn"):
-            # The title can withdraw a still-positive excerpt. Never silently
-            # replay the excerpt or leave its previous version current.
-            raise ValueError("Title withdrawal requires independent revision review")
-        if not (row.excerpt or "").strip() or len(row.excerpt) >= 8000:
-            raise ValueError("Missing or potentially clipped issuer excerpt")
         obs = Observation(
             source=policy.source,
             issuer=policy.issuer,
@@ -164,7 +175,12 @@ def run(folder: Path, product: str) -> dict:
         or url.query
     ):
         raise ValueError("Dedicated loopback snapshot required")
-    engine = create_engine(url.set(drivername="postgresql+psycopg"), hide_parameters=True)
+    # A libpq hostaddr inherited from the environment can override a loopback host.
+    engine = create_engine(
+        url.set(drivername="postgresql+psycopg"),
+        connect_args={"hostaddr": "127.0.0.1"},
+        hide_parameters=True,
+    )
     try:
         with engine.begin() as conn:
             conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))

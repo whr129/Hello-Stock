@@ -75,6 +75,7 @@ def insert(conn, index, *, meta=None, **changes):
         id=index,
         source_id=1,
         source_identity="source:1",
+        title="Fictional release",
         provider_key=RELEASE,
         url=RELEASE,
         origin="ir.amd.com",
@@ -115,6 +116,7 @@ def test_replay_preserves_original_time_and_late_corrections(conn, tmp_path):
     insert(conn, 5, meta={"issuer_id": "other"})
     insert(conn, 6, observed_at=DAY + timedelta(days=4))
     insert(conn, 7, meta={"publication_time_recovered": True})
+    insert(conn, 8, meta={"backfill": True})
     label = dict(source="fixture", provider_key=RELEASE, revision=1, published_at=DAY.isoformat())
     (tmp_path / "archive.jsonl").write_text(json.dumps(label))
     readonly(conn)
@@ -127,7 +129,7 @@ def test_replay_preserves_original_time_and_late_corrections(conn, tmp_path):
     assert last["by_primary"][0]["usable_lag_seconds_p95"] is None
     assert report["v2_snapshot"] == dict(
         clock="capture_only",
-        excluded=dict(import_or_time=2, identity_or_scope=1),
+        excluded=dict(import_or_time=3, identity_or_scope=1),
         originals=1,
         lag_seconds_median=300,
         lag_seconds_p95=300,
@@ -150,7 +152,16 @@ def test_requires_verified_current_public_feed(conn, tmp_path, changes):
         v2_history.score(conn, tmp_path, "optical")
 
 
-@pytest.mark.parametrize("changes", [{"meta": {"withdrawn": True}}, {"excerpt": "x" * 8000}])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"meta": {"withdrawn": True, "publication_time_precision": "date"}},
+        {"title": "WITHDRAWN: optical orders"},
+        {"title": "DRAFT: optical orders"},
+        {"title": "Private fixture optical orders in Q1 2025."},
+        {"excerpt": "x" * 8000},
+    ],
+)
 def test_ambiguous_revision_cannot_leave_old_claim_current(conn, tmp_path, changes):
     insert(conn, 1)
     insert(conn, 2, **changes)
@@ -180,4 +191,59 @@ def test_no_partial_sample_or_writable_connection(conn, tmp_path, monkeypatch):
 def test_refuse_unisolated_snapshot(tmp_path, monkeypatch, url):
     monkeypatch.setenv("DISCOVERY_REPLAY_DATABASE_URL", url)
     with pytest.raises(ValueError, match="loopback"):
+        v2_history.run(tmp_path, "optical")
+
+
+def test_delayed_amendment_with_original_publisher_clock(conn, tmp_path):
+    insert(conn, 1)
+    insert(
+        conn,
+        2,
+        observed_at=DAY + timedelta(days=2),
+        eligible=False,
+        excerpt="B withdrew optical orders in Q1 2025.",
+    )
+    readonly(conn)
+    path = tmp_path / "archive.jsonl"
+    original = dict(
+        source="fixture", provider_key=RELEASE, revision=1, published_at=DAY.isoformat()
+    )
+    update = dict(
+        source="fixture",
+        provider_key=RELEASE,
+        revision=2,
+        published_at=(DAY + timedelta(days=2, minutes=-10)).isoformat(),
+        retained_published_at=DAY.isoformat(),
+        facts=[dict(action="withdrawal", period="Q1 2025")],
+    )
+    path.write_text(json.dumps(original) + "\n" + json.dumps(update))
+    first, last = v2_history.score(conn, tmp_path, "optical")["snapshots"]
+    assert first["archive_revisions"] == 1 and first["required_reversals"] == 0
+    assert last["verified_revisions"] == 2 and last["missed_reversals"] == 0
+    assert last["required_reversals"] == 1 and last["lag_seconds_p95"] == 600
+    update["published_at"] = (DAY + timedelta(days=2, minutes=1)).isoformat()
+    path.write_text(json.dumps(update))
+    last = v2_history.score(conn, tmp_path, "optical")["snapshots"][-1]
+    assert last["missed_reversals"] == 1 and last["lag_samples"] == 0
+    update["revision"] = 1
+    path.write_text(json.dumps(update))
+    with pytest.raises(ValueError, match="Invalid input"):
+        v2_history.score(conn, tmp_path, "optical")
+
+
+def test_replay_pins_driver_address_before_connecting(tmp_path, monkeypatch):
+    import psycopg
+
+    class StopBeforeConnect(Exception):
+        pass
+
+    def inspect_driver(*args, **kwargs):
+        assert kwargs["hostaddr"] == "127.0.0.1"
+        assert kwargs["dbname"] == "news_agent_alert_tests"
+        raise StopBeforeConnect
+
+    monkeypatch.setenv("PGHOSTADDR", "192.0.2.1")
+    monkeypatch.setenv("DISCOVERY_REPLAY_DATABASE_URL", safe_url())
+    monkeypatch.setattr(psycopg, "connect", inspect_driver)
+    with pytest.raises(StopBeforeConnect):
         v2_history.run(tmp_path, "optical")

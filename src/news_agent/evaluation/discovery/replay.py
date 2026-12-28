@@ -93,6 +93,15 @@ class Expected(Revision):
 
     published_at: AwareDatetime
     facts: tuple[Fact, ...] | None = None
+    retained_published_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def check_revision_clock(self) -> Self:
+        if self.retained_published_at and (
+            self.revision == 1 or self.retained_published_at >= self.published_at
+        ):
+            raise ValueError("Invalid retained publication time")
+        return self
 
 
 def _parse[T: Contract](model: type[T], raw: bytes, name: str) -> T:
@@ -155,7 +164,13 @@ def _score(
 ) -> dict:
     # Labels never participate in extraction, time ordering or permission decisions.
     matches = evidence.keys() & inventory.keys()
-    clocks = {k for k in matches if evidence[k].published_at == inventory[k].published_at}
+    clocks = {
+        k
+        for k in matches
+        if evidence[k].published_at
+        == (inventory[k].retained_published_at or inventory[k].published_at)
+        and evidence[k].observed_at >= inventory[k].published_at
+    }
     delays = sorted(
         (evidence[k].observed_at - inventory[k].published_at).total_seconds() for k in clocks
     )
@@ -211,6 +226,10 @@ def _replay(
         k
         for k, label in archive.items()
         if not _permitted(policies[label.source], label.published_at, now)
+        or (
+            label.retained_published_at
+            and not _permitted(policies[label.source], label.retained_published_at, now)
+        )
     }
     # A retry can finish first. For each identical release the earliest valid
     # capture necessarily predates its first usability, even if processing stalls.

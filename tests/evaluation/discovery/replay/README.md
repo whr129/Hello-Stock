@@ -149,3 +149,11 @@ investment lead time remain unknown. Usability lag stays null. The
 saw all nine issuers polled successfully and just one new original, captured
 43.3 hours late. That small sample illustrates why polling health alone
 cannot establish discovery quality.
+
+For an amendment, archive `published_at` must be the independently verified
+release time **of that revision**. If the feed kept the original timestamp,
+also record that older value as `retained_published_at` in the archive. This
+checks the value seen in V2 while measuring lag from the actual amendment.
+An observation before that amendment cannot earn credit. Never infer the
+amendment date from its capture or the original publication. An unverified
+amendment clock makes timing and completeness inconclusive.
