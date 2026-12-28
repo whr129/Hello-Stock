@@ -310,7 +310,10 @@ def _replay(
 
 
 def evaluate(
-    folder: Path, *, capture: Callable[[Manifest, datetime], bytes] | None = None
+    folder: Path,
+    *,
+    capture: Callable[[Manifest, datetime], bytes] | None = None,
+    check_label: Callable[[Policy, Expected], bool] | None = None,
 ) -> dict:
     """Score one local data pack. Return aggregate results without source text."""
     digests = {}
@@ -342,11 +345,13 @@ def evaluate(
     archive: dict[Key, Expected] = {}
     if supplied or manifest.archive_sha256:
         raw = read("archive.jsonl", manifest.archive_sha256)
-        primary = {p.source for p in manifest.policies if p.issuer}
+        primary = {p.source: p for p in manifest.policies if p.issuer}
         for i, line in enumerate(raw.splitlines(), 1):
             label = _parse(Expected, line, f"archive.jsonl:{i}")
             if label.source not in primary or label.key in archive:
                 raise ValueError(f"Unknown primary or duplicate at archive.jsonl:{i}")
+            if check_label and not check_label(primary[label.source], label):
+                raise ValueError(f"Out-of-scope revision at archive.jsonl:{i}")
             archive[label.key] = label
     return {
         "schema": "discovery-replay-v1",

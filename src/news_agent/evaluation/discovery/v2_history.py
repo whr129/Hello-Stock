@@ -15,7 +15,8 @@ from sqlalchemy import Connection, create_engine, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 
-from news_agent.evaluation.discovery.replay import Manifest, Observation, evaluate
+from news_agent.discovery.coverage import Policy
+from news_agent.evaluation.discovery.replay import Expected, Manifest, Observation, evaluate
 from news_agent.storage.models import Source
 from news_agent.v2.models import MarketObservation
 from news_agent.v2.pilot_sources import ISSUER_FEEDS, issuer_release_url, issuer_source_ticker
@@ -68,14 +69,14 @@ def _snapshot(
             o.metadata_json,
             o.observed_at,
             o.published_at,
-            o.excerpt,
-            o.title,
+            o.id,
+            o.title.op("~*")(r"^\s*withdrawn\s*:").label("withdrawn"),
         )
         .where(o.source_id.in_(bindings), o.public, o.observed_at <= manifest.cutoffs[-1])
         .order_by(o.source_id, o.provider_key, o.revision)
         .limit(CAP + 1)
     )
-    result = bytearray()
+    admitted = []
     for n, row in enumerate(rows, 1):
         if n > CAP:
             raise ValueError("Use a smaller isolated snapshot")
@@ -98,8 +99,7 @@ def _snapshot(
         ):
             excluded["identity_or_scope"] += 1
             continue
-        title = (row.title or "").strip()
-        if meta.get("withdrawn") or re.match(r"withdrawn\s*:", title, re.I):
+        if meta.get("withdrawn") or row.withdrawn:
             # A withdrawn title can accompany an old positive excerpt even when
             # the new timestamp is unusable. Do not leave its predecessor current.
             raise ValueError("Title withdrawal requires independent revision review")
@@ -115,12 +115,24 @@ def _snapshot(
         ):
             excluded["import_or_time"] += 1
             continue
-        excerpt = (row.excerpt or "").strip()
+        admitted.append((row, policy))
+    # Keep rejected text out of memory. Both reads use the same frozen snapshot.
+    bodies = {
+        record.id: record
+        for record in conn.execute(
+            select(o.id, o.title, o.excerpt).where(o.id.in_([r.id for r, _ in admitted]), o.public)
+        )
+    }
+    result = bytearray()
+    for row, policy in admitted:
+        title = (bodies[row.id].title or "").strip()
+        body = bodies[row.id].excerpt or ""
+        excerpt = body.strip()
         if (
             not title
             or re.match(r"draft\s*:", title, re.I)
             or len(excerpt) < 30
-            or len(row.excerpt) >= 8000
+            or len(body) >= 8000
             or " ".join(title.casefold().split()) == " ".join(excerpt.casefold().split())
         ):
             raise ValueError("Draft, missing or potentially clipped issuer excerpt")
@@ -137,20 +149,33 @@ def _snapshot(
             product=product,
             published_at=row.published_at.astimezone(UTC),
             observed_at=row.observed_at.astimezone(UTC),
-            body=row.excerpt,
+            body=body,
         )
         result.extend(obs.model_dump_json().encode() + b"\n")
     return bytes(result)
+
+
+def _in_scope(policy: Policy, label: Expected) -> bool:
+    return any(
+        issuer == policy.issuer
+        and issuer_release_url(ticker, label.provider_key)
+        and policy.admits(label.provider_key, label.published_at)
+        for ticker, (_, _, issuer) in ISSUER_FEEDS.items()
+    )
 
 
 def score(conn: Connection, folder: Path, product: str) -> dict:
     """Report retrospective extraction and arrival times. No inferred processing times."""
     if conn.scalar(text("SHOW transaction_read_only")) != "on":
         raise ValueError("Read-only transaction required")
+    if conn.get_isolation_level() not in {"REPEATABLE READ", "SERIALIZABLE"}:
+        raise ValueError("Frozen snapshot required")
     excluded = Counter()
     lag = []
     report = evaluate(
-        folder, capture=lambda m, now: _snapshot(conn, m, now, product, excluded, lag)
+        folder,
+        capture=lambda m, now: _snapshot(conn, m, now, product, excluded, lag),
+        check_label=_in_scope,
     )
     lag.sort()
     report["v2_snapshot"] = {

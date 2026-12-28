@@ -247,3 +247,16 @@ def test_replay_pins_driver_address_before_connecting(tmp_path, monkeypatch):
     monkeypatch.setattr(psycopg, "connect", inspect_driver)
     with pytest.raises(StopBeforeConnect):
         v2_history.run(tmp_path, "optical")
+
+
+def test_out_of_policy_archive_path_is_not_a_miss(conn, tmp_path):
+    insert(conn, 1)
+    path = tmp_path / "manifest.json"
+    config = json.loads(path.read_text())
+    config["policies"][0]["path"] = PREFIX + "444/"
+    path.write_text(json.dumps(config))
+    label = dict(source="fixture", provider_key=RELEASE, revision=1, published_at=DAY.isoformat())
+    (tmp_path / "archive.jsonl").write_text(json.dumps(label))
+    readonly(conn)
+    with pytest.raises(ValueError, match="Out-of-scope"):
+        v2_history.score(conn, tmp_path, "optical")
