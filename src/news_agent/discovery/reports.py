@@ -1,0 +1,406 @@
+"""Private discovery previews. The host never runs model-provided tool calls or sends."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
+from urllib.parse import urlsplit
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+from news_agent.agent.guardrails import contains_financial_advice_terms
+
+from .skills import Skill, load_skill, period
+
+type Row = dict[str, Any]
+type Read = Callable[[str, Row], Awaitable[Row]]
+_BRIEFS = {
+    "daily-research": ("companies", "research_priority", 2),
+    "weekly-review": ("themes", "momentum", 5),
+}
+
+
+class ReportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    skill: str
+    start: AwareDatetime
+    end: AwareDatetime
+    as_of: AwareDatetime | None = None
+    trigger: Literal["scheduled", "requested", "preview"] = "requested"
+    baseline: AwareDatetime | None = None
+    subject: str | None = Field(default=None, min_length=1, max_length=128)
+    references: tuple[str, ...] = Field(default=(), max_length=20)
+
+    @model_validator(mode="after")
+    def valid_scope(self) -> ReportRequest:
+        start, end = self.start.astimezone(UTC), self.end.astimezone(UTC)
+        if not timedelta() < end - start <= timedelta(days=366):
+            raise ValueError("Invalid report period")
+        if self.as_of and self.as_of.astimezone(UTC) < end:
+            raise ValueError("Period ends after cutoff")
+        if self.baseline and self.baseline.astimezone(UTC) >= end:
+            raise ValueError("Invalid baseline")
+        if self.trigger == "scheduled" and self.skill not in _BRIEFS:
+            raise ValueError("Only daily and weekly skills support schedules")
+        if self.references and (self.skill != "research-followup" or self.baseline):
+            raise ValueError("Exact references require an unambiguous follow-up")
+        if self.skill in _BRIEFS and self.subject:
+            raise ValueError("Daily and weekly reports cover the whole eligible scope")
+        return self
+
+
+def route_request(
+    text: str,
+    now: datetime,
+    *,
+    zone: str = "America/New_York",
+    reply: ReportRequest | None = None,
+    baseline: datetime | None = None,
+) -> ReportRequest | None:
+    """Offline router. Only pass a reply after PrivateInbox verifies the saved message.
+
+    Return None for unrelated commands and requests so the normal agent can handle them.
+    """
+    if reply is not None:
+        if reply.skill != "research-followup" or reply.trigger != "requested":
+            raise ValueError("Unverified skill for a saved reply")
+        return reply
+    phrase = " ".join(text.strip().rstrip("?").split())
+    if len(phrase) > 256 or re.search(r"\b(buy|sell|trade)\b", phrase, re.I):
+        return None
+    routes = (
+        ("daily-research", r"/(?:research|changes)|(?:daily research|what changed today)"),
+        ("weekly-review", r"/weekly|weekly review|what changed this week"),
+        ("theme-research", r"(?:/themes|emerging themes|research theme)(?: (.+))?"),
+        ("company-research", r"(?:/research|/timeline|/signals|research company) ([\w.-]+)"),
+        ("research-followup", r"what changed since my last (?:review|report)"),
+    )
+    for skill, pattern in routes:
+        match = re.fullmatch(pattern, phrase, re.I)
+        if match:
+            start, end = period(skill, now, zone)
+            if skill not in _BRIEFS:
+                start = end.astimezone(UTC) - timedelta(days=30)
+            return ReportRequest(
+                skill=skill,
+                start=start,
+                end=end,
+                subject=match.group(1) if match.lastindex else None,
+                baseline=baseline if skill == "research-followup" else None,
+            )
+    return None
+
+
+@dataclass(frozen=True)
+class Report:
+    """Transient result for the host. Persist selected items only, never traces or shortlist."""
+
+    status: str
+    text: str
+    skill_digest: str
+    calls: list[Row]
+    items: list[Row] = field(default_factory=list)
+    corrections: list[Row] = field(default_factory=list)
+    shortlist: tuple[str, ...] = ()
+    policy: str = "B"
+    fallback: str | None = None
+    omission: str | None = None
+
+
+class _Gap(Exception):
+    pass
+
+
+class _Session:
+    def __init__(self, request: ReportRequest, skill: Skill, read: Read, local: Read | None):
+        self.read = read
+        self.local = local
+        self.skill = skill
+        self.pin: str | None = None
+        self.calls: list[Row] = []
+        self.usage = 0
+        start = (
+            request.baseline
+            if request.trigger == "scheduled" and request.baseline
+            else request.start
+        )
+        if request.end.astimezone(UTC) - start.astimezone(UTC) > timedelta(days=366):
+            raise ValueError("incompatible prior report")
+        self.period = {
+            key: dt.astimezone(UTC).isoformat()
+            for key, dt in (
+                ("start", start),
+                ("end", request.end),
+                ("as_of", request.as_of or request.end),
+            )
+        }
+
+    async def call(self, tool: str, **params: Any) -> Row:
+        if tool not in self.skill.tools:
+            raise _Gap("denied")
+        args = self.period | params
+        if self.pin:
+            args["read_pin"] = self.pin
+        reader = self.read
+        while True:
+            if len(self.calls) >= 5:
+                raise _Gap("partial")
+            trace = {"tool": tool, "args": args, "status": "unavailable", "refs": [], "pin": None}
+            self.calls.append(trace)
+            try:
+                data = await reader(tool, dict(args))
+                break
+            except ConnectionRefusedError:
+                if self.local is None or reader is self.local:
+                    raise _Gap("unavailable") from None
+                trace["status"] = "connection_refused"
+                self.read = reader = self.local
+
+        self.usage += len(json.dumps(data, allow_nan=False).encode())
+        if self.usage > 262_144:
+            raise _Gap("partial")
+        status = data.get("status")
+        if status not in {"ok", "complete"}:
+            trace["status"] = (
+                status
+                if status in {"denied", "invalid", "stale", "partial", "unavailable"}
+                else "unavailable"
+            )
+            raise _Gap(trace["status"])
+        pin = data["read_pin"]
+        if not isinstance(pin, str) or not pin or (self.pin and pin != self.pin):
+            raise _Gap("unavailable")
+        self.pin = pin
+        rows = data["items"] + data.get("corrections", [])
+        if len(rows) > 40 or any(not isinstance(row, dict) for row in rows):
+            raise _Gap("unavailable")
+        refs = list(dict.fromkeys(ref for row in rows for ref in row.get("refs", [])))
+        trace.update(status="complete", pin=pin, refs=refs)
+        return data
+
+    async def pages(self, tool: str, **args: Any):
+        cursor = None
+        while True:
+            data = await self.call(tool, **args, **({"cursor": cursor} if cursor else {}))
+            yield data
+            cursor = data.get("next_cursor")
+            if not cursor:
+                break
+
+
+def _card(item: Row, *, brief: bool = False, citation: bool = False) -> Row:
+    # Pass only renderable, authorized fields to the private report holder.
+    refs = item["refs"]
+    if not isinstance(refs, list) or not refs or not all(type(r) is str and r for r in refs):
+        raise _Gap("unavailable")
+    card = {
+        "id": item["id"],
+        "title": (item.get("excerpt") if citation else None)
+        or item.get("title")
+        or item.get("excerpt"),
+        "risk": item.get("risk", ""),
+        "question": item.get("question", ""),
+    }
+    if not all(type(text) is str for text in card.values()) or not card["title"] or not card["id"]:
+        raise _Gap("unavailable")
+    if brief and not (card["risk"] and card["question"]):
+        raise _Gap("partial")
+    if any(contains_financial_advice_terms(text) for text in card.values()):
+        raise _Gap("unavailable")
+    if citation:
+        url = item.get("url")
+        parsed = urlsplit(url) if isinstance(url, str) else None
+        if not (
+            parsed
+            and parsed.scheme == "https"
+            and parsed.hostname
+            and not parsed.username
+            and not parsed.password
+            and not re.search(r"\s", url)
+        ):
+            url = None
+        card["source"] = " · ".join(
+            [
+                item.get("publisher") or "Publisher unavailable",
+                item.get("published_at") or "Date unavailable",
+                url + " (unverified)" if url else "Link unavailable",
+            ]
+        )
+    return {**card, "refs": list(refs)}
+
+
+async def _brief(
+    session: _Session, request: ReportRequest, repeats: frozenset[str], corrections: list[Row]
+) -> list[Row]:
+    baseline = (request.baseline or request.start).astimezone(UTC).isoformat()
+    async for data in session.pages("get_changes", mode="corrections", baseline=baseline):
+        corrections.extend(_card(row) for row in data["corrections"])
+        if not data.get("next_cursor") and data.get("corrections_complete") is not True:
+            raise _Gap("partial")
+
+    target, policy, _ = _BRIEFS[request.skill]
+    seen = set(repeats)
+    result = []
+    async for data in session.pages("rank_research", target=target, rank_by=policy, limit=10):
+        for row in data["items"]:
+            if row.get("eligible") is not True or row.get("withdrawn") or row.get("suspended"):
+                continue
+            keys = {row["id"], *row["refs"]}
+            if keys & seen:
+                continue
+            result.append(_card(row, brief=True))
+            seen.update(keys)
+            if len(result) == 10:
+                return result
+    return result
+
+
+async def _lookup(session: _Session, req: ReportRequest) -> list[Row]:
+    if req.skill == "research-followup":
+        if req.references:
+            data = await session.call(
+                "search_evidence", mode="exact", references=list(req.references)
+            )
+            if {ref for row in data["items"] for ref in row["refs"]} != set(req.references):
+                raise _Gap("unavailable")
+        elif req.baseline:
+            data = await session.call(
+                "get_changes", baseline=req.baseline.astimezone(UTC).isoformat()
+            )
+        else:
+            raise _Gap("clarify")
+        if data.get("next_cursor"):
+            raise _Gap("partial")
+        return [
+            _card(x, citation=bool(req.references))
+            for x in data["items"] + data.get("corrections", [])
+        ]
+
+    if req.skill == "company-research":
+        if not req.subject:
+            raise _Gap("clarify")
+        result = await session.call("get_companies", issuer=req.subject)
+        if len(result["items"]) != 1:
+            raise _Gap("clarify" if result["items"] else "unavailable")
+        details = await session.call("get_timeline", company=req.subject)
+    elif req.subject:
+        result = await session.call("get_themes", name=req.subject)
+        if len(result["items"]) != 1:
+            raise _Gap("clarify" if result["items"] else "unavailable")
+        details = await session.call("get_companies", theme=result["items"][0]["id"])
+    else:
+        result = await session.call("rank_research", target="themes", rank_by="momentum", limit=5)
+        return [_card(row) for row in result["items"]]
+    if details.get("next_cursor"):
+        raise _Gap("partial")
+    return [_card(row) for row in result["items"] + details["items"]]
+
+
+def _selection(
+    candidates: list[Row], count: int, corrections: list[Row], recorded: Row | None
+) -> tuple[list[Row], str | None, str | None]:
+    """Offline C uses extractive claims only. An ID never authorizes a paraphrase."""
+    standard = candidates[:count]
+    if recorded is None:
+        return standard, None, None
+    if not isinstance(recorded, dict):
+        return standard, "invalid_selection", None
+    if recorded.get("error") in ("missing_model", "budget", "timeout", "refused"):
+        return standard, recorded["error"], None
+    try:
+        if recorded.keys() != {"items", "corrections", "omission", "reason"}:
+            raise ValueError
+        if recorded["corrections"] != [row["id"] for row in corrections]:
+            raise ValueError
+        selected = recorded["items"]
+        if not isinstance(selected, list) or len(selected) > count:
+            raise ValueError
+        if any(row not in candidates for row in selected):
+            raise ValueError
+        if len({r["id"] for r in selected}) != len(selected):
+            raise ValueError
+        omitted = next((row["id"] for row in candidates if row not in selected), None)
+        if recorded["omission"] != omitted:
+            raise ValueError
+        reason = recorded["reason"]
+        if selected != standard and reason not in ("risk", "exposure", "uncertainty"):
+            raise ValueError
+        return selected, None, reason if selected != standard else None
+    except (ValueError, KeyError, TypeError):
+        return standard, "invalid_selection", None
+
+
+def _render(items: list[Row], corrections: list[Row], status: str, first: bool) -> str:
+    lines = [f"Correction — {r['title']}" for r in corrections]
+    if first:
+        lines.append("First view. No earlier compatible report.")
+    if status == "clarify":
+        lines.append("Which company, previous item or comparison date should I use?")
+    elif status != "complete":
+        lines.append(f"Review {status}. No routine selection.")
+    elif not items and not corrections:
+        lines.append("No qualifying items in the covered period.")
+    for row in items:
+        lines.append(row["title"])
+        if row["risk"]:
+            lines.append("Risk — " + row["risk"])
+        if row["question"]:
+            lines.append("Investigate — " + row["question"])
+        if row.get("source"):
+            lines.append(row["source"])
+    return "\n".join(lines)
+
+
+async def run_report(
+    request: ReportRequest,
+    read: Read,
+    *,
+    repeats: frozenset[str] = frozenset(),
+    local: Read | None = None,
+    recorded_c: Row | None = None,
+) -> Report:
+    """Run a fixed read plan. Recorded C output is a test seam, never a model call."""
+    skill = load_skill(request.skill)
+    session = _Session(request, skill, read, local)
+    corrections: list[Row] = []
+    brief = request.skill in _BRIEFS
+    first = brief and request.baseline is None
+    try:
+        async with asyncio.timeout(15):
+            if brief:
+                candidates = await _brief(session, request, repeats, corrections)
+            else:
+                candidates = await _lookup(session, request)
+    except Exception as exc:
+        # A denied, invalid or ambiguous result cannot use another model or reader.
+        status = str(exc) if isinstance(exc, _Gap) else "unavailable"
+        if status != "partial":
+            corrections = []
+        text = _render([], corrections, status, first)
+        return Report(status, text, skill.digest, session.calls, corrections=corrections)
+
+    limit = _BRIEFS[request.skill][2] if brief else len(candidates)
+    items, fallback, reason = _selection(
+        candidates, limit, corrections, recorded_c if brief else None
+    )
+    text = _render(items, corrections, "complete", first)
+    if reason:
+        text += f"\nSelection changed after reviewing {reason}."
+    return Report(
+        status="complete",
+        text=text,
+        skill_digest=skill.digest,
+        calls=session.calls,
+        items=items,
+        corrections=corrections,
+        shortlist=tuple(r["id"] for r in candidates),
+        policy="C" if brief and recorded_c is not None and not fallback else "B",
+        fallback=fallback,
+        omission=next((row["id"] for row in candidates if row not in items), None),
+    )

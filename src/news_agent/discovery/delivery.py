@@ -19,7 +19,7 @@ from sqlalchemy import Connection, select
 
 from news_agent.storage.models import Base
 
-from .approval import Transition
+from .approval import Theme, Transition
 from .reports import Report, ReportRequest
 
 owners = sa.Table(
@@ -189,6 +189,19 @@ class PrivateInbox:
             transition.notice and theme.status == "approved" and transition.reason == "approved"
         ):
             return None
+        return self.stage_approval(db, theme, theme.support, now=now, expires=expires)
+
+    def stage_approval(
+        self,
+        db: Connection,
+        theme: Theme,
+        references: tuple[str, ...],
+        *,
+        now: datetime,
+        expires: datetime,
+    ) -> str | None:
+        if theme.status != "approved" or len(set(references)) != 3 or not theme.evidence_digest:
+            return None
         text = (
             f"{theme.mechanism} · Three independent issuers and a qualifying vote. "
             "The commercial outcome remains uncertain. Review evidence · Revert · Pause all"
@@ -202,7 +215,7 @@ class PrivateInbox:
             expires=expires,
             payload={
                 "text": text,
-                "refs": {theme.mechanism: list(theme.support)},
+                "refs": {theme.mechanism: list(references)},
                 "version": theme.revision,
                 "digest": theme.evidence_digest,
             },
@@ -280,18 +293,22 @@ class PrivateInbox:
         *,
         revalidate: Callable[[dict], bool],
         quiet: bool = False,
+        approvals_only: bool = False,
     ) -> Preview | None:
         """Reserve an attempt. No real transport exists. Treat every lost ack as unknown."""
         state = self._state(db)
         if state["paused"] or quiet:
             return None
+        enabled = set(state["enabled"])
+        if approvals_only:
+            enabled.intersection_update({"approval"})
         candidates = db.execute(
             select(outbox)
             .where(
                 outbox.c.owner == self.owner,
                 outbox.c.status == "queued",
                 outbox.c.due <= now,
-                outbox.c.channel.in_(state["enabled"]),
+                outbox.c.channel.in_(enabled),
             )
             .order_by(outbox.c.priority, outbox.c.due, outbox.c.id)
             .with_for_update()
@@ -382,7 +399,7 @@ class PrivateInbox:
         self._state(db)
         row = (
             db.execute(
-                select(outbox.c.id, outbox.c.payload)
+                select(outbox.c.id, outbox.c.payload, outbox.c.channel, outbox.c.period)
                 .join(receipts)
                 .where(
                     receipts.c.owner == self.owner,
