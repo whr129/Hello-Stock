@@ -209,3 +209,42 @@ def test_extraction_scope(conn):
         ]
         == "1500000.0"
     )
+
+
+@pytest.mark.parametrize("reverted", [False, True])
+def test_renaming_a_mechanism_never_resets_an_approval_or_veto(conn, reverted):
+    approve(conn)
+    if reverted:
+        owner_action(
+            conn,
+            owner=77,
+            chat=77,
+            sender=77,
+            mechanism=MECHANISM,
+            now=day(11),
+            action="revert",
+            expected=1,
+        )
+    renamed = prepare(conn, "optical", "Testing capacity for optical modules", day(12))
+    assert not renamed.eligibility.eligible
+    assert replay_vote(conn, renamed, VOTE, day(12), preview_notice=True) == "stale_or_ineligible"
+    assert conn.scalar(select(func.count()).select_from(db.notices)) == 1
+    assert conn.scalar(select(func.count()).select_from(db.decisions)) == 1
+
+
+def test_hold_stale_packet_when_quote_rights_contract(conn):
+    for index in range(3):
+        poll(conn, index)
+    packet = prepare(conn, "optical", MECHANISM, day(10))
+    assert packet.eligibility.eligible
+    conn.execute(db.policies.update().where(db.policies.c.source == "A").values(quote_limit=1))
+    assert replay_vote(conn, packet, VOTE, day(11)) == "stale_or_ineligible"
+    assert not conn.scalar(select(func.count()).select_from(db.decisions))
+
+
+def test_unresolved_correction_cannot_be_third_confirmation(conn):
+    poll(conn, 0)
+    poll(conn, 1)
+    poll(conn, 2, body="C amended optical volume testing in Q2 2026.")
+    packet = prepare(conn, "optical", MECHANISM, day(10))
+    assert not packet.eligibility.eligible

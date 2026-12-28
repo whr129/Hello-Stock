@@ -163,6 +163,7 @@ def _observations(conn: Connection, product: str, mechanism: str, now: datetime)
           AND e.validity='active' AND NOT a.imported AND s.enabled AND m.status='verified'
           AND s.valid_from<=:now AND s.expires>:now
           AND s.uses ?& ARRAY['model','quote','index','store']
+          AND length(p.excerpt) BETWEEN 1 AND least(2000,s.quote_limit)
           AND s.roster=(SELECT id FROM discovery_rosters ORDER BY generation DESC LIMIT 1)
           AND a.precision='instant' AND a.published_at>=:now - interval '30 days'
           AND e.action NOT IN ('trial','guidance')
@@ -179,7 +180,7 @@ def _observations(conn: Connection, product: str, mechanism: str, now: datetime)
             r.known_at,
             revision=r.revision,
             parent_id=r.parent,
-            contradicts=r.action in {"cancellation", "delay"},
+            contradicts=r.action in {"cancellation", "delay", "correction"},
         )
         for r in conn.execute(query, dict(product=product, now=now))
     ]
@@ -200,6 +201,25 @@ def prepare(
     if proposal.mechanism != mechanism:
         raise ValueError("unrecognized mechanism")
     eligibility = proposal.check(events, now)
+    if eligibility.eligible:
+        # This replay groups by product. Until a reviewed split exists, a different
+        # label for this same group cannot create a new notice or evade a lock.
+        competing = conn.scalar(
+            text("""
+                SELECT EXISTS (
+                    SELECT 1 FROM discovery_theme_revisions t
+                    JOIN discovery_theme_events l ON l.theme_id=t.id
+                    JOIN discovery_event_revisions e ON e.id=l.event_id
+                    WHERE t.mechanism<>:mechanism
+                      AND t.status IN ('approved','suspended')
+                      AND (lower(e.product)=lower(:product)
+                        OR lower(trim(t.mechanism))=lower(trim(:mechanism)))
+                )
+            """),
+            {"mechanism": mechanism, "product": product},
+        )
+        if competing:
+            eligibility = Eligibility(False, "ambiguous_mechanism", (), "", mechanism)
     epoch = conn.scalar(
         select(db.actions.c.generation)
         .where(db.actions.c.action.in_(["pause", "resume"]))
