@@ -36,8 +36,11 @@ amendments and reprints before splitting development and later holdout periods.
    Use ISO timestamps with offsets. Cutoffs cannot follow review. Require
    issuer-bound primary sources, exact HTTPS hosts and allowed paths. Fetch,
    store, index and quote rights with a positive quote limit must cover the
-   recording and still be valid at execution. Revoked permissions exclude
-   records even on historical reruns. The synthetic clock stops at review.
+   publication and recording and still be valid at execution. **Check current
+   rights before every real run**, including historical reruns. The sealed
+   manifest cannot detect later revocations. If rights change, stop using
+   the old pack, remove unauthorized material and freeze a new comparison
+   for all arms under the updated permissions. The synthetic clock stops at review.
 2. Freeze [observations.jsonl](observations.jsonl) independently of the labels.
    Each line uses `source`, stable `provider_key`, positive integer `revision`,
    `url`, `published_at`, `observed_at`, `product` and `body`. Use one
@@ -52,7 +55,9 @@ amendments and reprints before splitting development and later holdout periods.
    [archive.jsonl](archive.jsonl), including misses. Record the same source,
    key and revision, the independently verified `published_at`, and optionally
    `facts`. Use exact action names from the [extractor](../../../../src/news_agent/discovery/extraction.py),
-   uppercase periods, and absolute decimal amounts with a currency when applicable.
+   uppercase periods such as `Q2 2026`, `FY 2026` or `FY2026`, and absolute
+   decimal amounts with a currency when applicable. Unknown actions or malformed
+   periods invalidate the pack.
    Review complete tuples, including cancellation, delay, withdrawal and correction.
    Use `[]` for a reviewed negative and omit `facts` for unknown labels.
    Omitting the whole archive in development allows a parser smoke test.
@@ -68,10 +73,16 @@ PYTHONPATH=src .venv/bin/python -m news_agent.evaluation.discovery.replay data/r
 
 ## Read the report
 
-Each snapshot is cumulative. A revision enters the denominator at publication
-and can earn credit only after it is observed and usable. Repeated observations
-of the same key, URL, publication, product and text count once. Changed content
-requires a new revision. Only the highest visible revision contributes to
+Each snapshot is cumulative. An eligible revision enters the denominator at
+publication and can earn credit only after it is observed and usable.
+`archive_policy_exclusions` counts published archive rows outside the permitted
+interval or without current permission. These rows contribute no labels or
+reversals. Eligible releases missed by the collector still count.
+
+Repeated observations of the same key, URL, publication, product and text
+count once. Use the earliest eligible capture and earliest usability separately,
+even when a retry finishes before the initial fetch. Changed content requires
+a new revision. Only the highest visible revision contributes to
 `current_*` counts. Earlier revisions remain in historical scores. Later
 corrections never rewrite earlier snapshots.
 

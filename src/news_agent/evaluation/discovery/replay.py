@@ -17,6 +17,7 @@ from news_agent.discovery import extraction
 from news_agent.discovery.coverage import Contract, Policy
 
 type Key = tuple[str, str, int]
+type Identity = tuple[Key, str, str, str, datetime | None]
 
 
 class Manifest(Contract):
@@ -61,6 +62,10 @@ class Observation(Revision):
     issuer: str | None = None
 
     @property
+    def identity(self) -> Identity:
+        return self.key, self.body, self.url, self.product, self.published_at
+
+    @property
     def available(self) -> datetime:
         return max(self.observed_at, self.usable_at or self.observed_at)
 
@@ -72,7 +77,11 @@ class Fact(Contract):
     currency: str | None = None
 
     @model_validator(mode="after")
-    def monetary_unit(self) -> Self:
+    def validate_fact(self) -> Self:
+        if self.action not in extraction.ACTIONS:
+            raise ValueError("Unknown action")
+        if not extraction.PERIOD.fullmatch(self.period) or self.period != self.period.upper():
+            raise ValueError("Invalid period")
         if (self.amount is None) != (self.currency is None):
             raise ValueError("An amount must have a currency")
         return self
@@ -93,6 +102,10 @@ def _parse[T: Contract](model: type[T], raw: bytes, name: str) -> T:
         raise ValueError(f"Invalid input at {name}") from None
 
 
+def _permitted(policy: Policy, published_at: datetime, now: datetime) -> bool:
+    return all(policy.allows(at, "fetch", "store", "index", "quote") for at in (published_at, now))
+
+
 def _reject(row: Observation, policy: Policy | None, now: datetime) -> str | None:
     if row.headline:
         return "headline"
@@ -109,10 +122,9 @@ def _reject(row: Observation, policy: Policy | None, now: datetime) -> str | Non
     if (
         not policy
         or not admitted
-        or not policy.allows(row.published_at, "fetch")
+        or not _permitted(policy, row.published_at, now)
         or not all(
-            policy.allows(at, "store", "index", "quote")
-            for at in (row.observed_at, row.available, now)
+            policy.allows(at, "store", "index", "quote") for at in (row.observed_at, row.available)
         )
     ):
         return "policy"
@@ -194,6 +206,22 @@ def _replay(
     now: datetime,
 ) -> list[dict]:
     policies = {p.source: p for p in manifest.policies}
+    excluded_labels = {
+        k
+        for k, label in archive.items()
+        if not _permitted(policies[label.source], label.published_at, now)
+    }
+    # A retry can finish first. For each identical release the earliest valid
+    # capture necessarily predates its first usability, even if processing stalls.
+    first_capture: dict[Identity, datetime] = {}
+    for item in rows:
+        if (
+            item.observed_at <= manifest.cutoffs[-1]
+            and _reject(item, policies.get(item.source), now) is None
+        ):
+            first_capture[item.identity] = min(
+                first_capture.get(item.identity, item.observed_at), item.observed_at
+            )
     # Release revisions by the time they could actually be used. A correction with
     # an older publication timestamp must still wait for its own observation.
     stream = iter(sorted(rows, key=lambda r: (r.available, r.observed_at, r.key)))
@@ -209,27 +237,30 @@ def _replay(
             if reason:
                 counts[reason] += 1
             elif previous := evidence.get(row.key):
-                if (previous.body, previous.url, previous.product, previous.published_at) != (
-                    row.body,
-                    row.url,
-                    row.product,
-                    row.published_at,
-                ):
+                if previous.identity != row.identity:
                     raise ValueError("Conflicting observations under one revision")
                 counts["duplicate"] += 1
             else:
-                evidence[row.key] = row
+                evidence[row.key] = row.model_copy(
+                    update={"observed_at": first_capture[row.identity], "usable_at": row.available}
+                )
                 claims[row.key] = _facts(row, policies[row.source])
                 original = row.key[:2]
                 if original not in latest or row.revision > latest[original][2]:
                     latest[original] = row.key
             row = next(stream, None)
 
-        visible = {k: v for k, v in archive.items() if v.published_at <= cutoff}
+        visible = {
+            k: v
+            for k, v in archive.items()
+            if k not in excluded_labels and v.published_at <= cutoff
+        }
+        denied = Counter(k[0] for k in excluded_labels if archive[k].published_at <= cutoff)
         results.append(
             {
                 "cutoff": cutoff.astimezone(UTC).isoformat(),
                 "excluded": dict(counts),
+                "archive_policy_exclusions": denied.total(),
                 "captured_revisions": len(evidence),
                 "captured_issuers": len({policies[r.source].issuer for r in evidence.values()}),
                 "current_documents": len(latest),
@@ -243,6 +274,7 @@ def _replay(
                 "by_primary": [
                     {
                         "policy_index": index,
+                        "archive_policy_exclusions": denied[p.source],
                         **_score(
                             {k: v for k, v in visible.items() if k[0] == p.source},
                             {k: v for k, v in evidence.items() if k[0] == p.source},

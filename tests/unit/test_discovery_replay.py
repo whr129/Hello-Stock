@@ -133,3 +133,65 @@ def test_holdout_requires_frozen_inputs(tmp_path):
     manifest["dataset"] = "synthetic"
     with pytest.raises(ValueError, match="Digest mismatch"):
         evaluate(write(tmp_path, manifest, rows, labels))
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        {"enabled": False},
+        {"expires": "2026-05-14T00:00:00Z"},
+        {"uses": ["fetch", "store", "quote"]},
+        {"valid_from": "2026-05-13T00:00:00Z"},
+    ],
+)
+def test_excluded_archive_never_contributes_facts_or_reversals(tmp_path, policy):
+    manifest, rows, labels = fixture()
+    manifest["policies"][0].update(policy)
+    first, _, last = evaluate(write(tmp_path, manifest, rows, labels))["snapshots"]
+    assert first["archive_policy_exclusions"] == 2
+    for result in (last, last["by_primary"][0]):
+        assert result["archive_policy_exclusions"] == 3
+        assert result["archive_revisions"] == result["expected_facts"] == 0
+        assert result["required_reversals"] == result["missed_reversals"] == 0
+        assert result["capture_recall"] is result["end_to_end_recall"] is None
+
+
+def test_missed_in_scope_reversal_still_counts_after_enrollment(tmp_path):
+    manifest, _, labels = fixture()
+    manifest["policies"][0]["valid_from"] = "2026-05-10T00:00:00Z"
+    last = evaluate(write(tmp_path, manifest, [], labels))["snapshots"][-1]
+    assert last["archive_policy_exclusions"] == 2
+    assert last["archive_revisions"] == last["required_reversals"] == last["missed_reversals"] == 1
+    assert last["capture_recall"] == last["end_to_end_recall"] == 0
+
+
+def test_fast_retry_preserves_first_eligible_capture_and_earliest_usability(tmp_path):
+    manifest, rows, labels = fixture()
+    original = dict(rows[1], usable_at="2026-05-13T10:00:00Z")
+    retry = dict(rows[1], observed_at="2026-05-12T12:01:00Z")
+    lead = dict(rows[1], observed_at="2026-05-09T12:00:20Z", headline=True)
+    first, pending, last = evaluate(write(tmp_path, manifest, [retry, lead, original], labels[:1]))[
+        "snapshots"
+    ]
+    assert first["captured_revisions"] == 0 and first["lag_seconds_median"] is None
+    for result in (pending, last):
+        assert result["lag_seconds_median"] == 60
+        assert result["usable_lag_seconds_median"] == 3 * 86400 + 60
+        assert result["captured_revisions"] == result["correct_facts"] == 1
+    assert last["excluded"] == {"headline": 1, "duplicate": 1}
+
+
+@pytest.mark.parametrize(
+    "fact",
+    [
+        {"action": "withdrawl"},
+        {"period": "Q5 2026"},
+        {"period": "Q2 2026 extra"},
+        {"period": "q2 2026"},
+    ],
+)
+def test_invalid_archive_fact_fails_before_scoring(tmp_path, fact):
+    manifest, rows, labels = fixture()
+    labels[1]["facts"][0].update(fact)
+    with pytest.raises(ValueError, match=r"^Invalid input at archive.jsonl:2$"):
+        evaluate(write(tmp_path, manifest, rows, labels))
