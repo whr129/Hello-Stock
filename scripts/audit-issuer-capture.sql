@@ -19,6 +19,11 @@ WITH roster(ticker, issuer, feed) AS (
         ('TSLA','sec-cik-0001318605','https://ir.tesla.com/rss.xml')
 ), scoped AS (
     SELECT r.ticker, s.id AS source_id, s.last_success_at, o.id AS obs_id, o.revision,
+           -- A partial batch with some items can advance last_success_at.
+           CASE WHEN s.poll_health IS NULL
+                THEN coalesce(nullif(s.last_error, ''), s.config->>'alert_last_error', '')
+                ELSE coalesce(s.poll_health->>'error', '')
+           END <> '' AS interrupted,
            o.source_identity = 'source:' || s.id::text
              AND o.origin = split_part(r.feed, '/', 3)
              AND starts_with(o.url, 'https://' || o.origin || '/')
@@ -58,6 +63,7 @@ SELECT now() AS measured_utc, coalesce(ticker,'TOTAL') AS issuer,
        count(DISTINCT source_id) FILTER (
            WHERE last_success_at BETWEEN now() - interval '2 hours' AND now()
        ) AS recent_poll,
+       count(DISTINCT source_id) FILTER (WHERE interrupted) AS latest_poll_error,
        count(obs_id) AS public_observations,
        count(obs_id) FILTER (WHERE in_scope IS NOT TRUE) AS excluded_identity,
        count(obs_id) FILTER (WHERE in_scope AND valid_clock IS NOT TRUE) AS excluded_clock_or_import,

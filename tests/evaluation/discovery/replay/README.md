@@ -121,7 +121,8 @@ For the 30 days ending at `measured_utc`, interpret the columns as follows.
 
 | Column | Meaning |
 | --- | --- |
-| `configured`, `recent_poll` | Fixed public issuer sources passing the collector configuration checks and those with a successful poll in the last two hours. Zero can indicate an unconfigured or disabled feed. |
+| `configured`, `recent_poll` | Fixed public issuer sources passing the collector configuration checks and those returning at least one item in the last two hours. Partial batches count. |
+| `latest_poll_error` | Configured feeds with a current recorded failure or incomplete batch. A feed can have both a recent poll and an error. No recorded error does not establish a recent poll. |
 | `public_observations` | Public arrivals on those feeds. This includes rows rejected by the next two checks. |
 | `excluded_identity`, `excluded_clock_or_import` | Identity, URL or scope mismatch first, then imports, imprecise or inconsistent timestamps. The groups do not overlap. |
 | `originals`, `revisions` | Remaining first versions and later versions. An amendment may retain the original publication time. |

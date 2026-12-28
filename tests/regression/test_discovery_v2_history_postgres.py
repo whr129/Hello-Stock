@@ -131,9 +131,14 @@ def test_capture_audit_measures_only_original_arrivals(conn):
     insert(conn, 2, observed_at=now, published_at=now - timedelta(hours=30))
     other = RELEASE + "-second"
     insert(
-        conn, 3, revision=1, url=other, provider_key=other,
+        conn,
+        3,
+        revision=1,
+        url=other,
+        provider_key=other,
         meta={"release_id": other, "publication_time_recovered": False},
-        observed_at=now, published_at=now - timedelta(minutes=65),
+        observed_at=now,
+        published_at=now - timedelta(minutes=65),
     )
     insert(conn, 4, meta={"historical_partial": True}, **clock)
     insert(conn, 5, meta={"partial_history": None}, **clock)
@@ -150,13 +155,39 @@ def test_capture_audit_measures_only_original_arrivals(conn):
 
     rows = _capture_audit(conn)
     expected = dict(
-        measured_utc=rows["AMD"]["measured_utc"], issuer="AMD", configured=1, recent_poll=1,
-        public_observations=11, excluded_identity=3, excluded_clock_or_import=5,
-        originals=2, revisions=1, within_30m=1, median_minutes=35, p95_minutes=65,
+        measured_utc=rows["AMD"]["measured_utc"],
+        issuer="AMD",
+        configured=1,
+        recent_poll=1,
+        latest_poll_error=0,
+        public_observations=11,
+        excluded_identity=3,
+        excluded_clock_or_import=5,
+        originals=2,
+        revisions=1,
+        within_30m=1,
+        median_minutes=35,
+        p95_minutes=65,
     )
     assert rows["AMD"] == expected and rows["TOTAL"] == dict(expected, issuer="TOTAL")
     assert rows["INTC"]["configured"] == 0 and rows["INTC"]["median_minutes"] is None
     assert rows["INTC"]["p95_minutes"] is None
+
+
+@pytest.mark.parametrize(
+    "state, expected",
+    [
+        ({"poll_health": {"error": "incomplete_evidence"}}, 1),
+        ({"last_error": "http_429"}, 1),
+        ({"poll_health": {"error": None}, "last_error": "stale"}, 0),
+    ],
+)
+def test_capture_audit_reports_interruptions_even_after_recent_items(conn, state, expected):
+    conn.execute(Source.__table__.update().values(last_success_at=text("now()"), **state))
+    rows = _capture_audit(conn)
+    for row in (rows["AMD"], rows["TOTAL"]):
+        assert row["recent_poll"] == 1
+        assert row["latest_poll_error"] == expected
 
 
 def test_capture_audit_tracks_fixed_issuer_bindings_and_omits_private_feeds(conn):
@@ -171,17 +202,33 @@ def test_capture_audit_tracks_fixed_issuer_bindings_and_omits_private_feeds(conn
         url = f"https://{host}{prefix}{detail}fictional"
         conn.execute(
             Source.__table__.insert().values(
-                id=index, url=feed, external_account=feed, provider="issuer_rss", enabled=True,
+                id=index,
+                url=feed,
+                external_account=feed,
+                provider="issuer_rss",
+                enabled=True,
                 last_success_at=now - timedelta(hours=3),
                 config=dict(
-                    issuer_id=issuer, issuer_ticker=ticker, research_review_kind="issuer_release",
-                    research_enabled=True, pipeline_tier="v2_issuer", alert_enabled=False,
+                    issuer_id=issuer,
+                    issuer_ticker=ticker,
+                    research_review_kind="issuer_release",
+                    research_enabled=True,
+                    pipeline_tier="v2_issuer",
+                    alert_enabled=False,
                 ),
             )
         )
         insert(
-            conn, index, source_id=index, source_identity=f"source:{index}", revision=1,
-            origin=host, url=url, provider_key=url, observed_at=now, published_at=now,
+            conn,
+            index,
+            source_id=index,
+            source_identity=f"source:{index}",
+            revision=1,
+            origin=host,
+            url=url,
+            provider_key=url,
+            observed_at=now,
+            published_at=now,
             meta=dict(issuer_id=issuer, issuer_ticker=ticker, release_id=url),
         )
     rows = _capture_audit(conn)
