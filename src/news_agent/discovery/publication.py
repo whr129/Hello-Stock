@@ -150,18 +150,29 @@ def _observations(conn: Connection, product: str, mechanism: str, now: datetime)
     # Replace revisions before filtering. Never count mirrors, imported history or news.
     query = text("""
         WITH current AS (
-          SELECT DISTINCT ON (event) e.*, g.known_at,
-                 min(e.generation) OVER (PARTITION BY event) AS first_generation
+          SELECT DISTINCT ON (event) e.*, g.known_at
           FROM discovery_event_revisions e JOIN discovery_generations g ON g.id=e.generation
           WHERE g.known_at<=:now ORDER BY event,revision DESC
+        ), origins AS (
+          -- A rewording on another feed cannot erase gaps on the original one.
+          SELECT h.event, a.policy, min(h.generation) AS first_generation
+          FROM discovery_event_revisions h
+          JOIN discovery_generations g ON g.id=h.generation
+          JOIN discovery_event_evidence l ON l.event_id=h.id
+          JOIN discovery_passages p ON p.id=l.passage
+          JOIN discovery_article_revisions a ON a.id=p.article_id
+          WHERE g.known_at<=:now AND h.product=:product AND NOT a.imported
+            AND l.field='action' AND l.stance<>'reprint'
+          GROUP BY h.event, a.policy
         )
         SELECT e.id,e.revision,e.commitment,e.action,e.known_at,a.published_at,
                a.origin,s.issuer,m.parent,m.ticker,m.aliases,p.excerpt,
                NOT EXISTS (
-                   SELECT FROM discovery_coverage_intervals gap
+                   SELECT FROM origins o
+                   JOIN discovery_coverage_intervals gap ON gap.policy=o.policy
                    JOIN discovery_generations gg ON gg.id=gap.generation
-                   WHERE gap.policy=s.id AND NOT gap.complete
-                     AND gap.generation>=e.first_generation
+                   WHERE o.event=e.event AND NOT gap.complete
+                     AND gap.generation>=o.first_generation
                      AND gg.known_at<=:now AND NOT coalesce((
                          SELECT range_agg(tstzrange(fix.start_at,fix.end_at))
                                 @> tstzrange(gap.start_at,gap.end_at)

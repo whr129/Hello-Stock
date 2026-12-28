@@ -18,7 +18,7 @@ from test_discovery_walkthrough_postgres import (  # noqa: F401
 from news_agent.discovery import models as db
 from news_agent.discovery.dedup import Record, match, postgres_match_sync
 from news_agent.discovery.publication import prepare, replay_vote
-from news_agent.discovery.writer import capture
+from news_agent.discovery.writer import capture, fingerprint
 
 pytestmark = pytest.mark.skipif(not URL, reason="Disposable PG required")
 
@@ -112,7 +112,23 @@ def test_id_alone_flags_period_for_review_without_linking(conn):  # noqa: F811
             assert run(uk, [us], mode=mode).kind == "distinct"
 
 
-def test_outstanding_vote_cannot_bypass_unreconciled_revision(conn):  # noqa: F811
+@pytest.mark.parametrize("source", ["B", "second"])
+def test_outstanding_vote_cannot_bypass_unreconciled_revision(conn, source):  # noqa: F811
+    if source == "second":
+        first = (
+            conn.execute(select(db.policies).where(db.policies.c.source == "B")).mappings().one()
+        )
+        conn.execute(
+            db.policies.insert().values(
+                dict(
+                    first,
+                    id=fingerprint(first["roster"], source),
+                    source=source,
+                    publisher="Fictional second",
+                    host="second.invalid",
+                )
+            )
+        )
     for index in range(3):
         poll(conn, index)
     pending = prepare(conn, "optical", MECHANISM, day(10))
@@ -131,9 +147,15 @@ def test_outstanding_vote_cannot_bypass_unreconciled_revision(conn):  # noqa: F8
             "body": "B reported optical orders of $12m in Q2 2026.",
         }
     )
-    gen, status = capture(conn, "B", [reworded], start=day(12), now=day(13), expected=gen)
+    if source == "second":
+        reworded = reworded.model_copy(
+            update={"origin": source, "url": "https://second.invalid/releases/B1"}
+        )
+    latest, status = capture(
+        conn, source, [reworded], start=day(12), now=day(13), expected=gen if source == "B" else 0
+    )
     assert status == ["admitted"]
     assert not prepare(conn, "optical", MECHANISM, day(13)).eligibility.eligible
-    capture(conn, "B", [], start=day(11), now=day(14), expected=gen)
+    capture(conn, "B", [], start=day(11), now=day(14), expected=latest if source == "B" else gen)
     assert prepare(conn, "optical", MECHANISM, day(14)).eligibility.eligible
     assert not prepare(conn, "optical", MECHANISM, day(12)).eligibility.eligible
