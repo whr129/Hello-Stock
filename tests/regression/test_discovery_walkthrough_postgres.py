@@ -297,3 +297,31 @@ def test_unresolved_post_withdrawal_retry_never_becomes_a_duplicate(conn):
         assert not conn.scalar(select(db.checkpoints.c.complete))
         for table in (db.events, db.articles, db.passages):
             assert conn.scalar(select(func.count()).select_from(table)) == 2
+
+
+def test_denied_order_cannot_supply_the_third_witness(conn):
+    poll(conn, 0)
+    _, status = poll(conn, 1, body="B denied receiving optical orders of $12m in Q2 2026.")
+    assert status == ["unresolved"]
+    poll(conn, 2)
+    assert not prepare(conn, "optical", MECHANISM, day(10)).eligibility.eligible
+    assert conn.scalar(select(func.count()).select_from(db.events)) == 2
+
+
+def test_withdrawal_of_a_range_still_suspends_and_cancels_preview(conn):
+    approve(conn)
+    prior = conn.scalar(
+        select(db.checkpoints.c.generation)
+        .join(db.policies, db.checkpoints.c.policy == db.policies.c.id)
+        .where(db.policies.c.issuer == "B")
+    )
+    _, status = poll(
+        conn, 3, expected=prior, body="B withdrew optical orders of $20 to 30 million in Q2 2026."
+    )
+    assert status == ["admitted"]
+    withdrawal = select(db.events.c.attributes).where(db.events.c.action == "withdrawal")
+    assert conn.scalar(withdrawal) == {}
+    assert conn.scalar(select(db.themes.c.status).order_by(db.themes.c.generation.desc())) == (
+        "suspended"
+    )
+    assert conn.scalar(select(db.notices.c.status)) == "cancelled"

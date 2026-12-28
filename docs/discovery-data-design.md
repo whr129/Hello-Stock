@@ -183,6 +183,24 @@ unit and period. For a growth rate require like-for-like metrics and a positive
 prior value. A prior zero permits a first occurrence only. A trial and a production
 order are different stages. Preserve both amounts without inferring revenue or growth.
 
+### Current extraction limits
+
+The [offline parser](../src/news_agent/discovery/extraction.py) records
+`local-v2` on new citations. It holds denials, plans and conditional orders
+for review. A completed withdrawal of a conditional order still counts as a
+withdrawal. A bound such as “up to $12m”, a range, a per-unit rate or
+an unsupported currency leaves the exact amount unknown. The quoted sentence
+remains available. With a confirmed reversal the writer suspends the earlier
+claim even when no amount can be normalized.
+
+The rules support unqualified USD and EUR amounts on the covered US feeds.
+A bare dollar sign assumes USD. Review other currency contexts and unfamiliar
+wording independently. Shares require a positive numerator no larger than the
+comparable total. These are conservative checks on single statements. The
+[regressions](../tests/unit/test_discovery_extraction.py) do not establish
+real-news accuracy. Rerun dated packs from scratch when comparing versions.
+Persisted revisions remain as recorded.
+
 ### Deduplication
 
 **Today.** [V2 capture](../src/news_agent/v2/capture.py) groups by accession,
