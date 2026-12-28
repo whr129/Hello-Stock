@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
+from itertools import islice
 from typing import Literal
 
 from pydantic import AwareDatetime, Field
@@ -13,10 +14,12 @@ from sqlalchemy import Connection, Row, Select, Text, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from news_agent.discovery import models as db
-from news_agent.discovery.coverage import Contract, Policy, Roster
+from news_agent.discovery.coverage import Contract, Policy, Roster, matches_source_url
 from news_agent.discovery.dedup import Match, Record, postgres_match_sync
 from news_agent.discovery.extraction import NEGATIVE, Passage, extract
 from news_agent.v2.discovery import valid_embedding
+
+_EXTRACTOR = "local-v1"
 
 
 def fingerprint(*parts: str) -> str:
@@ -94,6 +97,55 @@ class ShadowMatch:
     truncated: bool
 
 
+# Resolve the latest known revision *before* filtering its canonical evidence.
+# A revoked correction must not make a superseded order eligible again.
+_SHADOW_ANCHORS = text("""
+    WITH latest AS (
+        SELECT DISTINCT ON (e.event) e.*, g.known_at
+        FROM discovery_event_revisions e
+        JOIN discovery_generations g ON g.id=e.generation
+        WHERE e.generation<=:gen AND g.known_at<=:now
+        ORDER BY e.event, e.revision DESC
+    ), anchors AS (
+        SELECT e.*, l.passage, l.extractor, count(*) OVER (PARTITION BY e.id) AS originals
+        FROM latest e JOIN discovery_event_evidence l ON l.event_id=e.id
+        WHERE e.validity='active' AND e.product=:product AND e.period=:period
+          AND l.field='action' AND l.stance<>'reprint'
+    ), permitted AS (
+        SELECT s.*, r.generation AS enrollment, g.known_at AS registered
+        FROM discovery_source_policies s
+        JOIN discovery_rosters r ON r.id=s.roster
+        JOIN discovery_generations g ON g.id=r.generation
+        LEFT JOIN discovery_roster_members m ON m.roster=s.roster AND m.issuer=s.issuer
+        WHERE s.enabled AND s.valid_from<=:now AND s.expires>:now
+          AND s.uses ?& ARRAY['fetch','store','index','quote']
+          AND r.generation<=:gen AND r.effective<=:now AND g.known_at<=:now
+          AND ((s.issuer=:issuer AND m.status='verified') OR (s.issuer IS NULL AND s.id=:key))
+    )
+    SELECT e.id, e.commitment, e.action, e.attributes, e.known_at,
+           a.origin, a.url, s.host, s.path, s.issuer, s.source, p.excerpt, p.model, p.embedded_at,
+           CASE WHEN p.model=:model AND p.embedded_at BETWEEN e.known_at AND :now
+                  AND e.extractor=:extractor AND s.uses ? 'embed' AND c.uses ? 'embed'
+                THEN p.embedding::text END AS embedding
+    FROM anchors e
+    JOIN discovery_passages p ON p.id=e.passage
+    JOIN discovery_article_revisions a ON a.id=p.article_id
+    JOIN permitted s ON s.id=a.policy
+    JOIN permitted c ON c.source=s.source AND c.publisher=s.publisher
+                    AND c.host=s.host AND c.path=s.path
+    JOIN permitted incoming ON incoming.id=:key AND incoming.roster=c.roster
+    WHERE e.originals=1 AND NOT a.imported AND a.precision='instant'
+      AND a.generation=e.generation AND s.enrollment<=e.generation AND s.registered<=e.known_at
+      AND s.valid_from<=a.published_at AND a.published_at<=a.observed_at
+      AND a.observed_at<=e.known_at
+      AND length(p.excerpt) BETWEEN 1 AND least(s.quote_limit,c.quote_limit)
+      AND (s.issuer IS NULL OR EXISTS (
+          SELECT 1 FROM discovery_event_companies ec WHERE ec.event_id=e.id AND ec.issuer=s.issuer
+      ))
+    ORDER BY (e.commitment=:commitment) DESC, e.known_at DESC, e.id
+""")
+
+
 def _shadow(
     conn: Connection,
     gen: int,
@@ -105,15 +157,18 @@ def _shadow(
     now: datetime,
     vectors: Mapping[str, RecordedVector],
 ) -> ShadowMatch:
-    """Compare permitted canonical passages within the source and commercial period.
+    """Compare canonical passages for the same verified issuer, product and period.
 
     The comparison cannot write a link, change the event key or supply a vote.
     An unavailable vector leaves exact and lexical comparisons intact.
     """
+    if doc.precision != "instant":
+        return ShadowMatch(gen, ref, Match("unresolved", None, "time_precision"), False)
     embed = policy.allows(now, "embed")
     vector = vectors.get(fingerprint(row.excerpt)) if embed else None
     if vector and (
-        not vector.model
+        not isinstance(vector.model, str)
+        or not vector.model.strip()
         or vector.available.utcoffset() is None
         or vector.available > now
         or not valid_embedding(vector.values)
@@ -143,41 +198,28 @@ def _shadow(
         model=vector.model if vector else None,
         embedded_at=now if vector else None,
     )
-    # One current anchor per event. A coalesced reprint never becomes an anchor.
-    rows = conn.execute(
-        text("""
-        WITH anchors AS (
-          SELECT DISTINCT ON (e.event) e.id, e.commitment, e.action, e.validity,
-                 e.attributes, g.known_at, a.origin, p.excerpt, p.model, p.embedded_at,
-                 CASE WHEN :embed THEN p.embedding::text END AS embedding
-          FROM discovery_event_revisions e
-          JOIN discovery_generations g ON g.id=e.generation
-          JOIN discovery_event_evidence l ON l.event_id=e.id
-          JOIN discovery_passages p ON p.id=l.passage
-          JOIN discovery_article_revisions a ON a.id=p.article_id
-          WHERE e.product=:product AND e.period=:period AND l.field='action'
-            AND a.policy=:key AND NOT a.imported AND l.stance <> 'reprint'
-            AND g.known_at<=:now AND length(p.excerpt)<=:quote
-          ORDER BY e.event,e.revision DESC
-        )
-        SELECT * FROM anchors WHERE validity='active'
-        ORDER BY (commitment=:commitment) DESC, known_at DESC, id LIMIT 501
-    """),
+    # Stream in priority order so a denied URL cannot use a slot or signal truncation.
+    with conn.execute(
+        _SHADOW_ANCHORS.execution_options(yield_per=100),
         dict(
+            gen=gen,
             product=doc.product,
             period=row.period,
             key=key,
+            issuer=policy.issuer,
             now=now,
             commitment=doc.commitment,
-            quote=policy.quote_limit,
-            embed=embed,
+            model=incoming.model,
+            extractor=_EXTRACTOR,
         ),
-    ).all()
+    ) as stream:
+        permitted = (r for r in stream if matches_source_url(r.url, r.host, r.path))
+        rows = list(islice(permitted, 501))
     anchors = [
         Record(
             r.id,
             r.excerpt,
-            issuer,
+            r.issuer or r.source,
             doc.product,
             row.period,
             r.action,
@@ -314,7 +356,7 @@ def _cite(conn: Connection, item: str, ref: str, row: Passage, stance: str) -> N
     conn.execute(
         db.evidence.insert(),
         [
-            dict(event_id=item, passage=ref, field=name, stance=stance, extractor="local-v1")
+            dict(event_id=item, passage=ref, field=name, stance=stance, extractor=_EXTRACTOR)
             for name in row.fields
         ],
     )

@@ -58,19 +58,26 @@ class Policy(Contract):
         )
 
     def admits(self, url: str, at: datetime) -> bool:
+        return self.allows(at, "fetch", "store") and matches_source_url(url, self.host, self.path)
+
+
+def matches_source_url(url: str, host: str, prefix: str) -> bool:
+    """Apply the same URL rules at admission and when rechecking stored evidence."""
+    try:
         parts = urlsplit(url)
-        path = unquote(parts.path)
-        return (
-            self.allows(at, "fetch", "store")
-            and parts.scheme == "https"
-            and parts.netloc == self.host
-            and path.startswith(self.path)
-            and ".." not in path.split("/")
-            and "\\" not in path
-            and "%" not in path
-            and not parts.query
-            and not parts.fragment
-        )
+    except ValueError:
+        return False
+    path = unquote(parts.path)
+    return (
+        parts.scheme == "https"
+        and parts.netloc == host
+        and path.startswith(prefix)
+        and ".." not in path.split("/")
+        and "\\" not in path
+        and "%" not in path
+        and not parts.query
+        and not parts.fragment
+    )
 
 
 class Roster(Contract):
