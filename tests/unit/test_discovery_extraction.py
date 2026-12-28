@@ -28,3 +28,25 @@ def test_dates_preserve_complete_citation_offsets(date):
 )
 def test_uncertain_or_unrelated_is_not_support(text):
     assert not extract(text, product="optical")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "B received optical orders in Q2 2026\nSeparately, D reported a $850m acquisition.",
+        "Results\nD received optical orders in Q2 2026.",
+        "It is not true that\nB received optical orders in Q2 2026.",
+        "B received optical orders in Q2 2026\nonly if the trial passed.",
+    ],
+)
+def test_ambiguous_multiline_statement_is_held(text):
+    assert not extract(text, product="optical")
+
+
+def test_separate_terminated_statements_keep_correct_offsets():
+    first = "B received optical orders in Q2 2026."
+    next_line = "B withdrew optical orders in Q2 2026."
+    body = first + "\r\n" + next_line
+    rows = extract(body, product="optical")
+    assert [row.excerpt for row in rows] == [first, next_line]
+    assert rows[1].offset == body.index(next_line)
