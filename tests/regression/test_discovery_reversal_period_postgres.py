@@ -1,0 +1,96 @@
+"""A new period alone cannot prove that an earlier disclosure was withdrawn."""
+
+from dataclasses import replace
+
+import pytest
+from sqlalchemy import func, select
+from test_alert_storage_postgres import URL
+from test_discovery_walkthrough_postgres import (  # noqa: F401
+    MECHANISM,
+    approve,
+    conn,
+    day,
+    document,
+    poll,
+)
+
+from news_agent.discovery import models as db
+from news_agent.discovery.dedup import Record, match, postgres_match_sync
+from news_agent.discovery.publication import prepare
+from news_agent.discovery.writer import capture
+
+pytestmark = pytest.mark.skipif(not URL, reason="Disposable PG required")
+
+
+def _checkpoint(connection):
+    return connection.scalar(
+        select(db.checkpoints.c.generation)
+        .join(db.policies, db.checkpoints.c.policy == db.policies.c.id)
+        .where(db.policies.c.issuer == "B")
+    )
+
+
+def _states(connection):
+    return connection.scalars(select(db.themes.c.status).order_by(db.themes.c.revision)).all()
+
+
+@pytest.mark.parametrize("verb", ["withdrew", "cancelled", "corrected", "delayed"])
+def test_same_disclosure_supersedes_order_even_if_period_changes(conn, verb):  # noqa: F811
+    approve(conn)
+    body = f"B {verb} optical production orders of $12m in Q3 2026."
+    gen, statuses = poll(conn, 3, expected=_checkpoint(conn), body=body)
+    assert statuses == ["admitted"]
+    assert _states(conn) == ["approved", "suspended"]
+    assert conn.scalar(select(db.notices.c.status)) == "cancelled"
+    assert not prepare(conn, "optical", MECHANISM, day(13)).eligibility.eligible
+    history = select(db.events).where(db.events.c.commitment == "B1").order_by(db.events.c.revision)
+    old, new = conn.execute(history).all()
+    assert new.previous == old.id and new.reason == "correction"
+    assert (old.period, new.period) == ("Q2 2026", "Q3 2026")
+    assert poll(conn, 3, expected=gen, body=body)[1] == ["duplicate"]
+    assert _states(conn) == ["approved", "suspended"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"provider_key": "another"},
+        {"url": "https://b.invalid/releases/another"},
+        {"origin": "another"},
+        {"published_at": day(6)},
+        {"precision": "day"},
+        {"body": "B received optical orders of $12m in Q3 2026."},
+    ],
+)
+def test_no_automatic_link_on_period_mismatch_without_revision_proof(conn, changes):  # noqa: F811
+    approve(conn)
+    args = {"body": document(3).body.replace("Q2", "Q3")} | changes
+    incoming = document(3).model_copy(update=args)
+    _, statuses = capture(
+        conn, "B", [incoming], start=day(11), now=day(12), expected=_checkpoint(conn)
+    )
+    assert statuses == ["unresolved"]
+    assert conn.scalar(select(func.count()).select_from(db.events)) == 3
+    assert conn.scalar(select(func.count()).select_from(db.articles)) == 3
+    assert _checkpoint(conn) == conn.scalar(
+        select(db.checkpoints.c.generation).where(~db.checkpoints.c.complete)
+    )
+    if "provider_key" in changes or "url" in changes:
+        assert _states(conn) == ["approved", "suspended"]
+        assert conn.scalar(select(db.notices.c.status)) == "cancelled"
+    else:
+        assert _states(conn) == ["approved"]
+
+
+def test_id_alone_flags_period_for_review_without_linking(conn):  # noqa: F811
+    old = Record("prior", "Order", "B", "optical", "Q2", "order", day(9), order_id="B1")
+    new = replace(
+        old, key="new", text="Withdrawn", action="withdrawal", period="Q3", known_at=day(12)
+    )
+    for run in (match, lambda *args, **kwargs: postgres_match_sync(conn, *args, **kwargs)):
+        for mode in "ABCD":
+            held = run(new, [old], mode=mode)
+            assert held.kind == "unresolved" and held.key is None
+            assert held.reason == "period_conflict"
+            assert run(replace(new, order_id="different"), [old], mode=mode).kind == "distinct"
+            assert run(replace(new, action="order"), [old], mode=mode).kind == "distinct"
