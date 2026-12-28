@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from test_alert_storage_postgres import URL
 from test_discovery_walkthrough_postgres import (  # noqa: F401
     MECHANISM,
+    VOTE,
     approve,
     conn,
     day,
@@ -16,7 +17,7 @@ from test_discovery_walkthrough_postgres import (  # noqa: F401
 
 from news_agent.discovery import models as db
 from news_agent.discovery.dedup import Record, match, postgres_match_sync
-from news_agent.discovery.publication import prepare
+from news_agent.discovery.publication import prepare, replay_vote
 from news_agent.discovery.writer import capture
 
 pytestmark = pytest.mark.skipif(not URL, reason="Disposable PG required")
@@ -94,3 +95,22 @@ def test_id_alone_flags_period_for_review_without_linking(conn):  # noqa: F811
             assert held.reason == "period_conflict"
             assert run(replace(new, order_id="different"), [old], mode=mode).kind == "distinct"
             assert run(replace(new, action="order"), [old], mode=mode).kind == "distinct"
+
+
+def test_outstanding_vote_cannot_bypass_unreconciled_revision(conn):  # noqa: F811
+    for index in range(3):
+        poll(conn, index)
+    pending = prepare(conn, "optical", MECHANISM, day(10))
+    assert pending.eligibility.eligible
+    incoming = document(3).model_copy(
+        update={"body": document(3).body.replace("Q2", "Q3"), "provider_key": "another"}
+    )
+    gen, _ = capture(conn, "B", [incoming], start=day(11), now=day(12), expected=_checkpoint(conn))
+    assert replay_vote(conn, pending, VOTE, day(12)) == "stale_or_ineligible"
+    assert prepare(conn, "optical", MECHANISM, day(10)).eligibility.eligible
+    # A later unrelated success leaves the original interval unresolved.
+    gen, _ = capture(conn, "B", [], start=day(12), now=day(13), expected=gen)
+    assert not prepare(conn, "optical", MECHANISM, day(13)).eligibility.eligible
+    capture(conn, "B", [], start=day(11), now=day(14), expected=gen)
+    assert prepare(conn, "optical", MECHANISM, day(14)).eligibility.eligible
+    assert not prepare(conn, "optical", MECHANISM, day(12)).eligibility.eligible

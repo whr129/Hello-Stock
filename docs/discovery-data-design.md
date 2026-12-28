@@ -253,6 +253,27 @@ in P0. Keep theme approval independent of duplicate matching.
 
 ### Corrections
 
+**An order can be withdrawn in a later quarter.** A matching scoped order ID
+with a different period on a reversal produces `period_conflict` for review
+in the [pair matcher](../src/news_agent/discovery/dedup.py). It earns no match
+credit. An unrelated order and a new quarter's positive order remain separate.
+
+The [isolated writer](../src/news_agent/discovery/writer.py) also has the
+source revision history. It accepts a changed-period correction, withdrawal,
+delay or cancellation of the same issuer commitment and product when the
+source policy, origin, release key and URL agree. Both records require
+precise times, a later observation and a nondecreasing publication time.
+The new dated revision suspends the affected approval and cancels the preview.
+If just the key or URL differs, leave the link unresolved, suspend the
+affected approval for review and leave the poll incomplete. Other unverified
+changes remain unresolved. Imports cannot reverse a current claim.
+
+A pending vote must recheck source coverage. An incomplete interval recorded
+at or after a supporting event blocks approval until later successful collection
+covers the gap in full. Only repairs known at the requested cutoff count.
+An unrelated successful poll cannot clear the gap. A suspended approval
+still requires explicit restoration. See the [cross-period controls](../tests/regression/test_discovery_reversal_period_postgres.py).
+
 Replace only affected fields in a new revision. If a passage is withdrawn,
 recheck its dependants immediately. Withhold disputed or unsupported fields
 and withdraw the event only if the underlying claim no longer stands. A delay
