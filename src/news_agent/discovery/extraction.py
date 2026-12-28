@@ -111,12 +111,13 @@ def extract(body: str, *, product: str, limit: int = 2000) -> list[Passage]:
             continue
         # "Withdrew a conditional order" still reverses the earlier claim.
         # "Plans to withdraw" cannot establish that a reversal took place.
-        if re.search(r"\bconditional\b", words, re.I) and actions[0] not in NEGATIVE:
+        reversal = actions[0] in NEGATIVE | {"correction"}
+        if re.search(r"\bconditional\b", words, re.I) and not reversal:
             continue
         prospect = PROSPECTIVE.search(words)
         if prospect:
             action = actions[0]
-            if action not in NEGATIVE | {"correction"} or not re.search(
+            if not reversal or not re.search(
                 rf"\b(?:{ACTIONS[action]})\b", words[: prospect.start()], re.I
             ):
                 continue

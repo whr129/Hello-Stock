@@ -136,11 +136,11 @@ def test_only_compute_shares_of_a_confirmed_total():
     assert comparable_share(orders("$6m"), total, same_scope=True) == 0.5
 
 
-@pytest.mark.parametrize("action", ["withdrawn", "cancelled", "postponed"])
+@pytest.mark.parametrize("action", ["withdrawn", "cancelled", "postponed", "amended"])
 def test_conditional_order_can_be_reversed_in_passive_voice(action):
     text = f"B's conditional optical orders of $12m were {action} in Q2 2026."
     (row,) = extract(text, product="optical")
-    assert row.action in {"withdrawal", "cancellation", "delay"}
+    assert row.action in {"withdrawal", "cancellation", "delay", "correction"}
     assert not extract(text.replace("were", "will be"), product="optical")
 
 
@@ -157,3 +157,9 @@ def test_irregular_whitespace_in_qualifications():
     bounded = "B received optical orders of up  to $12m in Q2 2026."
     (row,) = extract(bounded, product="optical")
     assert row.attributes == {} and row.excerpt == bounded
+
+
+def test_completed_correction_can_add_a_condition():
+    text = "B corrected the Q2 2026 optical order disclosure to classify the orders as conditional."
+    (row,) = extract(text, product="optical")
+    assert row.action == "correction"
