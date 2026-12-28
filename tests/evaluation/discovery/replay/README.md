@@ -102,3 +102,58 @@ corrections never rewrite earlier snapshots.
   product discovery, field-level or citation accuracy, theme approval, delivery,
   or investment outcomes. Follow the [pilot](../../../../docs/discovery-pilot.md)
   for those separate checks.
+
+## Use public V2 observations without writing a text export
+
+For the nine [fixed V2 issuer feeds](../../../../src/news_agent/v2/pilot_sources.py),
+run the same comparison **inside an isolated local PostgreSQL snapshot**.
+Use only permission-reviewed public sources and their public observation rows.
+The snapshot needs the V2 `sources` and `market_observations` columns.
+Leave production, Telegram history, owner data, provider credentials and
+backups on the VPS. This command never opens the application's database URL.
+It requires a separate `DISCOVERY_REPLAY_DATABASE_URL` pointing to
+`news_agent_discovery_replay` on loopback, with no query parameters.
+The disposable suite also allows `news_agent_alert_tests`.
+
+1. Freeze the observation window in the snapshot. Prepare a development
+   manifest as above with the real CIK-based issuer ID, exact permitted
+   path, and one currently authorized policy per participating issuer.
+   Check for intervening revocations before every run. Predeclare one
+   product. The adapter ignores any observations file and constructs records
+   in memory. The 2,000-row limit fails the run without truncating the audit.
+2. Use the original canonical release URL for the archive provider key.
+   Independently verify each revision and publication time. Without this
+   file the run measures observed timing and extraction activity only.
+3. Run with a dedicated read-only connection configured outside Git.
+
+```bash
+PYTHONPATH=src .venv/bin/python -m news_agent.evaluation.discovery.v2_history \
+  data/replay-dev --product optical
+```
+
+`v2_snapshot` gives the whole snapshot's median and nearest-rank p95 from
+publication to **first capture of originals**, plus exclusions. Each cutoff
+separately compares available excerpts to the archive, including later
+revisions. A late revision can still correct a claim even when it is too old
+for the urgent alert path. Historical imports, recovered dates and headlines
+cannot earn credit. Missing or potentially clipped excerpts and title-only
+withdrawals require revision review. Do not silently drop the problem row.
+The adapter produces a deterministic digest for the in-memory observations
+using the source order, URL, revision and selected product. Pin the snapshot,
+product, code and input hashes independently for a holdout.
+
+The V2 clock records observation. A retrospective extractor can run at that
+cutoff for analysis. Actual processing completion, theme approval, sending and
+investment lead time remain unknown. Usability lag stays null. The
+[December 25 audit](../../../../reports/eval/data-infrastructure-20261225.md)
+saw all nine issuers polled successfully and just one new original, captured
+43.3 hours late. That small sample illustrates why polling health alone
+cannot establish discovery quality.
+
+For an amendment, archive `published_at` must be the independently verified
+release time **of that revision**. If the feed kept the original timestamp,
+also record that older value as `retained_published_at` in the archive. This
+checks the value seen in V2 while measuring lag from the actual amendment.
+An observation before that amendment cannot earn credit. Never infer the
+amendment date from its capture or the original publication. An unverified
+amendment clock makes timing and completeness inconclusive.

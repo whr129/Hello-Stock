@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
 from math import ceil
@@ -92,6 +93,15 @@ class Expected(Revision):
 
     published_at: AwareDatetime
     facts: tuple[Fact, ...] | None = None
+    retained_published_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def check_revision_clock(self) -> Self:
+        if self.retained_published_at and (
+            self.revision == 1 or self.retained_published_at >= self.published_at
+        ):
+            raise ValueError("Invalid retained publication time")
+        return self
 
 
 def _parse[T: Contract](model: type[T], raw: bytes, name: str) -> T:
@@ -154,7 +164,13 @@ def _score(
 ) -> dict:
     # Labels never participate in extraction, time ordering or permission decisions.
     matches = evidence.keys() & inventory.keys()
-    clocks = {k for k in matches if evidence[k].published_at == inventory[k].published_at}
+    clocks = {
+        k
+        for k in matches
+        if evidence[k].published_at
+        == (inventory[k].retained_published_at or inventory[k].published_at)
+        and evidence[k].observed_at >= inventory[k].published_at
+    }
     delays = sorted(
         (evidence[k].observed_at - inventory[k].published_at).total_seconds() for k in clocks
     )
@@ -210,6 +226,10 @@ def _replay(
         k
         for k, label in archive.items()
         if not _permitted(policies[label.source], label.published_at, now)
+        or (
+            label.retained_published_at
+            and not _permitted(policies[label.source], label.retained_published_at, now)
+        )
     }
     # A retry can finish first. For each identical release the earliest valid
     # capture necessarily predates its first usability, even if processing stalls.
@@ -289,13 +309,18 @@ def _replay(
     return results
 
 
-def evaluate(folder: Path) -> dict:
+def evaluate(
+    folder: Path,
+    *,
+    capture: Callable[[Manifest, datetime], bytes] | None = None,
+    check_label: Callable[[Policy, Expected], bool] | None = None,
+) -> dict:
     """Score one local data pack. Return aggregate results without source text."""
     digests = {}
 
-    def read(name: str, expected: str | None = None) -> bytes:
+    def read(name: str, expected: str | None = None, supplied: bytes | None = None) -> bytes:
         try:
-            raw = (folder / name).read_bytes()
+            raw = supplied if supplied is not None else (folder / name).read_bytes()
         except OSError:
             raise ValueError(f"Cannot read {name}") from None
         digests[name] = hashlib.sha256(raw).hexdigest()
@@ -307,7 +332,11 @@ def evaluate(folder: Path) -> dict:
     now = manifest.reviewed_at if manifest.dataset == "synthetic" else datetime.now(UTC)
     if manifest.reviewed_at > now:
         raise ValueError("Future review time")
-    observations = read("observations.jsonl", manifest.observations_sha256)
+    observations = read(
+        "observations.jsonl",
+        manifest.observations_sha256,
+        capture(manifest, now) if capture else None,
+    )
     rows = [
         _parse(Observation, line, f"observations.jsonl:{i}")
         for i, line in enumerate(observations.splitlines(), 1)
@@ -316,11 +345,13 @@ def evaluate(folder: Path) -> dict:
     archive: dict[Key, Expected] = {}
     if supplied or manifest.archive_sha256:
         raw = read("archive.jsonl", manifest.archive_sha256)
-        primary = {p.source for p in manifest.policies if p.issuer}
+        primary = {p.source: p for p in manifest.policies if p.issuer}
         for i, line in enumerate(raw.splitlines(), 1):
             label = _parse(Expected, line, f"archive.jsonl:{i}")
             if label.source not in primary or label.key in archive:
                 raise ValueError(f"Unknown primary or duplicate at archive.jsonl:{i}")
+            if check_label and not check_label(primary[label.source], label):
+                raise ValueError(f"Out-of-scope revision at archive.jsonl:{i}")
             archive[label.key] = label
     return {
         "schema": "discovery-replay-v1",
