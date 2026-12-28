@@ -114,7 +114,7 @@ def recorded(request, error=None):
                     name=name,
                     type="choice",
                     choice=choice,
-                    confidence=0.88 if error == "low" else 0.97,
+                    confidence=0.88 if error in {"low", f"low_{name}"} else 0.97,
                     probabilities=[dict(value=v, probability=int(choice == v)) for v in values],
                 )
             )
@@ -168,6 +168,8 @@ async def test_unseeded_approval_charged_once(sessions):
         ("refused_vote", "invalid_vote", 2),
         ("inconsistent", "invalid_vote", 2),
         ("low", "vote_held", 2),
+        ("low_shared", "vote_held", 2),
+        ("low_contradiction", "vote_held", 2),
         ("conflict", "vote_held", 2),
     ],
 )
@@ -298,4 +300,116 @@ async def test_coarse_date_cannot_hide_a_conflict_from_three_positives(sessions)
             )
         )[1] == ["admitted"]
     assert await run(sessions, respond) == ["ambiguous_or_contradicted"]
+    respond.assert_not_called()
+
+
+def capture_update(conn, index: int, body: str, **changes):
+    checkpoint = conn.scalar(
+        select(db.checkpoints.c.generation)
+        .join(db.policies, db.policies.c.id == db.checkpoints.c.policy)
+        .where(db.policies.c.source == document(index).origin)
+    )
+    assert poll(conn, index, expected=checkpoint, product=PRODUCT, body=body, **changes)[1] == [
+        "admitted"
+    ]
+
+
+async def test_every_voted_disclosure_must_be_tracked_for_withdrawal(sessions):
+    respond = AsyncMock()
+    async with sessions.begin() as session:
+        await (await session.connection()).run_sync(
+            capture_update,
+            2,
+            f"C received {PRODUCT} orders in Q2 2026.",
+            provider_key="C2",
+            commitment="C2",
+        )
+    assert await run(sessions, respond) == ["untracked_support"]
+    async with sessions.begin() as session:
+        await (await session.connection()).run_sync(
+            capture_update,
+            2,
+            f"C withdrew {PRODUCT} orders in Q2 2026.",
+            provider_key="C2",
+            commitment="C2",
+            observed_at=day(11),
+            published_at=day(11),
+        )
+    assert await run(sessions, respond, at=12) == ["unsupported_or_contradicted"]
+    respond.assert_not_called()
+    async with sessions.begin() as session:
+        assert await session.scalar(select(db.themes.c.status)) is None
+        assert await session.scalar(select(db.reservations.c.id)) is None
+
+
+@pytest.mark.parametrize("stage", ["/v1/responses", "/v1/decisions"])
+@pytest.mark.parametrize(
+    "field,tokens",
+    [
+        ("input_tokens", 10**17),
+        ("input_tokens", 10**40),
+        ("output_tokens", 10**16),
+        ("output_tokens", 10**40),
+    ],
+)
+async def test_unrepresentable_usage_stops_distinct_requests(sessions, stage, field, tokens):
+    def replay(request):
+        payload = json.loads(recorded(request))
+        if request.path == stage:
+            payload["usage"][field] = tokens
+        return json.dumps(payload).encode()
+
+    respond = AsyncMock(side_effect=replay)
+    assert await run(sessions, respond) == ["unknown"]
+    async with sessions.begin() as session:
+        purpose = "proposal" if stage == "/v1/responses" else "approval"
+        assert (
+            await session.execute(
+                select(db.reservations.c.status, db.reservations.c.actual).where(
+                    db.reservations.c.purpose == purpose
+                )
+            )
+        ).one() == ("unknown", None)
+        assert await session.scalar(select(db.themes.c.status)) is None
+        await session.execute(db.policies.update().values(quote_limit=245))
+    assert await run(sessions, respond, at=11) == ["unreconciled"]
+    assert respond.await_count == (1 if stage == "/v1/responses" else 2)
+
+
+async def test_prototypes_do_not_establish_production(sessions):
+    async with sessions.begin() as session:
+        conn = await session.connection()
+        for i, issuer in enumerate("ABC"):
+            await conn.run_sync(
+                capture_update,
+                i,
+                f"{issuer} shipped {PRODUCT} pre-production prototypes in Q2 2026.",
+            )
+
+    async def respond(request):
+        state = json.loads(request.body["input"])
+        assert state["allowed_changes"] == ["shipments"]
+        payload = json.loads(recorded(request))
+        content = payload["output"][0]["content"][0]
+        result = json.loads(content["text"])
+        result["proposal"].update(
+            name=f"{PRODUCT} production activity", change="production activity"
+        )
+        content["text"] = json.dumps(result)
+        return json.dumps(payload).encode()
+
+    assert await run(sessions, respond) == ["invalid_proposal"]
+
+
+async def test_preloaded_withdrawal_prevents_historical_approval(sessions):
+    async with sessions.begin() as session:
+        await (await session.connection()).run_sync(
+            capture_update,
+            2,
+            f"C withdrew {PRODUCT} orders in Q2 2026.",
+            observed_at=day(11),
+            published_at=day(11),
+        )
+    respond = AsyncMock()
+    assert await run(sessions, respond, at=10) == ["incomplete_census"]
     respond.assert_not_called()

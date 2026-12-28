@@ -140,29 +140,26 @@ def _group(conn: Connection, product: str, at: datetime) -> _Group | str:
     )
     # No free-form assertion reaches publication. Allow only labels entailed
     # by the cited actions, and require a separate vote on their shared meaning.
-    changes = [_MILESTONES[rows[0].action] if len(actions) == 1 else "commercial milestones"]
-    if all(re.search(r"\bproduction\b", r.excerpt, re.I) for r in rows):
-        changes.append("production activity")
-    available = []
-    for change in changes:
-        name = f"{product} {change}"
-        packet = prepare(conn, product, name, at)
-        if not packet.eligibility.eligible:
-            continue
-        if set(packet.proposal.supporting) != {r.event_id for r in rows}:
-            return "incomplete_census"
-        latest = _latest(conn, name)
-        if latest.status == "suspended":
-            return "locked"
-        if latest.evidence_digest == packet.eligibility.digest or conn.scalar(
-            select(db.decisions.c.id).where(db.decisions.c.id == packet.key)
-        ):
-            return "already_decided"
-        available.append(change)
-        epoch, version = packet.pause_epoch, packet.version
-    if not available:
+    change = _MILESTONES[rows[0].action] if len(actions) == 1 else "commercial milestones"
+    name = f"{product} {change}"
+    packet = prepare(conn, product, name, at)
+    if not packet.eligibility.eligible:
         return "ineligible"
-    return _Group(product, events, tuple(available), rights, epoch, version)
+    support = set(packet.proposal.supporting)
+    if support != {r.event_id for r in rows}:
+        return "incomplete_census"
+    # replay_vote links exactly the independent witnesses to the theme.
+    # A fourth citation would otherwise escape later withdrawal checks.
+    if support != set(packet.eligibility.event_ids):
+        return "untracked_support"
+    latest = _latest(conn, name)
+    if latest.status == "suspended":
+        return "locked"
+    if latest.evidence_digest == packet.eligibility.digest or conn.scalar(
+        select(db.decisions.c.id).where(db.decisions.c.id == packet.key)
+    ):
+        return "already_decided"
+    return _Group(product, events, (change,), rights, packet.pause_epoch, packet.version)
 
 
 async def _read(
