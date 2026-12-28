@@ -196,7 +196,15 @@ class _Session:
         rows = data["items"] + data.get("corrections", [])
         if len(rows) > 40 or any(not isinstance(row, dict) for row in rows):
             raise _Gap("unavailable")
-        refs = list(dict.fromkeys(ref for row in rows for ref in row.get("refs", [])))
+        refs = [
+            ref
+            for row in rows
+            for ref in (
+                *row.get("refs", []),
+                *((row.get("indirect_path") or {}).get("demand") or {}).get("refs", []),
+            )
+        ]
+        refs = list(dict.fromkeys(refs))
         trace.update(status="partial" if partial_changes else "complete", pin=pin, refs=refs)
         return data
 
@@ -271,6 +279,32 @@ def _card(item: Row, *, brief: bool = False, citation: bool = False) -> Row:
             card["source"] = f"{count} independent issuers"
             if item.get("comparable") is False:
                 card["source"] += " · Weekly comparison unavailable"
+    path = item.get("indirect_path")
+    if path and not citation:
+        demand, own = path["demand"], path["supplier"]
+        if (
+            path["basis"] != "inferred"
+            or own["issuer"] != item["issuer"]
+            or own["refs"] != refs
+            or demand["issuer"] == item["issuer"]
+            or not demand["refs"]
+            or not all(type(ref) is str and ref for ref in demand["refs"])
+        ):
+            raise _Gap("unavailable")
+        activity = {
+            "purchase": "reported order placement",
+            "shipment": "reported shipment activity",
+        }[demand["activity"]]
+        refs = [*refs, *demand["refs"]]
+        card["source"] = (
+            f"Inferred supplier exposure · {demand['ticker']} {activity} for the same product "
+            f"and period · {demand['publisher']} {demand['published_at']} · "
+            f"{own['publisher']} {own['published_at']}"
+        )
+        card["risk"] = path["risk"]
+        card["question"] = path["question"]
+        if any(contains_financial_advice_terms(card[k]) for k in ("risk", "question")):
+            raise _Gap("unavailable")
     if "source" in card and contains_financial_advice_terms(card["source"]):
         raise _Gap("unavailable")
     return {**card, "refs": list(refs)}

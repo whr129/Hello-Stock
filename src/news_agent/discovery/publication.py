@@ -17,6 +17,7 @@ from news_agent.discovery.approval import (
     decide,
     valid_vote,
 )
+from news_agent.discovery.exposure import conflicting_subject
 from news_agent.discovery.writer import fingerprint, lock, publish
 
 
@@ -154,7 +155,7 @@ def _observations(conn: Connection, product: str, mechanism: str, now: datetime)
           WHERE g.known_at<=:now ORDER BY event,revision DESC
         )
         SELECT e.id,e.revision,e.commitment,e.action,e.known_at,a.published_at,
-               a.origin,s.issuer,m.parent
+               a.origin,s.issuer,m.parent,m.ticker,m.aliases,p.excerpt
         FROM current e JOIN discovery_event_evidence l ON l.event_id=e.id
         JOIN discovery_passages p ON p.id=l.passage
         JOIN discovery_article_revisions a ON a.id=p.article_id
@@ -181,6 +182,7 @@ def _observations(conn: Connection, product: str, mechanism: str, now: datetime)
             r.known_at,
             revision=r.revision,
             parent_id=r.parent,
+            cited=not conflicting_subject(r.excerpt, r.issuer, r.ticker, r.aliases or []),
             contradicts=r.action in {"cancellation", "delay", "correction"},
         )
         for r in conn.execute(query, dict(product=product, now=now))

@@ -11,6 +11,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import Connection, text
 
+from .exposure import conflicting_subject, indirect_path
 from .ranking import VERSION, rank_research
 
 TOOLS = (
@@ -241,7 +242,10 @@ def _event(row: dict) -> dict:
         withdrawn=row["validity"] == "withdrawn",
         eligible=not row["superseded"]
         and row["validity"] == "active"
-        and row["stance"] == "support",
+        and row["stance"] == "support"
+        and not conflicting_subject(
+            row["excerpt"], row["issuer"], row["ticker"], row["aliases"] or []
+        ),
     )
 
 
@@ -351,9 +355,17 @@ def _cases(
                 support=sorted(ids),
             )
         )
-        for row, fact in zip(group, facts, strict=True):
+        disclosures = [
+            (row, fact)
+            for row, fact in zip(group, facts, strict=True)
+            if row.disclosed and row.issuer == fact["issuer"] and row.role == fact["role"]
+        ]
+        for row, fact in disclosures:
             if fact not in scoped:
                 continue
+            path = None
+            if eligible and cohort and coverage["covered_period"] == cohort:
+                path = indirect_path(fact, [witness for _, witness in disclosures])
             companies.append(
                 dict(
                     **common,
@@ -371,6 +383,7 @@ def _cases(
                     claim=row.event_id,
                     developments=len(ids),
                     disclosed=row.disclosed,
+                    indirect_path=path,
                     scale="commitment" if fact["action"] == "order" else "unknown",
                     materiality=fact["materiality"],
                 )
