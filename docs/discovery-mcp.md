@@ -79,6 +79,24 @@ Use up to 366 days per query, with explicit continuation over older timeline
 history. Limit queries to 1,000 characters and quotes to 2,000 or the lower
 permitted limit. Never truncate away qualifications, units or negation in a claim.
 
+### Coverage of the requested dates
+
+The offline reader reports `checked` for verified issuers with a permitted
+successful interval overlapping the request and no unresolved outage within it.
+`covered_period` requires continuous coverage from the start up to the exclusive
+end, using only observations available at the pinned cutoff. A changes request
+starts at its baseline. A missing interval makes the result partial, including
+a quiet period with no items. Available corrections remain visible. Later
+catch-up does not repair an earlier read pin. Exact citations are checked
+individually against current permissions.
+
+The reader limits facts and support links to 2,000 each. Direct event reads
+skip the theme join and discard history before the requested window. They
+retain subsequent revisions through the cutoff to avoid resurrecting older
+claims. Theme reads retain the supporting revisions even when older than
+the window. An over-limit request returns a `bounded_scan` gap. High-volume
+windows and wide theme joins still need load testing before rollout.
+
 ## Deterministic ranking contract
 
 **Ranking B** is the only ranking implementation inside MCP. Compute it on

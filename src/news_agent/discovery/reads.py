@@ -96,7 +96,7 @@ def _decode(cipher: Fernet, value: str, kind: str, clock: datetime) -> dict:
     return data
 
 
-def _coverage(conn: Connection, gen: int, at: datetime) -> dict:
+def _coverage(conn: Connection, gen: int, at: datetime, start: datetime, end: datetime) -> dict:
     # Keep companies with no poll yet, and never carry a dropped issuer into a new roster.
     records = conn.execute(
         text("""
@@ -106,8 +106,9 @@ def _coverage(conn: Connection, gen: int, at: datetime) -> dict:
             ORDER BY roster_generation DESC LIMIT 1
         ), covered AS (
             SELECT issuer,status,
-                range_agg(tstzrange(start_at,end_at)) FILTER (
+                range_agg(tstzrange(greatest(start_at,effective,registered_at),end_at)) FILTER (
                     WHERE generation<=:g AND end_at<=:at AND permitted AND complete
+                      AND end_at>greatest(effective,registered_at)
                 ) AS intervals,
                 range_agg(tstzrange(start_at,end_at)) FILTER (
                     WHERE generation<=:g AND end_at<=:at AND NOT complete
@@ -116,14 +117,24 @@ def _coverage(conn: Connection, gen: int, at: datetime) -> dict:
             FROM discovery_read_coverage JOIN roster_at USING (roster)
             GROUP BY issuer,status
         )
-        SELECT issuer,status,intervals IS NOT NULL AS polled,
+        SELECT issuer,status,intervals && tstzrange(:start,:end) AS polled,
+          intervals @> tstzrange(:start,:end) AS covered_period,
           NOT coalesce(permitted,false) OR
-          (gaps IS NOT NULL AND NOT coalesce(intervals @> gaps,false)) AS unavailable,
+          (gaps && tstzrange(:start,:end) AND NOT coalesce(
+              intervals @> (gaps * tstzmultirange(tstzrange(:start,:end))),false
+          )) AS unavailable,
           intervals @> tstzrange(:prior,:at) AS comparable,
           intervals @> tstzrange(:quarter,:at) AS quarter
         FROM covered
     """),
-        {"g": gen, "at": at, "prior": at - timedelta(days=14), "quarter": at - timedelta(days=90)},
+        dict(
+            g=gen,
+            at=at,
+            start=start,
+            end=end,
+            prior=at - timedelta(days=14),
+            quarter=at - timedelta(days=90),
+        ),
     ).all()
     verified = [r for r in records if r.status == "verified"]
     checked = [r for r in verified if r.polled and not r.unavailable]
@@ -131,14 +142,22 @@ def _coverage(conn: Connection, gen: int, at: datetime) -> dict:
         "screened": len(records),
         "verified": len(verified),
         "checked": len(checked),
-        "outages": sum(r.unavailable for r in verified),
+        "covered_period": sum(bool(r.covered_period) for r in checked),
+        "outages": sum(bool(r.unavailable) for r in verified),
         "comparable_14d": sum(bool(r.comparable) for r in checked),
         "continuous_90d": sum(bool(r.quarter) for r in checked),
     }
 
 
 def _facts(
-    conn: Connection, gen: int, at: datetime, export: bool, references: list[str] | None
+    conn: Connection,
+    gen: int,
+    at: datetime,
+    export: bool,
+    references: list[str] | None,
+    start: datetime,
+    include_recent: bool,
+    linked: list[str],
 ) -> list[dict]:
     rows = conn.execute(
         text("""
@@ -152,11 +171,25 @@ def _facts(
         WHERE generation<=:g AND citation_generation<=:g
           AND known_at<=:at AND observed_at<=:at AND published_at<=:at
           AND (NOT :export OR exportable)
-          AND (NOT :exact OR ref=ANY(CAST(:refs AS text[])))
+          AND (
+              (:exact AND ref=ANY(CAST(:refs AS text[])))
+              OR (NOT :exact AND stance != 'reprint' AND (
+                  (:recent AND known_at>=:start) OR event_id=ANY(CAST(:linked AS text[]))
+              ))
+          )
         ORDER BY known_at DESC,generation DESC,revision DESC,event_id,ref
         LIMIT 2001
     """),
-        {"g": gen, "at": at, "export": export, "exact": bool(references), "refs": references or []},
+        dict(
+            g=gen,
+            at=at,
+            export=export,
+            exact=bool(references),
+            refs=references or [],
+            start=start,
+            recent=include_recent,
+            linked=linked,
+        ),
     ).mappings()
     return [dict(row) for row in rows]
 
@@ -398,7 +431,20 @@ def _select(
     export: bool,
     coverage: dict,
 ) -> tuple[list, list, list[str]]:
-    facts = _facts(conn, gen, at, export, q.references)
+    # Direct event queries need no theme join. Keep superseding revisions
+    # through the pin, even when the requested historical window ends earlier.
+    only_links = (
+        tool == "get_themes"
+        or (tool == "get_companies" and bool(q.theme))
+        or (tool == "rank_research" and q.target in {"themes", "companies"})
+    )
+    need_links = only_links or q.theme or tool == "get_changes"
+    links = _bound_links(conn, at, gen) if need_links and not q.references else []
+    if len(links) > CAP:
+        return [], [], ["bounded_scan"]
+    facts = _facts(
+        conn, gen, at, export, q.references, start, not only_links, [r.event_id for r in links]
+    )
     if len(facts) > CAP:
         return [], [], ["bounded_scan"]
     if q.references:
@@ -410,16 +456,11 @@ def _select(
     latest = {}
     for event in events.values():
         latest.setdefault(event["event"], event)
-    links = _bound_links(conn, at, gen)
-    if len(links) > CAP:
-        return [], [], ["bounded_scan"]
     themes, companies, corrections, scope = _cases(links, events, q, at, coverage)
     history = [
         v for v in events.values() if _matches(v, q) and (not q.theme or v["event"] in scope)
     ]
     visible = [v for v in history if latest[v["event"]] == v]
-    if q.baseline and tool == "get_changes":
-        start = q.baseline
 
     def within(row: dict) -> bool:
         return start <= datetime.fromisoformat(row["recency"]) < end
@@ -548,13 +589,17 @@ def read(
             if page["scope"] != _page_key(tool, q):
                 raise ValueError("wrong scope")
             offset = page["offset"]
-        coverage = _coverage(conn, pin["generation"], at)
+        if tool == "get_changes" and q.baseline:
+            start = q.baseline
+        coverage = _coverage(conn, pin["generation"], at, start, end)
         rows, corrections, gaps = _select(
             conn, tool, q, at, start, end, pin["generation"], export, coverage
         )
         if not coverage["screened"]:
             gaps.append("no_roster")
-        if not q.references and coverage["checked"] < coverage["verified"]:
+        if not q.references and (
+            not coverage["verified"] or coverage["covered_period"] < coverage["verified"]
+        ):
             gaps.append("incomplete_coverage")
         total = corrections + rows
         if offset and (len(total) < offset or total[offset - 1]["id"] != page["last"]):
