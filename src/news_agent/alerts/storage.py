@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, TypeVar
+from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import (
@@ -185,10 +185,9 @@ def _amount(value: Decimal | float | str) -> Decimal:
     return amount.quantize(Decimal("0.000000000001"))
 
 
-Claim = TypeVar("Claim", MarketAlertDecision, MarketAlertDelivery)
-
-
-def _owned_claim(item: Claim | None, token: str, now: datetime, status: str) -> Claim:
+def _owned_claim[Claim: (MarketAlertDecision, MarketAlertDelivery)](
+    item: Claim | None, token: str, now: datetime, status: str
+) -> Claim:
     if (
         item is None
         or item.status != status

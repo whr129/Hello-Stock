@@ -25,7 +25,7 @@ Research output is informational: preserve evidence attribution, uncertainty, an
 
 ## Working agreements
 
-Use Python 3.11+, type hints, four-space indentation, and Ruff's configured 100-character line length. Reuse existing code before adding abstractions or dependencies. Keep provider behavior, score weights, scheduling, alerts, and memory policies in existing configuration surfaces.
+Use Python 3.12, type hints, four-space indentation, and Ruff's configured 100-character line length. Reuse existing code before adding abstractions or dependencies. Keep provider behavior, score weights, scheduling, alerts, and memory policies in existing configuration surfaces.
 
 Trace callers before deleting code. For cleanup, write a short plan and run existing regression coverage before editing; add coverage only for missing behavior. Keep changes focused, preserve unrelated work, and remove tests only when their contract is retired or demonstrably redundant. Do not rewrite migrations merely because the current product no longer uses an older schema.
 

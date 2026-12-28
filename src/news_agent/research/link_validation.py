@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import TypeAlias
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -15,7 +14,7 @@ from news_agent.research.analysis import (
 )
 from news_agent.research.schemas import CandidateExplanation
 
-LinkChecker: TypeAlias = Callable[[str], bool | Awaitable[bool]]
+type LinkChecker = Callable[[str], bool | Awaitable[bool]]
 
 
 async def validate_candidate_links(

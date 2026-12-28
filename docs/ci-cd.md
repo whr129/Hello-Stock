@@ -5,7 +5,8 @@
 
 ## Release contract
 
-CI checks Ruff, Python 3.11 and 3.12, PostgreSQL migrations and the container build.
+CI runs Ruff and the test suite on Python 3.12, checks PostgreSQL migrations
+and builds the container.
 Merging `main` publishes an immutable `linux/amd64` image to GHCR. Production
 promotion is a separate manual workflow on `main`.
 

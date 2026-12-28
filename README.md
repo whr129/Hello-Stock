@@ -50,11 +50,11 @@ health checks are separate from prospective pilot results.
 
 ## Local setup
 
-Use Python 3.11 or newer and a PostgreSQL database with pgvector available.
+Use Python 3.12 to match CI and Docker, and PostgreSQL with pgvector available.
 From the repository root, create an environment and install the development tools.
 
 ```bash
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
 test -f .env || cp .env.example .env
