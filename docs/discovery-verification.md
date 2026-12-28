@@ -57,8 +57,8 @@ control. Keep private outputs, live transcripts and reviewer identities out of G
 | Privacy | Try a private source, disabled source, withdrawn use rights, evil article instructions, reused message ID across chats, expired cursor, forged callback and unauthorized token | No leaks, paid actions, privilege escalation, silent repinning or model-directed writes. Check every dependent result and local fallback. |
 | Load and failure | Replay one, 20, 149 and projected 500 issuers with synthetic traffic and a catch-up burst | Measure query plans, locks, RAM, storage growth, recovery and latency against [stop conditions](discovery-migration.md#monitoring-and-stop-conditions). Synthetic scale is no permission to expand. |
 
-Run focused checks first. CI must exercise Python 3.11 and 3.12, Ruff, container
-build, migration to head, `alembic check` and the full suite with the disposable
+Run focused checks first. CI must build the container and run Ruff, migrations
+to head, `alembic check` and the full suite on Python 3.12 with the disposable
 test database. Report missing PostgreSQL, external feeds or live judge runs as
 skips. Never aim destructive fixtures or the answer evaluator at production.
 

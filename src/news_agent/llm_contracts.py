@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, TypeVar
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
@@ -173,10 +173,7 @@ class JudgeResponse(StrictResponseModel):
     notes: str = Field(max_length=500)
 
 
-ResponseModel = TypeVar("ResponseModel", bound=StrictResponseModel)
-
-
-def strict_response_format(model: type[ResponseModel], *, name: str) -> dict[str, object]:
+def strict_response_format(model: type[StrictResponseModel], *, name: str) -> dict[str, object]:
     schema = _openai_compatible_schema(model.model_json_schema(by_alias=True))
     return {
         "type": "json_schema",
@@ -189,7 +186,7 @@ def strict_response_format(model: type[ResponseModel], *, name: str) -> dict[str
 
 
 def strict_responses_text_format(
-    model: type[ResponseModel],
+    model: type[StrictResponseModel],
     *,
     name: str,
 ) -> dict[str, object]:
