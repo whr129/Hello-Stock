@@ -46,6 +46,7 @@ def reader(conn):
 
 async def test_seven_catalog_reads_and_both_triggers_without_snapshots(conn):
     approve(conn)
+    cover_through(conn, day(11))
     restricted(conn)
     lookup = reader(conn)
     calls = []
@@ -67,7 +68,7 @@ async def test_seven_catalog_reads_and_both_triggers_without_snapshots(conn):
         ("get_timeline", {"company": "SIMB"}),
         ("get_changes", {"baseline": day(5).isoformat()}),
     ):
-        args = {"as_of": day(11).isoformat(), **kwargs}
+        args = {"as_of": day(11).isoformat(), "window": 10, **kwargs}
         if pin:
             args["read_pin"] = pin
         result = await server.call_tool(name, args)
@@ -212,7 +213,7 @@ def test_pin_cannot_see_later_committed_approval_at_same_virtual_time(conn):
         poll(conn, i)
     get = reader(conn)
     original = get("get_themes", as_of=day(11))
-    assert original["status"] == "ok" and original["items"] == []
+    assert original["status"] == "partial" and original["items"] == []
     packet = prepare(conn, "optical", MECHANISM, day(10))
     assert replay_vote(conn, packet, VOTE, day(10)) == "approved"
     assert not get("get_themes", read_pin=original["read_pin"])["items"]
@@ -247,9 +248,10 @@ def test_industry_denominator_is_frozen_including_silent_issuers(conn):
     register(
         conn, Roster(version="five", effective=day(2), companies=companies, sources=sources), day(2)
     )
+    checkpoints = {}
     for i, source in enumerate("ABCDE"):
         gen, _ = capture(conn, source, [document(i)] if i < 3 else [], start=day(4), now=day(12))
-        capture(conn, source, [], start=day(12), now=day(13), expected=gen)
+        checkpoints[source], _ = capture(conn, source, [], start=day(12), now=day(13), expected=gen)
     args = dict(target="industries", start=day(4), end=day(13))
     get = reader(conn)
     first = get("rank_research", **args)
@@ -279,18 +281,28 @@ def test_industry_denominator_is_frozen_including_silent_issuers(conn):
     assert item["material"] == 2 and item["checked"] == 5
     assert item["sort_keys"] == {"breadth": 0.4, "materiality": 3.0}
     assert not get("rank_research", **dict(args, start=day(3)))["items"]
+    earlier = get("rank_research", **dict(args, end=day(13).replace(hour=15)))
+    assert earlier["coverage"]["covered_period"] == 5 and earlier["items"] == [item]
+    conn.execute(text("RESET ROLE"))
+    for source, gen in checkpoints.items():
+        capture(conn, source, [], start=day(1), now=day(15), expected=gen)
+    restricted(conn)
+    too_early = get("rank_research", target="industries", start=day(1), end=day(15))
+    assert too_early["coverage"]["covered_period"] == 0 and not too_early["items"]
+    assert "insufficient_industry_coverage" in too_early["gaps"]
 
 
 def test_seven_dimensions_explain_only_frozen_evidence(conn):
     from news_agent.discovery.explanations import explain_selection
 
     approve(conn)
+    cover_through(conn, day(11))
     restricted(conn)
     get = reader(conn)
-    ranked = get("rank_research", target="companies", as_of=day(11))
+    ranked = get("rank_research", target="companies", as_of=day(11), window=10)
     pin = ranked["read_pin"]
-    themes = get("get_themes", read_pin=pin)
-    opposition = get("search_evidence", issuer="B", mode="contrary", read_pin=pin)
+    themes = get("get_themes", read_pin=pin, window=10)
+    opposition = get("search_evidence", issuer="B", mode="contrary", read_pin=pin, window=10)
     ids = [r["id"] for r in ranked["items"]]
     args = dict(selected=ids[0], displayed=tuple(ids[:2]))
     result = explain_selection(ranked, themes, opposition, **args)
@@ -399,3 +411,138 @@ def test_old_pin_stays_locked_when_the_suspension_itself_loses_read_access(conn)
         == 3
     )
     assert not get("get_themes", read_pin=original["read_pin"])["items"]
+
+
+def cover_through(conn, end):
+    from news_agent.discovery.writer import capture
+
+    for source in "ABC":
+        gen = conn.scalar(
+            text(
+                "SELECT generation FROM discovery_checkpoints c "
+                "JOIN discovery_source_policies p ON p.id=c.policy WHERE p.issuer=:source"
+            ),
+            dict(source=source),
+        )
+        capture(conn, source, [], start=day(1), now=end, expected=gen)
+
+
+def test_empty_window_requires_complete_coverage_and_respects_original_pin(conn):
+    approve(conn)
+    get = reader(conn)
+    scope = dict(start=day(11), end=day(15))
+    prior = get("get_events", **scope)
+    assert not prior["items"] and prior["status"] == "partial"
+    assert prior["coverage"]["checked"] == 0
+    assert prior["coverage"]["covered_period"] == 0
+    cover_through(conn, day(15))
+    complete = get("get_events", **scope)
+    assert not complete["items"] and complete["status"] == "ok"
+    assert complete["coverage"]["covered_period"] == 3
+    assert get("get_events", read_pin=prior["read_pin"], **scope)["status"] == "partial"
+
+
+def test_one_poll_per_company_does_not_establish_a_continuous_week(conn):
+    approve(conn)
+    get = reader(conn)
+    partial = get("get_events", start=day(5), end=day(11))
+    assert partial["coverage"]["checked"] == 3
+    assert partial["coverage"]["covered_period"] == 0
+    assert partial["status"] == "partial" and len(partial["items"]) == 3
+    changes = get("get_changes", start=day(8), end=day(11), baseline=day(5))
+    assert changes["period"]["start"] == day(5).isoformat()
+    assert len(changes["items"]) == 3 and changes["status"] == "partial"
+
+
+def test_old_archive_and_theme_links_do_not_exhaust_recent_event_scan(conn, monkeypatch):
+    from news_agent.discovery import reads
+
+    approve(conn)
+    cover_through(conn, day(11))
+    monkeypatch.setattr(reads, "CAP", 1)
+    get = reader(conn)
+    request = dict(start=day(10).replace(hour=0), end=day(11), as_of=day(11))
+    recent = get("get_events", **request)
+    assert recent["status"] == "ok"
+    assert [r["issuer"] for r in recent["items"]] == ["C"]
+    ref = recent["items"][0]["refs"][0]
+    assert get("search_evidence", query="optical", **request)["items"] == recent["items"]
+    assert get("search_evidence", mode="exact", references=[ref])["items"] == recent["items"]
+    assert "bounded_scan" in get("get_events", start=day(5), end=day(11))["gaps"]
+
+
+async def test_partial_period_keeps_second_page_of_corrections_without_ranking(conn):
+    from test_discovery_walkthrough_postgres import document
+
+    from news_agent.discovery.writer import capture
+
+    docs = [
+        document(3).model_copy(update={"provider_key": f"release-{n}", "commitment": f"order-{n}"})
+        for n in range(6)
+    ]
+    for source in "ABC":
+        capture(conn, source, docs if source == "B" else [], start=day(11), now=day(13))
+    restricted(conn)
+    get = reader(conn)
+
+    async def raw(tool, args):
+        return get(tool, **args)
+
+    request = ReportRequest(skill="daily-research", start=day(11), end=day(14))
+    report = await run_report(request, raw)
+    assert report.status == "partial" and not report.items
+    assert len(report.corrections) == 6
+    assert [c["tool"] for c in report.calls] == ["get_changes", "get_changes"]
+    assert report.calls[0]["pin"] == report.calls[1]["pin"]
+
+
+@pytest.mark.parametrize("release_start", [3, 8])
+def test_poll_success_cannot_cover_another_source_for_the_same_issuer(conn, release_start):
+    from test_discovery_walkthrough_postgres import PACK
+
+    from news_agent.discovery.coverage import Policy, Roster
+    from news_agent.discovery.writer import capture, register
+
+    feeds = [
+        Policy(
+            source=source,
+            issuer="A",
+            publisher="Fictional",
+            host=source + ".invalid",
+            path="/news/",
+            rights_ref="fixture-only",
+            valid_from=day(release_start if source == "releases" else 3),
+            expires=day(3).replace(year=2099),
+            uses={"fetch", "store", "index", "quote"},
+            quote_limit=100,
+        )
+        for source in ("releases", "filings")
+    ]
+    register(
+        conn,
+        Roster(
+            version="two-feeds",
+            effective=day(3),
+            companies=PACK["companies"][:1],
+            sources=feeds,
+        ),
+        day(3),
+    )
+    get = reader(conn)
+    args = dict(start=day(max(5, release_start)), end=day(11))
+    gen, _ = capture(conn, "filings", [], start=day(1), now=day(7))
+    if release_start == 8:
+        assert get("get_events", start=day(5), end=day(7), as_of=day(7))["status"] == "ok"
+    capture(conn, "filings", [], start=day(7), now=day(12), expected=gen)
+    absent = get("get_events", **args)
+    assert absent["status"] == "partial" and absent["coverage"]["covered_period"] == 0
+    gen, _ = capture(conn, "releases", [], start=day(5), now=day(12), complete=False)
+    failed = get("get_events", **args)
+    assert failed["status"] == "partial" and failed["coverage"]["outages"] == 1
+    capture(conn, "releases", [], start=day(5), now=day(13), expected=gen)
+    assert get("get_events", **args)["status"] == "ok"
+    assert get("get_events", **args, read_pin=failed["read_pin"])["status"] == "partial"
+    if release_start == 8:
+        mid = get("get_events", start=day(7), end=day(9))
+        assert mid["coverage"]["outages"] == 0 and mid["coverage"]["checked"] == 1
+        assert mid["status"] == "partial"  # The source mix changed during this window.

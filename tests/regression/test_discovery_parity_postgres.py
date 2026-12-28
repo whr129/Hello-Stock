@@ -8,7 +8,7 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import text
 from test_alert_storage_postgres import URL
-from test_discovery_reader_postgres import restricted
+from test_discovery_reader_postgres import cover_through, restricted
 from test_discovery_walkthrough_postgres import MECHANISM, VOTE, approve, day, document
 from test_discovery_walkthrough_postgres import conn as conn
 
@@ -29,6 +29,7 @@ async def test_no_snapshot_local_mcp_and_export_parity(conn):
     assert not conn.scalar(text("SELECT count(*) FROM projection_runs"))
     assert not conn.scalar(text("SELECT count(*) FROM discovery_receipts"))
     approve(conn)
+    cover_through(conn, day(11))
     role = restricted(conn)
     cipher = Fernet(Fernet.generate_key())
     timings = []
@@ -51,7 +52,7 @@ async def test_no_snapshot_local_mcp_and_export_parity(conn):
     async def exercise():
         answers = []
         for name, kw, expected in cases:
-            args = dict(as_of=day(11).isoformat(), limit=20, **kw)
+            args = dict(as_of=day(11).isoformat(), window=10, limit=20, **kw)
             start = perf_counter()
             result = (await server.call_tool(name, args)).structured_content
             timings.append((perf_counter() - start) * 1000)
@@ -127,6 +128,7 @@ async def test_synthetic_new_product_without_a_ticker_in_the_request(conn, produ
     name = f"Volume demand for {product}"
     packet = prepare(conn, product, name, day(10))
     assert replay_vote(conn, packet, VOTE, day(10)) == "approved"
+    cover_through(conn, day(11))
     restricted(conn)
     cipher = Fernet(Fernet.generate_key())
 
@@ -151,18 +153,19 @@ def test_full_page_after_a_catch_up_burst(conn):
     capture(conn, "B", documents, start=day(4), now=day(10))
     for source in ("A", "C"):
         capture(conn, source, [], start=day(4), now=day(10))
+    cover_through(conn, day(11))
     restricted(conn)
     cipher = Fernet(Fernet.generate_key())
     durations = []
     for _ in range(20):
         start = perf_counter()
-        batch = read(conn, "get_events", {"limit": 20}, cipher=cipher, clock=day(11))
+        batch = read(conn, "get_events", {"window": 10, "limit": 20}, cipher=cipher, clock=day(11))
         durations.append((perf_counter() - start) * 1000)
         assert batch["status"] == "ok" and len(batch["items"]) == 20
     rest = read(
         conn,
         "get_events",
-        {"limit": 20, "read_pin": batch["read_pin"], "cursor": batch["next_cursor"]},
+        {"window": 10, "limit": 20, "read_pin": batch["read_pin"], "cursor": batch["next_cursor"]},
         cipher=cipher,
         clock=day(11),
     )

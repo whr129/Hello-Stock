@@ -96,7 +96,9 @@ def _decode(cipher: Fernet, value: str, kind: str, clock: datetime) -> dict:
     return data
 
 
-def _coverage(conn: Connection, gen: int, at: datetime) -> dict:
+def _coverage(
+    conn: Connection, gen: int, at: datetime, start: datetime, end: datetime
+) -> tuple[dict, dict[str, dict[str, bool]]]:
     # Keep companies with no poll yet, and never carry a dropped issuer into a new roster.
     records = conn.execute(
         text("""
@@ -104,41 +106,73 @@ def _coverage(conn: Connection, gen: int, at: datetime) -> dict:
             SELECT roster FROM discovery_read_coverage
             WHERE roster_generation<=:g AND effective<=:at AND registered_at<=:at
             ORDER BY roster_generation DESC LIMIT 1
-        ), covered AS (
-            SELECT issuer,status,
-                range_agg(tstzrange(start_at,end_at)) FILTER (
-                    WHERE generation<=:g AND end_at<=:at AND permitted AND complete
-                ) AS intervals,
-                range_agg(tstzrange(start_at,end_at)) FILTER (
-                    WHERE generation<=:g AND end_at<=:at AND NOT complete
-                ) AS gaps,
-                bool_or(permitted) AS permitted
+        ), periods AS (
+            SELECT issuer,status,industry,policy,source_start,permitted,complete,
+                CASE WHEN generation<=:g AND end_at<=:at
+                     AND end_at>greatest(effective,registered_at,source_start)
+                     THEN tstzrange(greatest(start_at,effective,registered_at,source_start),end_at)
+                END AS span
             FROM discovery_read_coverage JOIN roster_at USING (roster)
-            GROUP BY issuer,status
+        ), covered AS (
+            SELECT issuer,status,industry,source_start,
+                range_agg(span) FILTER (WHERE permitted AND complete) AS intervals,
+                range_agg(span) FILTER (WHERE NOT complete) AS gaps,
+                bool_or(permitted) AS permitted
+            FROM periods GROUP BY issuer,status,industry,policy,source_start
+        ), by_source AS (
+            SELECT issuer,status,industry,source_start<:end AS expected,source_start<:at AS active,
+                intervals && tstzrange(:start,:end) AS polled,
+                intervals @> tstzrange(:start,:end) AS covered_period,
+                NOT coalesce(permitted,false) OR
+                (gaps && tstzrange(:start,:end) AND NOT coalesce(
+                    intervals @> (gaps * tstzmultirange(tstzrange(:start,:end))),false
+                )) AS unavailable,
+                intervals @> tstzrange(:prior,:at) AS comparable,
+                intervals @> tstzrange(:quarter,:at) AS quarter
+            FROM covered
         )
-        SELECT issuer,status,intervals IS NOT NULL AS polled,
-          NOT coalesce(permitted,false) OR
-          (gaps IS NOT NULL AND NOT coalesce(intervals @> gaps,false)) AS unavailable,
-          intervals @> tstzrange(:prior,:at) AS comparable,
-          intervals @> tstzrange(:quarter,:at) AS quarter
-        FROM covered
+        SELECT issuer,status,industry,
+               bool_and(coalesce(polled,false)) FILTER (WHERE expected) AS polled,
+               bool_and(coalesce(covered_period,false)) FILTER (WHERE expected) AS covered_period,
+               bool_or(coalesce(unavailable,false)) FILTER (WHERE expected) AS unavailable,
+               bool_and(coalesce(comparable,false)) FILTER (WHERE active) AS comparable,
+               bool_and(coalesce(quarter,false)) FILTER (WHERE active) AS quarter
+        FROM by_source GROUP BY issuer,status,industry
     """),
-        {"g": gen, "at": at, "prior": at - timedelta(days=14), "quarter": at - timedelta(days=90)},
+        dict(
+            g=gen,
+            at=at,
+            start=start,
+            end=end,
+            prior=at - timedelta(days=14),
+            quarter=at - timedelta(days=90),
+        ),
     ).all()
     verified = [r for r in records if r.status == "verified"]
     checked = [r for r in verified if r.polled and not r.unavailable]
+    industries = defaultdict(dict)
+    for r in verified:
+        industries[r.industry][r.issuer] = bool(r.covered_period and not r.unavailable)
     return {
         "screened": len(records),
         "verified": len(verified),
         "checked": len(checked),
-        "outages": sum(r.unavailable for r in verified),
+        "covered_period": sum(bool(r.covered_period) for r in checked),
+        "outages": sum(bool(r.unavailable) for r in verified),
         "comparable_14d": sum(bool(r.comparable) for r in checked),
         "continuous_90d": sum(bool(r.quarter) for r in checked),
-    }
+    }, industries
 
 
 def _facts(
-    conn: Connection, gen: int, at: datetime, export: bool, references: list[str] | None
+    conn: Connection,
+    gen: int,
+    at: datetime,
+    export: bool,
+    references: list[str] | None,
+    start: datetime,
+    include_recent: bool,
+    linked: list[str],
 ) -> list[dict]:
     rows = conn.execute(
         text("""
@@ -152,11 +186,25 @@ def _facts(
         WHERE generation<=:g AND citation_generation<=:g
           AND known_at<=:at AND observed_at<=:at AND published_at<=:at
           AND (NOT :export OR exportable)
-          AND (NOT :exact OR ref=ANY(CAST(:refs AS text[])))
+          AND (
+              (:exact AND ref=ANY(CAST(:refs AS text[])))
+              OR (NOT :exact AND stance != 'reprint' AND (
+                  (:recent AND known_at>=:start) OR event_id=ANY(CAST(:linked AS text[]))
+              ))
+          )
         ORDER BY known_at DESC,generation DESC,revision DESC,event_id,ref
         LIMIT 2001
     """),
-        {"g": gen, "at": at, "export": export, "exact": bool(references), "refs": references or []},
+        dict(
+            g=gen,
+            at=at,
+            export=export,
+            exact=bool(references),
+            refs=references or [],
+            start=start,
+            recent=include_recent,
+            linked=linked,
+        ),
     ).mappings()
     return [dict(row) for row in rows]
 
@@ -331,34 +379,17 @@ def _cases(
 
 
 def _industries(
-    conn: Connection, facts: list[dict], q: Query, gen: int, start: datetime, end: datetime
+    facts: list[dict], q: Query, roster: dict[str, dict[str, bool]]
 ) -> tuple[list, list, list[str]]:
     # Include checked issuers even when they reported no event. Never count a missing
     # assessment as zero or shrink the denominator to make a partial period rankable.
     if any((q.issuer, q.company, q.theme, q.role, q.event_ids, q.product, q.event_type)):
         raise ValueError("industry breadth needs an unfiltered denominator")
-    records = conn.execute(
-        text("""
-        WITH active AS (
-          SELECT roster FROM discovery_read_coverage WHERE roster_generation<=:g
-          AND registered_at<=:end AND effective<=:end ORDER BY roster_generation DESC LIMIT 1
-        )
-        SELECT issuer,industry,
-          range_agg(tstzrange(start_at,end_at)) FILTER (
-            WHERE permitted AND generation<=:g AND complete AND end_at<=:end
-          ) @> tstzrange(:start,:end) AS checked
-        FROM discovery_read_coverage JOIN active USING (roster)
-        WHERE status='verified' GROUP BY industry,issuer
-    """),
-        dict(g=gen, start=start, end=end),
-    )
-    roster = defaultdict(dict)
-    for r in records:
-        if not q.industry or q.industry.casefold() == r.industry.casefold():
-            roster[r.industry][r.issuer] = r.checked
     items = []
     gaps = set()
     for name, members in roster.items():
+        if q.industry and q.industry.casefold() != name.casefold():
+            continue
         events = [f for f in facts if f["industry"] == name and f["issuer"] in members]
         if len(members) < 5 or not all(members.values()):
             gaps.add("insufficient_industry_coverage")
@@ -397,8 +428,22 @@ def _select(
     gen: int,
     export: bool,
     coverage: dict,
+    industries: dict[str, dict[str, bool]],
 ) -> tuple[list, list, list[str]]:
-    facts = _facts(conn, gen, at, export, q.references)
+    # Direct event queries need no theme join. Keep superseding revisions
+    # through the pin, even when the requested historical window ends earlier.
+    only_links = (
+        tool == "get_themes"
+        or (tool == "get_companies" and bool(q.theme))
+        or (tool == "rank_research" and q.target in {"themes", "companies"})
+    )
+    need_links = only_links or q.theme or tool == "get_changes"
+    links = _bound_links(conn, at, gen) if need_links and not q.references else []
+    if len(links) > CAP:
+        return [], [], ["bounded_scan"]
+    facts = _facts(
+        conn, gen, at, export, q.references, start, not only_links, [r.event_id for r in links]
+    )
     if len(facts) > CAP:
         return [], [], ["bounded_scan"]
     if q.references:
@@ -410,16 +455,11 @@ def _select(
     latest = {}
     for event in events.values():
         latest.setdefault(event["event"], event)
-    links = _bound_links(conn, at, gen)
-    if len(links) > CAP:
-        return [], [], ["bounded_scan"]
     themes, companies, corrections, scope = _cases(links, events, q, at, coverage)
     history = [
         v for v in events.values() if _matches(v, q) and (not q.theme or v["event"] in scope)
     ]
     visible = [v for v in history if latest[v["event"]] == v]
-    if q.baseline and tool == "get_changes":
-        start = q.baseline
 
     def within(row: dict) -> bool:
         return start <= datetime.fromisoformat(row["recency"]) < end
@@ -467,9 +507,7 @@ def _select(
         items = {"get_events": visible, "get_themes": themes, "get_companies": companies}[tool]
         return [item for item in items if within(item)], [], []
     if q.target == "industries":
-        return _industries(
-            conn, [f for f in visible if within(f) and f["eligible"]], q, gen, start, end
-        )
+        return _industries([f for f in visible if within(f) and f["eligible"]], q, industries)
     ranked = [
         r
         for r in {"events": visible, "themes": themes, "companies": companies}[q.target]
@@ -548,13 +586,17 @@ def read(
             if page["scope"] != _page_key(tool, q):
                 raise ValueError("wrong scope")
             offset = page["offset"]
-        coverage = _coverage(conn, pin["generation"], at)
+        if tool == "get_changes" and q.baseline:
+            start = q.baseline
+        coverage, industries = _coverage(conn, pin["generation"], at, start, end)
         rows, corrections, gaps = _select(
-            conn, tool, q, at, start, end, pin["generation"], export, coverage
+            conn, tool, q, at, start, end, pin["generation"], export, coverage, industries
         )
         if not coverage["screened"]:
             gaps.append("no_roster")
-        if not q.references and coverage["checked"] < coverage["verified"]:
+        if not q.references and (
+            not coverage["verified"] or coverage["covered_period"] < coverage["verified"]
+        ):
             gaps.append("incomplete_coverage")
         total = corrections + rows
         if offset and (len(total) < offset or total[offset - 1]["id"] != page["last"]):
