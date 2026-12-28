@@ -470,10 +470,13 @@ async def capture_uncertain(
     """Keep at most five opt-in uncertain items per source and collection run."""
     if (
         not getattr(settings, "change_capture_enabled", False)
-        or getattr(settings, "theme_discovery_mode", "off") == "off"
+        or (
+            getattr(settings, "theme_discovery_mode", "off") not in {"observe", "publish"}
+            and getattr(settings, "discovery_mode", "off") not in {"capture", "shadow", "private"}
+        )
         or decision.method != "deterministic_uncertain"
         or source is None
-        or not (source.config or {}).get("discovery_enabled")
+        or (source.config or {}).get("discovery_enabled") is not True
         or counts.get(source.id, 0) >= 5
     ):
         return

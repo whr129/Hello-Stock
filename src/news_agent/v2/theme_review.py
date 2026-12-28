@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from news_agent.settings import get_settings
 from news_agent.storage.database import create_session_factory
 from news_agent.storage.queries import distinct_on
 from news_agent.v2.capture import _lock
@@ -72,7 +73,10 @@ async def review(
         raise ValueError("Review between 1 and 50 distinct observations")
     if not set(exposure).issubset(observations):
         raise ValueError("Every exposure needs a reviewed observation")
+    settings = get_settings()
+    settings.require_legacy_theme_writer()
     await _lock(session, "review:" + theme_id)
+    settings.require_legacy_theme_writer()
     prior = await session.scalar(
         select(Theme).where(Theme.id == theme_id).order_by(Theme.version.desc()).limit(1)
     )
@@ -149,6 +153,7 @@ async def review(
                     valid_from=now,
                 )
             )
+    settings.require_legacy_theme_writer()
     return {
         "theme": theme.id,
         "version": theme.version,
