@@ -69,6 +69,7 @@ async def test_status_only_renders_safe_aggregate_fields(monkeypatch, discovery)
         assert "No recent candidates" in result
         status.health_report.assert_not_awaited()
     else:
+        assert "Report ranking · B only" in result
         assert "8/9 fresh" in result and "2 current errors" in result
         assert "Verified issuers with current access · 0" in result
         status.health_report.assert_awaited_once()

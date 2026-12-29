@@ -19,7 +19,8 @@ one unsafe approval behind hundreds of routine successes.
 | [Story holdout](../scripts/benchmark_story_dedupe.py) | 9 duplicate and 11 distinct pairs | Same-publisher rewrite checks found 3/9 with 0 false merges. Guarded MiniLM found 4/9 with 3 false merges. This small test cannot validate the proposed hybrid deduplication. |
 | [Discovery scorer](../src/news_agent/evaluation/discovery/) | 31 synthetic cases across five sections | Planted failures are detected. The inputs are scripted recordings. These numbers measure the evaluator's behavior. |
 | [Market replay](discovery-monitoring.md#historical-price-check) | 3 historical proxy baskets, 7 mature windows | Price calculations only. Production had 10 private candidates and zero approved themes at review. |
-| New discovery runtime, real B/C comparison and owner trial | **Pending** | No measured winner, discovery precision or live agent score yet. Keep B as the default. |
+| [Hybrid ranking integration](../tests/regression/test_discovery_ranking_c_postgres.py) | Fictional PostgreSQL evidence and mock provider | Verifies daily reordering, weekly support, abstention, exact replies, rights, budget and withdrawal handling. No model quality estimate. |
+| Real B/C comparison and owner trial | **Pending** | No measured winner, discovery precision or live agent score yet. Keep B as the default. |
 
 ## How a run works
 

@@ -187,3 +187,16 @@ def test_page_references_match_numbering():
     assert len(pages) == 3
     for i, (body, report) in enumerate(pages):
         assert len(body) < 3900 and "1. " in body and report.corrections + report.items == [rows[i]]
+
+
+async def test_selector_config_failure_is_visible_without_logging_secrets(bot, caplog):
+    data, send = bot
+    settings = data["settings"]
+    settings.discovery_mode = "private"
+    settings.openai_api_key = "fictional-secret"
+    settings.discovery_ranking_launch_json = '{"secret":"fictional-secret"}'
+    result = await send("What changed today?")
+    assert "Daily research" in result and "Order 0" in result
+    assert "invalid launch configuration" in caplog.text
+    assert "fictional-secret" not in result + caplog.text
+    assert chat.read_discovery.await_count == 2

@@ -98,6 +98,43 @@ No ambient web, memory, arbitrary SQL, raw articles or send capability.
 Model spending requires a prior reservation against the shared discovery
 budget. MCP reads themselves cost zero provider dollars.
 
+## Telegram activation
+
+The requested daily and weekly skills support C. The scheduler, deterministic
+operator preview, public headline lookup and narrow research queries are
+unchanged. The main agent uses the verified skill text and a strict
+[response schema](https://developers.openai.com/api/docs/guides/structured-outputs/). It returns positions, one reason code and the first omitted position.
+The host binds those positions to the original cards. Raw model prose, article
+URLs, correction text, internal references, read pins and chat history stay out
+of the selection exchange. Only the authorized excerpts and research fields
+needed for selection go to the model.
+
+1. Keep `DISCOVERY_RANKING_LAUNCH_JSON` empty until the
+   [paired evaluation](discovery-evaluation.md#ranking-b-versus-c) passes for
+   each enabled skill and production spend is approved. A recorded replay
+   exercises the integration without proving a quality gain.
+2. Use the private issuer configuration with the enrolled roster and reviewed
+   model rights. In the bot-only environment, supply a
+   [RankingLaunch](../src/news_agent/discovery/ranking_c.py) JSON object.
+   Set `validated_skills` to the passing subset of `daily-research` and
+   `weekly-review`. Set `approved`, `database`, `roster`, `monthly_usd` and
+   [pricing](../src/news_agent/discovery/provider.py). The priced model must
+   match the main agent. Record reviewed and expiry times, policy, input,
+   output and cache-write rates per million. Never put credentials in this JSON.
+3. The shared production ledger enforces the approved allowance up to $5 per
+   UTC month. When automatic approval is configured, both allowances and
+   databases must match. C stops at 80% usage. Uncertain charges block new
+   reservations. No automatic retries. The existing alert budget stays separate.
+4. Restart the bot and verify `/status`. Clear the setting and restart to return
+   to B. No database migration, notification change or MCP grant is required.
+
+Daily C uses four MCP reads. Weekly C uses a fifth to resolve up to 20 exact
+supporting references in one batch. If pagination or evidence volume would
+exceed that budget, keep B. After the model attempt, rerun corrections and
+ranking with the original pin. Changed or unavailable evidence blocks routine
+selection even if the provider failed. Log policy, status and fallback code
+without request bodies.
+
 ## History without periodic snapshots
 
 Persist a private record only for an actual report. Keep the request ID,

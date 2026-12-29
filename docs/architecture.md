@@ -32,7 +32,10 @@ flowchart TD
     Runs --> MCP[V2 MCP on VPS] --> Bot[Telegram follow-ups]
     Chat --> Agent[Main agent · five research skills]
     Agent --> Read[Private discovery MCP] --> Views[(Restricted issuer views)]
-    Views --> Requested[Requested B report or coverage gap] --> Chat
+    Views --> B[Deterministic shortlist or coverage gap]
+    B -->|Default| Chat
+    B -->|Eligible and enabled| C[Agent chooses within shortlist]
+    C --> Recheck[Validate choices and recheck evidence] --> Chat
     Runs --> Digest[Daily summary · paused]
     Bot --> Chat
     Digest -.-> Chat
@@ -58,7 +61,8 @@ The [V2 daily renderer](../src/news_agent/scheduler/reports.py) reads completed
 runs directly. It bypasses MCP. Its delivery switch is independent of capture.
 Owner requests use the [five skills](discovery-interfaces.md#skill-catalog)
 and [seven MCP tools](discovery-mcp.md). Ranking B works without model calls.
-Ranking C can select from B’s shortlist after evaluation. Both read versioned
+[Ranking C](discovery-interfaces.md#telegram-activation) is wired for requested
+daily and weekly reports. It stays disabled pending paired evaluation. Both read versioned
 evidence at a fixed cutoff even if there has never been a report.
 
 Preserve old reply references and separate scoring from projection publication

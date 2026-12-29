@@ -4,7 +4,8 @@ import json
 import logging
 import re
 from datetime import datetime
-from typing import Any, Literal
+from functools import partial
+from typing import TYPE_CHECKING, Any, Literal
 
 from openai import AsyncOpenAI
 
@@ -24,6 +25,10 @@ from news_agent.harness.runtime import (
 )
 from news_agent.llm_contracts import StrictResponseModel, chat_options, strict_response_format
 from news_agent.settings import Settings
+
+if TYPE_CHECKING:
+    from news_agent.discovery.proposals import Sessions
+    from news_agent.discovery.reports import ReportRequest, Selector
 
 MAIN_AGENT_SYSTEM_PROMPT = """You are the main assistant of a market-research Telegram bot.
 Answer the user's message directly when you can, or call tools to gather data first.
@@ -80,6 +85,22 @@ class MainAgent:
             client
             if client is not None
             else (AsyncOpenAI(api_key=settings.openai_api_key) if settings.openai_api_key else None)
+        )
+
+    def report_selector(self, request: ReportRequest, sessions: Sessions) -> Selector | None:
+        """Bind a tool-free selection turn to this agent's model and the discovery ledger."""
+        from news_agent.discovery.ranking_c import configured, select_brief
+
+        launch = configured(self.settings, request.skill)
+        if launch is None:
+            return None
+        return partial(
+            select_brief,
+            sessions,
+            launch,
+            self.settings.openai_api_key,
+            request.skill,
+            request.as_of or request.end,
         )
 
     async def select_research(self, text: str, now: datetime, *, harness, owner: int):

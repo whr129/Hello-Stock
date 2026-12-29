@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     )
     discovery_capture_roster: str = Field(default="", alias="DISCOVERY_CAPTURE_ROSTER")
     discovery_writer_epoch: int | None = Field(default=None, ge=1, alias="DISCOVERY_WRITER_EPOCH")
+    discovery_ranking_launch_json: str = Field(
+        default="", alias="DISCOVERY_RANKING_LAUNCH_JSON", repr=False
+    )
     discovery_approval_launch_json: str = Field(
         default="", alias="DISCOVERY_APPROVAL_LAUNCH_JSON", repr=False
     )
