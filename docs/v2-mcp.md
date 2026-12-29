@@ -63,6 +63,57 @@ Keep both catalogs on separate routes during [migration](discovery-migration.md#
 The grants below apply to V2. Discovery needs its own restricted views and
 must pass access, pagination and correction checks before exposure.
 
+## Opt-in discovery reader
+
+The same `python -m news_agent.v2.mcp_server` entry point can now serve
+`/discovery/mcp` alongside `/mcp`. V2 remains the default. These settings
+belong to the private MCP service environment.
+
+| Variable | Required value |
+| --- | --- |
+| `DISCOVERY_MCP_ENABLED` | `1` to mount discovery. Unset or `0` keeps V2 only. |
+| `DISCOVERY_MODE` | `private` for the HTTP route. |
+| `DISCOVERY_MCP_DATABASE_URL` | Dedicated `postgresql+asyncpg` connection to the restricted discovery reader. |
+| `DISCOVERY_MCP_PIN_KEY` | Persistent Fernet key, generated once and kept private. Replacing it invalidates existing pins and cursors. |
+| `DISCOVERY_MCP_TOKEN` | Independent bearer token of at least 32 ASCII characters. |
+| `DISCOVERY_MCP_CODEX_TOKEN` | Optional second independent token, subject to the same requirement. |
+
+Discovery rejects reused V2 bearer tokens and reused application or V2 connection
+strings. Each query also rejects database privileges on tables beyond the five
+discovery reader views. The connection must grant schema usage and SELECT only
+on `discovery_read_boundary`, `discovery_read_facts`,
+`discovery_read_support`, `discovery_read_coverage` and
+`discovery_read_assessments`. It must have no public-schema CREATE privilege.
+Create and grant that role separately after the discovery migrations. No grants
+or credentials are created by startup. Invalid opt-in configuration stops startup
+with a generic error. Reads with excessive privileges return `denied`.
+
+The discovery database pool closes with the composed server. Keep the existing
+loopback binding and test both catalogs with their own credentials before enabling
+access. Remote Codex access still awaits Tailscale and its separate access review.
+
+### Private operator preview
+
+After provisioning the same restricted reader and pin key, an operator can run
+a preview with `DISCOVERY_MODE=shadow` or `private`. It does not require the
+HTTP route or a bearer token because it uses the operator's database credentials.
+Save a bounded `ReportRequest` JSON object with `trigger` set to `preview`,
+one of the five skill names and timezone-aware `start` and `end` times.
+
+```bash
+python -m news_agent.discovery.preview < data/private-preview-request.json
+```
+
+The command reads at most 16 KiB from standard input. The existing MCP handlers
+validate each tool call and the skill keeps one read pin and a five-call limit.
+Output contains status, rendered text, policy B, skill digest and call count.
+It excludes tool traces, shortlist and private reference mappings. A partial,
+denied or unavailable report exits with status 2. Configuration and validation
+errors use a generic diagnostic without echoing input values.
+
+This command creates no listener, report receipt, model request or Telegram
+message. It cannot activate collection, approve a theme or run recorded votes.
+
 ## Database role
 
 Use a dedicated non-owner login. An operator runs the following as an authorized

@@ -13,6 +13,7 @@ import uvicorn
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse
 
 from news_agent.v2.reads import execute_read, read_session_factory
@@ -171,9 +172,21 @@ def main() -> None:
     async def reader(tool: str, args: dict) -> dict[str, Any]:
         return await execute_read(factory, tool, args)
 
+    app = build_app(reader, tokens)
+    enabled = os.environ.get("DISCOVERY_MCP_ENABLED", "0")
+    if enabled not in {"0", "1"}:
+        raise SystemExit("DISCOVERY_MCP_ENABLED must be 0 or 1")
+    if enabled == "1":
+        from news_agent.discovery.mcp_server import configured_app
+
+        try:
+            app = configured_app(app)
+        except (KeyError, ValueError, SQLAlchemyError):
+            raise SystemExit("Invalid discovery MCP configuration") from None
+
     # The optional container profile publishes only to host loopback.
     uvicorn.run(
-        build_app(reader, tokens),
+        app,
         host="0.0.0.0" if os.environ.get("V2_MCP_CONTAINER") == "1" else "127.0.0.1",
         port=8000,
         access_log=False,
