@@ -1100,15 +1100,19 @@ class RuntimeRunRepository:
         status: str,
         summary: str | None = None,
     ) -> RuntimeRun | None:
-        result = await self.session.execute(select(RuntimeRun).where(RuntimeRun.id == run_id))
-        item = result.scalar_one_or_none()
-        if item is None:
-            return None
-        item.status = status
-        item.summary = summary
-        item.completed_at = datetime.now(UTC)
-        await self.session.flush()
-        return item
+        # A commit can succeed even if the scheduler never receives the acknowledgement.
+        return await self.session.scalar(
+            update(RuntimeRun)
+            .where(
+                RuntimeRun.id == run_id,
+                or_(
+                    RuntimeRun.trigger.is_distinct_from("scheduler"),
+                    and_(RuntimeRun.status == "running", RuntimeRun.completed_at.is_(None)),
+                ),
+            )
+            .values(status=status, summary=summary, completed_at=datetime.now(UTC))
+            .returning(RuntimeRun)
+        )
 
     async def update_metadata(self, run_id: int, metadata: dict) -> RuntimeRun | None:
         result = await self.session.execute(select(RuntimeRun).where(RuntimeRun.id == run_id))

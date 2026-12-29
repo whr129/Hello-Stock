@@ -18,6 +18,7 @@ from news_agent.settings import Settings, get_settings
 from news_agent.storage.database import create_session_factory
 
 logger = logging.getLogger(__name__)
+_TRACE_WRITE_SECONDS = 2.0
 
 
 async def run_scheduler_once(
@@ -203,38 +204,47 @@ async def _market_periodic(
     while stop is None or not stop.is_set():
         started = monotonic()
         run_id = None
+        status, summary = "cancelled", "Scheduler task cancelled"
         try:
             try:
-                run_id = await trace.ensure_run(workflow=workflow, trigger="scheduler")
+                async with asyncio.timeout(_TRACE_WRITE_SECONDS):
+                    run_id = await trace.ensure_run(workflow=workflow, trigger="scheduler")
                 counts = await operation()
                 failed = isinstance(counts, dict) and counts.get("failed")
+                summary = str(counts)[:500]
                 status = "completed_with_errors" if failed else "completed"
-                await trace.finish_run(run_id, status=status, summary=str(counts)[:500])
-                run_id = None
             except Exception as error:
                 # Exceptions can carry credential-bearing URLs; record only their type.
+                error_type = type(error).__name__
                 logger.error(
-                    "scheduler task failed workflow=%s type=%s", workflow, type(error).__name__
+                    "scheduler task failed workflow=%s type=%s", workflow, error_type
                 )
                 if run_id is not None:
                     try:
-                        await trace.record_error(
-                            run_id=run_id, workflow=workflow, step_name=workflow,
-                            error_message=type(error).__name__,
-                        )
-                        await trace.finish_run(
-                            run_id, status="failed", summary=type(error).__name__
-                        )
-                        run_id = None
+                        async with asyncio.timeout(_TRACE_WRITE_SECONDS):
+                            await trace.record_error(
+                                run_id=run_id, workflow=workflow, step_name=workflow,
+                                error_message=error_type,
+                            )
                     except Exception:
-                        logger.error("scheduler task trace unavailable workflow=%s", workflow)
+                        logger.error("scheduler error recording failed workflow=%s", workflow)
+                    status, summary = "failed", error_type
+            if run_id is not None:
+                # Retry the trace write only. The operation may already have sent an alert.
+                for timeout in (_TRACE_WRITE_SECONDS, 1):
+                    try:
+                        async with asyncio.timeout(timeout):
+                            await trace.finish_run(run_id, status=status, summary=summary)
+                        break
+                    except Exception:
+                        logger.warning(
+                            "scheduler trace write failed workflow=%s run=%s", workflow, run_id
+                        )
         except asyncio.CancelledError:
             if run_id is not None:
                 try:
                     async with asyncio.timeout(1):
-                        await trace.finish_run(
-                            run_id, status="cancelled", summary="Scheduler task cancelled"
-                        )
+                        await trace.finish_run(run_id, status=status, summary=summary)
                 except (Exception, asyncio.CancelledError):
                     # Cleanup is best effort; never mask or delay shutdown indefinitely.
                     pass

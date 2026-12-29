@@ -82,10 +82,18 @@ unfinished jobs, assessments and uncertain sends before restarting writers.
    container and match the restored Alembic revision to the pre-migration
    revision. Recheck SHA-256 before migration. Any failure blocks migration.
 4. Run migrations once and check the resulting schema head.
-5. Recreate the active application services. Require matching running images and
+5. If the release stopped a running scheduler, verify it is still stopped.
+   Reconcile only open periodic traces older than 24 hours with a later finished
+   run of the same workflow. Exclude user-linked, annotated and child-step or
+   alert-linked runs. Keep error records. The trace status becomes `cancelled`
+   and its completion time records the repair time. The operation outcome remains
+   unknown. No alert, delivery, memory job or report is retried or changed.
+   This assumes the VPS is the sole scheduler. Never use age or a later run
+   alone to recover a live worker. Rollback skips this step.
+6. Recreate the active application services. Require matching running images and
    a completed scheduler job. For MCP, check its database read and rejection of
    an unauthenticated HTTP request.
-6. Persist the selected digest atomically as `NEWS_AGENT_IMAGE` in `.env`, so a
+7. Persist the selected digest atomically as `NEWS_AGENT_IMAGE` in `.env`, so a
    later Compose restart uses the same image.
 
 A scheduler result marked `completed_with_errors` satisfies process progress but

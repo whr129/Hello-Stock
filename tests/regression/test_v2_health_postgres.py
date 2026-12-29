@@ -8,10 +8,24 @@ from test_alert_storage_postgres import URL, sessions  # noqa: F401
 
 from news_agent.settings import Settings
 from news_agent.storage.models import RuntimeRun, Source
+from news_agent.storage.repositories import RuntimeRunRepository
 from news_agent.v2.health import health_report
 from news_agent.v2.models import MarketObservation
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
+
+
+async def test_periodic_trace_finish_preserves_first_commit(sessions):  # noqa: F811
+    async with sessions() as session:
+        repo = RuntimeRunRepository(session)
+        run = await repo.start(workflow="market_alert_deliver", trigger="scheduler")
+        await repo.finish(run.id, status="completed", summary="1")
+        await session.refresh(run)
+        finished_at = run.completed_at
+        assert finished_at is not None
+        await repo.finish(run.id, status="cancelled", summary="late cleanup")
+        await session.refresh(run)
+        assert (run.status, run.summary, run.completed_at) == ("completed", "1", finished_at)
 
 
 async def test_operator_health_is_read_only_and_redacts_runtime_details(
