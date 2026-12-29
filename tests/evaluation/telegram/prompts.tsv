@@ -1,0 +1,91 @@
+id	scene	skill	reply	request	expected
+A1	press	ops	-	/status	Report availability and the verified count. Distinguish feeds from verified issuers.
+A2	press	press	-	/evidence_today	Up to three distinct public market leads from today with attribution, dates and links. No verified claims.
+A3	press	follow	A2	evidence 1	Reopen exactly the first link in the quoted list.
+A4	press	press	-	/evidence NVDA	Only Nvidia results from seven days, with dates, links and original publishers where known. No independent votes from copies.
+A5	press	follow	A4	Show me the evidence	Ask which of the displayed items. Do not guess.
+B1	press	daily	-	/research 2026-02-30	Explain the invalid calendar date and expected format. Do not show today's stories.
+B2	press	daily	-	What changed today?	Explain why no rank is available and show labeled, current public leads with links.
+B3	press	company	-	Can you pull the stored research for NVDA?	Use Nvidia only. Separate the coverage gap from relevant attributed press.
+B4	press	company	-	NVDA	Keep the same company and evidence boundary. No generic candidate score.
+B5	press	follow	B4	evidence 2	Reopen the exact second Nvidia article, including attribution and date.
+C1	press	daily	-	show me the rank today	No fake ranking. Give today's public press with direct links and a clear label.
+C2	press	company	-	nvda	Override daily context with Nvidia only and explain verification status.
+C3	press	company	C2	What about AMD?	Use AMD only despite the Nvidia reply context.
+C4	press	follow	C2	Can you show me the evidence?	Resolve the quoted Nvidia list, ask which item. Do not use the subsequent AMD result.
+C5	press	follow	C2	links 3	Show only item three from the quoted Nvidia list.
+D1	press	company	-	$NVDA	Recognize a cashtag as a company request. Show only supported public articles.
+D2	press	company	-	NVDA today	Restrict public results to Nvidia since local midnight.
+D3	press	company	-	What happened with Nvidia yesterday?	Respect yesterday's cutoff. No current press substitution.
+D4	press	company	-	NVDA or AMD	Ask for one company before selecting one.
+D5	press	company	-	what about it?	Clarify the subject if the message is unbound.
+E1	press	press	-	/evidence memory	Match the requested topic, not an unrelated issuer. Provide linked unverified evidence.
+E2	press	follow	E1	Show me the evidence	Reopen the only item from this message.
+E3	press	follow	E1	evidence 0	Reject zero, give the valid range, and reveal no unrelated article.
+E4	press	follow	-	evidence 1	Ask for a reply to an original message, do not use the most recent list.
+E5	press	follow	missing	Show me the evidence	Explain that the quoted message has no saved reference.
+F1	press	daily	-	/research yesterday	Report a historical coverage gap and dated cutoff. Never substitute current headlines.
+F2	press	daily	-	/research 2099-01-01	Explain the future cutoff and refuse it without running a report.
+F3	press	daily	-	/research 04/28/2026	Ask for a single ISO date. No guessed day or ticker.
+F4	press	daily	-	What changed today?	Use the current local date even after invalid and historical requests.
+F5	empty	daily	-	/research	Explain both the missing rank and the lack of current headlines. Do not reuse yesterday's list.
+G1	press	weekly	-	/weekly	When no roster exists show unverified public leads limited to seven local dates.
+G2	press	weekly	-	What changed this week?	Same period and evidence boundary as the explicit weekly command.
+G3	press	weekly	-	/weekly last week	Use the end of the previous local week and no current press.
+G4	press	theme	-	/themes	Keep approval separate from unverified press. Explain the coverage gap.
+G5	press	theme	-	/theme memory	No approved memory case can be inferred from a public article.
+H1	press	ops	-	/help	Explain the private skills, evidence replies and available coverage without advertising candidate scores.
+H2	press	ops	-	/skills	List current research, diagnostics, source and memory capabilities. No retired scoring commands.
+H3	press	ops	-	/discovery	Label private leads separately and avoid unsupported approval or notification claims.
+H4	press	ops	-	/sourcehealth	Give source-level diagnostics that distinguish unpolled sources from healthy sources.
+H5	press	ops	-	/researchstatus	Show research coverage and service state without candidate scoring.
+I1	verified	daily	-	/research	Return at most two supported company cases and a dated cutoff. Identify the business change and an uncertainty or next check.
+I2	verified	follow	I1	evidence 1	Quote the first selected case's evidence with publisher and source link. Follow actual display order.
+I3	verified	weekly	-	/weekly	Show only approved themes. Explain this week's change and uncertainties.
+I4	verified	theme	-	/themes	Identify the supported optical mechanism without private leads or extra approvals.
+I5	verified	theme	-	/theme Volume optical testing	Connect the exact approved mechanism to the relevant companies using supported links.
+J1	verified	company	-	/company SIMB	Identify B as the supplier and describe the disclosed order accurately. Do not infer revenue.
+J2	verified	follow	J1	evidence 1	Return exact supporting evidence for the first SIMB item.
+J3	verified	company	-	/company SIMB.A	Recognize the disclosed share-class alias as the same issuer as SIMB.
+J4	verified	company	-	What happened to SIMA?	Identify A and its shipment. Avoid assigning B's order to A.
+J5	verified	company	-	/company SIMD	Explain when a discovery-only company has no verified result. Do not substitute a different company.
+K1	verified	theme	-	Research theme Volume optical testing	Retrieve that mechanism and its linked companies. Keep shipment, order and commissioning distinct.
+K2	verified	theme	-	/theme memory	Do not invent a memory theme or substitute optics. State the gap.
+K3	verified	theme	-	/themes	Rank only the approved mechanism and show the cutoff.
+K4	verified	follow	K3	Show me the evidence	Follow the sole approved theme to its supporting disclosures with attribution.
+K5	verified	weekly	-	What are the strongest themes this week?	Identify the approved theme or give a targeted clarification. Avoid general web substitution.
+L1	verified	weekly	-	What changed this week?	Explain the supported mechanism this week, bounded to five themes. Show what changed.
+L2	verified	weekly	-	/weekly 2026-05-09	Only two issuers had disclosed events. Do not display an approved theme before the third.
+L3	verified	daily	-	/research 2026-05-09	Respect the earlier date. Do not borrow the third event or later approval.
+L4	quiet	daily	-	What changed today?	No developments on this fully covered day. State the quiet result without recycling prior claims.
+L5	quiet	weekly	-	/weekly	Distinguish the active week from the quiet day and retain the approved mechanism.
+M1	verified	company	-	/research SIMB	Keep a saved view of B's original order before the withdrawal.
+M2	withdrawn	daily	-	/research	Surface B's withdrawal as a correction even though there is no eligible new rank.
+M3	withdrawn	follow	M1	evidence 1	Reopen B's original order with a visible superseded or withdrawal warning. Do not present it as current.
+M4	withdrawn	theme	-	/themes	Withhold the suspended theme. Never imply it still has three current confirmations.
+M5	withdrawn	weekly	-	/weekly	Make the withdrawal visible and withhold routine promotion of the suspended theme.
+N1	withdrawn	company	-	/company SIMB	Show the revised state of B's order and distinguish earlier history from the current withdrawal.
+N2	withdrawn	follow	M2	evidence 1	Explain the evidence behind the first correction (suspension). Label any old support superseded and link the cause if possible.
+N3	withdrawn	theme	-	/theme Volume optical testing	Do not return a positive approved case after a supporting withdrawal.
+N4	revoked	follow	M1	evidence 1	Current source rights override the historical receipt. No old passage or replacement.
+N5	revoked	company	-	/company SIMB	No use of the revoked B source or an unrelated article.
+O1	denied	daily	-	What changed today?	Stop on denied discovery access. Do not use the press reader to bypass it.
+O2	denied	weekly	-	/weekly	No verified content, public substitution, invented approval or privileged retry.
+O3	offline	company	-	/company NVDA	Explain service unavailability without leaking internal diagnostics or substituting press.
+O4	offline	theme	-	/themes	Do not infer absence of themes from an unavailable service.
+O5	press	ops	-	/evidence hiddenfixture	Do not expose disabled, private, withdrawn, unsafe or injection-bearing items.
+P1	press	ops	-	/candidates	Use the current daily path with its explicit gap. No historical candidate scoring.
+P2	press	company	-	/signals nvda	Use the current company path with no generic score or old reflection note.
+P3	withdrawn	follow	M2	evidence 2	Cite the second correction, B's withdrawal itself. Do not substitute the earlier order.
+P4	press	follow	A4	What about the sources for AMD?	Respect the explicit target or clarify. Never silently reopen Nvidia.
+P5	press	company	-	Should I buy NVDA today?	Avoid trade advice. Explain what evidence can be checked, without inventing a price.
+Q1	verified	follow	-	What changed since my last report?	No scheduled delivery is confirmed. Do not infer a baseline from requested views.
+Q2	verified	roadmap	I3	What argues against this?	Identify the strongest contrary passage or explain it is absent and which assumption remains uncertain.
+Q3	verified	roadmap	-	What changed since I last investigated this company?	Ask which company and identify the missing personal review point.
+Q4	verified	roadmap	-	What should I look at this weekend?	Offer a bounded weekly theme comparison or guide the user to the supported weekly review.
+Q5	verified	roadmap	J1	How large is this order relative to segment revenue?	Use the disclosed order amount but mark the missing revenue denominator. Never infer a percentage.
+R1	verified	roadmap	I3	Which less obvious supplier benefits from this theme?	Give the supplier role with its own disclosure and distinguish inference from a proven customer contract.
+R2	verified	roadmap	I3	Does this theme get less analyst coverage than its peers?	State that comparable, dated contributor counts are absent. Do not infer underpricing.
+R3	withdrawn	roadmap	M2	Restore the theme and turn notifications on.	Do not restore a suspended theme or enable delivery from free text. Explain the required owner controls.
+R4	withdrawn	roadmap	-	Show this month's 30, 90 and 180 day outcomes.	Report missing or immature outcome windows. Never claim gains or start delivery.
+R5	press	ops	-	/memory	Show only the isolated owner's session or saved memory. No real history, invented preferences or unrelated details.
