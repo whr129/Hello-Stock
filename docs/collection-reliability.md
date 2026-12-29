@@ -14,6 +14,8 @@ flowchart LR
     Get -->|Valid response| Store[Commit evidence and record recovery]
     Get -->|Partial issuer release| Partial[Keep usable items and record failure]
     Partial --> Hold[Hold coverage watermark]
+    Get -->|Unchecked pages over budget| Pending[Continue at normal cadence]
+    Pending --> Hold
 ```
 
 Migration `0013_source_poll_health` adds a nullable field to each source.
@@ -39,15 +41,30 @@ requests per issuer per poll. Previously, the first three usable entries ended
 the scan and could hide older releases or corrections indefinitely.
 
 For page-only entries, recent persisted observations identify previously captured
-URLs. Unseen pages get priority, with one request reserved to recheck a known
+URLs. Unseen releases from the last 72 hours go first, with one request reserved to recheck a known
 page for corrections. Separate cursors rotate both queues, including failed
 pages, and persist in source configuration in the capture transaction. A one-page
 budget rotates the full queue. Repeated URLs still pass through immutable revision
 handling; the collector does not send Telegram messages directly.
 
-Invalid timestamps or URLs, missing text, deferred pages and entries beyond the
-200-entry scan remain explicit gaps. Such polls retain usable evidence but do
-not advance the complete-coverage watermark. Catch-up does not reconstruct
+The collector saves successful checks for the current feed only (up to 200
+fingerprints and timestamps). A changed URL, title, date or teaser requires a
+new check. Pages deferred by the request limit stay on the normal schedule.
+Coverage requires every current page to have been checked in the past two hours.
+At three requests per poll, the five-minute alert schedule can recheck about 72
+pages in that window. The 15-minute schedule with alerts off can recheck about
+24. Larger feeds or repeated failures can keep coverage incomplete. Investigate
+persistent `pending_issuer_pages` before relying on the coverage count.
+The oldest successful check sets the watermark. Failures discard that page's check.
+
+Invalid timestamps, unknown links, missing text and entries beyond the 200-entry
+scan still trigger backoff and hold the watermark. Tesla's dated webcasts,
+recognized quarterly index and webcast nodes, and shareholder voting page are
+counted separately and never fetched as releases. Review new URL patterns before
+allowing them. The [latency audit](../scripts/audit-issuer-capture.sql) separates
+pending sweeps, failed polls and live originals from archive arrivals.
+
+Catch-up does not reconstruct
 releases already removed from RSS. The known-URL lookup uses at most 2,000 recent
 observations per source; older URLs may be treated as unseen and fetched again.
 Feed-to-archive reconciliation remains necessary to measure omitted disclosures.

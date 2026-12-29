@@ -486,6 +486,12 @@ def test_sentiment_health_uses_fast_collector_state_and_fails_closed(setup):
         config={"alert_last_success_at": NOW.isoformat(), "alert_last_error": None},
     )
     assert service._source_healthy(source, NOW)
+    source.config["issuer_pending_pages"] = 1
+    assert not service._source_healthy(source, NOW)
+    source.config.pop("issuer_pending_pages")
+    source.config["issuer_page_checks"] = {"page": (NOW - timedelta(hours=3)).isoformat()}
+    assert not service._source_healthy(source, NOW)
+    source.config.pop("issuer_page_checks")
     source.poll_health = {"error": "http_429"}
     assert not service._source_healthy(source, NOW)
     source.poll_health = None

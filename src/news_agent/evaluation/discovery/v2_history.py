@@ -31,6 +31,8 @@ def _snapshot(
     product: str,
     excluded: Counter[str],
     lag: list[float],
+    counts: Counter[str],
+    enrollments: dict[str, datetime | None],
 ) -> bytes:
     if manifest.dataset == "synthetic" or not product.strip():
         raise ValueError("Expected a development or holdout pack and a product")
@@ -51,12 +53,16 @@ def _snapshot(
     s = Source.__table__.c
     sources = conn.execute(
         select(
-            s.id, s.owner_user_id, s.enabled, s.url, s.external_account, s.provider, s.config
+            s.id, s.owner_user_id, s.enabled, s.url, s.external_account, s.provider, s.config,
+            s.created_at
         ).where(s.url.in_(feeds), s.enabled, s.owner_user_id.is_(None), s.provider == "issuer_rss")
     ).all()
     if len(sources) != len(feeds) or any(issuer_source_ticker(s) != feeds[s.url] for s in sources):
         raise ValueError("Missing or unverified public issuer feed")
     bindings = {s.id: feeds[s.url] for s in sources}
+    for source in sources:
+        policy = policies[ISSUER_FEEDS[bindings[source.id]][2]]
+        enrollments[policy.source] = source.created_at
     o = MarketObservation.__table__.c
     rows = conn.execute(
         select(
@@ -82,6 +88,7 @@ def _snapshot(
             raise ValueError("Use a smaller isolated snapshot")
         ticker = bindings[row.source_id]
         policy = policies[ISSUER_FEEDS[ticker][2]]
+        enrolled_at = enrollments[policy.source]
         meta = row.metadata_json
         if (
             row.source_identity != f"source:{row.source_id}"
@@ -104,8 +111,9 @@ def _snapshot(
             # the new timestamp is unusable. Do not leave its predecessor current.
             raise ValueError("Title withdrawal requires independent revision review")
         if (
-            meta.get("historical_partial") is not False
-            or meta.get("partial_history") is not False
+            type(meta.get("historical_partial")) is not bool
+            or type(meta.get("partial_history")) is not bool
+            or enrolled_at is None
             or meta.get("publication_time_recovered")
             or meta.get("backfill")
             or meta.get("publication_time_precision") not in (None, "instant")
@@ -114,6 +122,13 @@ def _snapshot(
             or not policy.allows(row.published_at, "fetch", "store", "index", "quote")
         ):
             excluded["import_or_time"] += 1
+            continue
+        if (
+            meta["historical_partial"]
+            or meta["partial_history"]
+            or row.published_at < enrolled_at
+        ):
+            excluded["archive_or_pre_enrollment"] += 1
             continue
         admitted.append((row, policy))
     # Keep rejected text out of memory. Both reads use the same frozen snapshot.
@@ -140,6 +155,8 @@ def _snapshot(
         # them here would inflate the lag observed for first announcements.
         if row.revision == 1:
             lag.append((row.observed_at - row.published_at).total_seconds())
+        else:
+            counts["revisions"] += 1
         obs = Observation(
             source=policy.source,
             issuer=policy.issuer,
@@ -172,16 +189,26 @@ def score(conn: Connection, folder: Path, product: str) -> dict:
         raise ValueError("Frozen snapshot required")
     excluded = Counter()
     lag = []
+    counts = Counter()
+    enrollments: dict[str, datetime | None] = {}
     report = evaluate(
         folder,
-        capture=lambda m, now: _snapshot(conn, m, now, product, excluded, lag),
-        check_label=_in_scope,
+        capture=lambda m, now: _snapshot(conn, m, now, product, excluded, lag, counts, enrollments),
+        check_label=lambda policy, label: (
+            _in_scope(policy, label)
+            and enrollments.get(policy.source) is not None
+            and label.published_at >= enrollments[policy.source]
+        ),
     )
     lag.sort()
+    within_30m = sum(seconds <= 1800 for seconds in lag)
     report["v2_snapshot"] = {
         "clock": "capture_only",
         "excluded": dict(excluded),
         "originals": len(lag),
+        "revisions": counts["revisions"],
+        "within_30m": within_30m,
+        "within_30m_fraction": within_30m / len(lag) if lag else None,
         "lag_seconds_median": median(lag) if lag else None,
         "lag_seconds_p95": lag[ceil(0.95 * len(lag)) - 1] if lag else None,
     }

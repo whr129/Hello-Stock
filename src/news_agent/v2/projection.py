@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.storage.models import Source
 from news_agent.storage.queries import distinct_on
-from news_agent.v2.eligibility import PILOT_FEEDS, approved_source
+from news_agent.v2.eligibility import PILOT_FEEDS, approved_source, issuer_pages_current
 from news_agent.v2.models import (
     EventAssessment,
     EventEvidence,
@@ -103,6 +103,8 @@ def covered_issuers(
     for source in sources:
         ticker = issuer_source_ticker(source)
         if not ticker or source.last_error or not source.last_success_at:
+            continue
+        if not issuer_pages_current(source.config or {}, earliest, cutoff):
             continue
         if ticker in owners and earliest <= source.last_success_at <= cutoff:
             covered.add(owners[ticker])

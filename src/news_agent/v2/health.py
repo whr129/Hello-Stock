@@ -38,7 +38,8 @@ def source_collection_health(sources: list[Source], now: datetime) -> dict[str, 
     result = dict.fromkeys(
         (
             "active_sources", "current_errors", "cooldown_sources", "review_required",
-            "overdue_issuer_sources", "retained_failure_events_24h", "retained_recoveries_24h",
+            "overdue_issuer_sources", "pending_issuer_pages",
+            "retained_failure_events_24h", "retained_recoveries_24h",
         ),
         0,
     )
@@ -52,6 +53,7 @@ def source_collection_health(sources: list[Source], now: datetime) -> dict[str, 
             result["cooldown_sources"] += poll_paused(source, now)
             result["review_required"] += bool(state.get("review"))
         if approved_source(source) == "issuer_release":
+            result["pending_issuer_pages"] += (source.config or {}).get("issuer_pending_pages", 0)
             result["overdue_issuer_sources"] += not (
                 source.last_success_at
                 and now - timedelta(hours=2) <= source.last_success_at <= now

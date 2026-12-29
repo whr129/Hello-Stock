@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 
+from news_agent.ingestion.polling import poll_time
 from news_agent.storage.models import Source
 from news_agent.v2.models import MarketObservation
 from news_agent.v2.pilot_sources import (
@@ -25,6 +26,18 @@ FEEDS = {
 }
 
 PILOT_FEEDS = ("fed_policy", "bls_cpi", "bls_jobs")
+
+
+def issuer_pages_current(config: dict, earliest: datetime, cutoff: datetime) -> bool:
+    """Every current detail page must have a successful check inside the coverage window."""
+    checks = config.get("issuer_page_checks", {})
+    if config.get("issuer_pending_pages") or not isinstance(checks, dict):
+        return False
+    for value in checks.values():
+        checked = poll_time(value)
+        if checked is None or not earliest <= checked <= cutoff:
+            return False
+    return True
 
 
 @dataclass(frozen=True)

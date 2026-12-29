@@ -109,6 +109,46 @@ def issuer_release_url(ticker: str, value: str) -> bool:
     return re.fullmatch(pattern, link.path) is not None
 
 
+def tesla_non_release(entry: dict) -> bool:
+    """Recognize reviewed IR calendar/shareholder entries without fetching their URLs."""
+    value = entry.get("link")
+    origin = "https://ir.tesla.com"
+    if not isinstance(value, str) or len(value) > 2048 or not value.startswith(origin + "/"):
+        return False
+    path = value[len(origin):]
+    if path == "/voluntary-retail-voting-program":
+        return True
+    if re.fullmatch(r"/webcast-20[0-9]{2}-[0-9]{2}-[0-9]{2}", path):
+        try:
+            datetime.strptime(path, "/webcast-%Y-%m-%d")
+        except ValueError:
+            return False
+        return True
+    if not re.fullmatch(r"/node/[0-9]+", path):
+        return False
+    title = entry.get("title")
+    if not isinstance(title, str) or len(title) > 512:
+        return False
+    title = " ".join(unescape(title).split())
+    if re.fullmatch(
+        r"Tesla, Inc\. Q[1-4] 20[0-9]{2} Financial Results and Q&A Webcast", title, re.I
+    ):
+        return True
+    summary = entry.get("summary")
+    if (
+        not re.fullmatch(r"Q[1-4] 20[0-9]{2}", title)
+        or not isinstance(summary, str) or len(summary) > 32_000
+    ):
+        return False
+    summary = " ".join(re.sub(r"<[^>]*>", " ", unescape(summary)).split()).casefold()
+    return all(
+        re.search(r"\b" + label + r"\b", summary)
+        for label in (
+            "earnings date", "press release reference", "event reference", "shareholder letter"
+        )
+    )
+
+
 def matched_headlines(
     entries: Iterable[dict], members: list[dict]
 ) -> Iterator[tuple[str, str, list[str]]]:

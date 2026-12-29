@@ -321,3 +321,66 @@ def test_failed_unseen_pages_do_not_starve_other_pages(monkeypatch, limit):
         unseen_after = batch["last_unseen_url"] or unseen_after
     assert set(requested) == set(urls)
     assert len(requested) == 4 * limit
+
+
+def test_tesla_non_releases_do_not_hide_unknown_links(monkeypatch):
+    from news_agent.v2 import issuer_feeds
+
+    origin = "https://ir.tesla.com"
+    rows = [
+        entry() | {"link": origin + "/webcast-2026-10-21", "title": "Q3 Webcast"},
+        entry() | {"link": origin + "/press-release/results"},
+        entry() | {"link": origin + "/node/123", "title": "Unknown news"},
+    ]
+    monkeypatch.setattr(issuer_feeds, "_fetch", lambda *a: b"rss")
+    monkeypatch.setattr(issuer_feeds.feedparser, "parse", lambda _: SimpleNamespace(
+        bozo=False, version="rss20", entries=rows,
+    ))
+    batch = fetch_releases("TSLA", limit=3, now=NOW)
+    assert [item["url"] for item in batch["items"]] == [rows[1]["link"]]
+    assert batch["skipped"] == {"non_release": 1, "invalid_entry": 1}
+
+
+def test_new_announcement_precedes_rotating_archive_queue(monkeypatch):
+    from news_agent.v2 import issuer_feeds
+
+    old = NOW - timedelta(days=6)
+    rows = [entry() | {"link": URL + str(i), "summary": "", "published": old.isoformat(),
+                      "published_parsed": old.utctimetuple()} for i in range(6)]
+    rows.insert(0, entry() | {"summary": ""})
+    monkeypatch.setattr(issuer_feeds.feedparser, "parse", lambda _: SimpleNamespace(
+        bozo=False, version="rss20", entries=rows,
+    ))
+    page = b'<article class="full-news-article"><p>Quarterly earnings announcement.</p></article>'
+    monkeypatch.setattr(issuer_feeds, "_fetch", lambda *a: page)
+    result = fetch_releases(
+        "AMD", limit=3, now=NOW, unseen_after=URL + "1", known_urls={URL + "0"}
+    )
+    assert result["items"][0]["url"] == URL
+    assert result["sampled_pages"] == 3
+
+
+def test_deferred_page_needs_recheck_after_edit_or_failed_fetch(monkeypatch):
+    from news_agent.v2 import issuer_feeds
+
+    rows = [entry() | {"link": URL + str(i), "summary": ""} for i in range(2)]
+    monkeypatch.setattr(issuer_feeds.feedparser, "parse", lambda _: SimpleNamespace(
+        bozo=False, version="rss20", entries=rows,
+    ))
+    page = b'<article class="full-news-article"><p>Quarterly earnings announcement.</p></article>'
+    monkeypatch.setattr(issuer_feeds, "_fetch", lambda *a: page)
+    known = {row["link"] for row in rows}
+    original = fetch_releases("AMD", limit=2, now=NOW, known_urls=known)
+    checks = original["page_checks"]
+    rows[1]["title"] += " revised"
+    edited = fetch_releases("AMD", limit=1, now=NOW, known_urls=known, page_checks=checks)
+    assert edited["pending_pages"] == 1 and len(edited["page_checks"]) == 1
+
+    def fail_page(client, url, size):
+        if url in known:
+            raise OSError("offline")
+        return b"rss"
+
+    monkeypatch.setattr(issuer_feeds, "_fetch", fail_page)
+    failed = fetch_releases("AMD", limit=1, now=NOW, known_urls=known, page_checks=checks)
+    assert failed["page_errors"] == 1 and not failed["page_checks"]
