@@ -10,6 +10,16 @@ from news_agent.discovery.reports import Report, ReportRequest
 from news_agent.storage.models import RuntimeRun
 
 WORKFLOW = "discovery_chat_report"
+ITEM_NUMBER = re.compile(
+    r"(?:show me (?:the )?)?(?:(?:evidence|sources?|details?|item|links?|articles?)\s+)?#?(\d+)",
+    re.I,
+)
+GENERAL_REPLY = re.compile(
+    r"(?:(?:can|could) you |please )?(?:(?:show|give|send) (?:me )?|what (?:are|is) )?"
+    r"(?:the )?(?:evidence|sources?|articles?|links?|citations?|details?|why|what changed|"
+    r"tell me more|more details)(?: (?:for (?:this|that|it)|please))?",
+    re.I,
+)
 
 
 def _receipt(owner: int, message_id: int):
@@ -105,14 +115,13 @@ async def resolve_reply(
             return (
                 "That report has no saved evidence items. Request a new report to check coverage."
             )
-        selection = re.fullmatch(
-            r"\s*(?:(?:evidence|sources?|details?|item)\s+)?(\d+)\s*", text, re.I
-        )
+        prompt = text.strip().rstrip("?.!").strip()
+        selection = ITEM_NUMBER.fullmatch(prompt)
         if selection:
             index = int(selection[1]) - 1
             if not 0 <= index < len(items):
                 return f"Choose an item from 1 to {len(items)} by replying with 'evidence 1'."
-        elif len(items) == 1:
+        elif len(items) == 1 and GENERAL_REPLY.fullmatch(prompt):
             index = 0
         else:
             return (

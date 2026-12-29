@@ -4,8 +4,12 @@
 
 ## Research behavior
 
-The [owner research skills](../telegram-upgrade.md) take precedence for
-`/research` and `/themes` when enabled. On the compatibility path with both
+The [owner research skills](../telegram-upgrade.md) handle company tickers,
+`/research` and `/themes` when enabled. In this chat `/candidates` opens daily
+research, `/signals` opens company research and `/researchstatus` opens status.
+Public headlines are labeled separately when the roster is absent. The
+historical candidate scorer is unavailable to the private chat agent.
+On the compatibility path with both
 Telegram v2 switches enabled, `/changes`, `/research`, `/candidates`
 and `/researchstatus` read completed changes. `/signals` and `/timeline` read
 company history. Replies to a delivered message use its saved revision.

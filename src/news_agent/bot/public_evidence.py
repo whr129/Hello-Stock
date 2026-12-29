@@ -1,10 +1,10 @@
-"""Explicit owner lookup of public press links. Never an approved research fallback."""
+"""Owner-requested public press links, kept separate from verified research."""
 
 import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from sqlalchemy import or_, text
+from sqlalchemy import and_, or_, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.agent.guardrails import contains_financial_advice_terms
@@ -16,10 +16,42 @@ from news_agent.research.extraction import (
 )
 from news_agent.research.web_search import canonicalize_public_url
 from news_agent.settings import get_settings
-from news_agent.storage.models import Source
+from news_agent.storage.models import Article, Source
 from news_agent.v2.discovery import evidence_query
 from news_agent.v2.models import MarketObservation
 from news_agent.v2.telegram import _plain_text
+
+
+def _publisher(
+    url: str, author: str | None, metadata: dict, excerpt: str | None
+) -> tuple[str, str]:
+    """Use explicit attribution, never a company mentioned in a headline."""
+    host = (urlsplit(url).hostname or "").removeprefix("www.")
+    publisher = metadata.get("publisher")
+    if isinstance(publisher, dict):
+        publisher = publisher.get("name")
+    credited = [author, publisher, metadata.get("provider_source")]
+    fool = any(
+        isinstance(value, str)
+        and re.fullmatch(r"(?:.+,\s*)?(?:the )?motley fool", value.strip(), re.I)
+        for value in credited
+    )
+    fool = fool or bool(
+        re.search(
+            r"(?:originally (?:published|appeared) (?:on|in)|provided by|written by) "
+            r"(?:the )?Motley Fool\b|The Motley Fool has a disclosure policy\b",
+            excerpt or "",
+            re.I,
+        )
+    )
+    if host == "fool.com" or host.endswith(".fool.com") or fool:
+        label = "The Motley Fool"
+        if host != "fool.com" and not host.endswith(".fool.com"):
+            label += f" via {host}"
+        return "fool.com", label
+    if host == "nasdaq.com" or host.endswith(".nasdaq.com"):
+        return "nasdaq.com", f"{host} (original publisher unavailable)"
+    return host, host
 
 
 async def public_evidence(
@@ -43,14 +75,16 @@ async def public_evidence(
     if since is not None:
         if (
             observation_id is not None
-            or query
-            or not timedelta() <= now - since <= timedelta(hours=25)
+            or since.utcoffset() is None
+            or not timedelta() <= now - since <= timedelta(days=7, hours=1)
         ):
-            raise ValueError("Invalid daily press window")
+            raise ValueError("Invalid public press window")
+        base = base.where(MarketObservation.published_at >= since)
+    broad = since is not None and not query
+    if broad:
         settings = get_settings()
         aliases = _alias_map_from_settings(settings)
         keywords = sector_keywords_from_settings(settings)
-        base = base.where(MarketObservation.published_at >= since)
     elif observation_id is not None:
         base = base.where(MarketObservation.id == observation_id)
     else:
@@ -70,14 +104,22 @@ async def public_evidence(
         await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         await session.execute(text("SET LOCAL statement_timeout='10s'"))
         rows = list(
-            await session.scalars(
-                base.order_by(
-                    MarketObservation.published_at.desc(), MarketObservation.id.desc()
-                ).limit(150 if since is not None else 50)
+            await session.execute(
+                base.select_from(MarketObservation)
+                .add_columns(Article.author, Article.provider_metadata)
+                .outerjoin(
+                    Article,
+                    and_(
+                        Article.id == MarketObservation.article_id,
+                        Article.revision == MarketObservation.article_revision,
+                    ),
+                )
+                .order_by(MarketObservation.published_at.desc(), MarketObservation.id.desc())
+                .limit(150 if broad else 50)
             )
         )
-    items, urls, copies, topics = [], set(), set(), set()
-    for row in rows:
+    candidates, urls, copies = [], set(), set()
+    for row, author, metadata in rows:
         raw_url = row.url or ""
         if len(raw_url) > 2048 or re.search(r"[\s\x00-\x1f]", raw_url):
             continue
@@ -107,7 +149,8 @@ async def public_evidence(
         )
         if copy and copy in copies:
             continue
-        if since is not None:
+        matches = set()
+        if broad:
             # Diversify explicit headline lookups without asserting issuer exposure.
             names = {
                 ticker
@@ -116,23 +159,41 @@ async def public_evidence(
                 or re.search(rf"\b{re.escape(ticker)}\b", title)
             }
             matches = names or set(extract_themes(title, keywords))
-            if not matches or matches & topics:
+            if not matches:
                 continue
-            topics.update(matches)
         urls.add(url)
         if copy:
             copies.add(copy)
         published = row.published_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
-        items.append(
-            {
-                "id": str(row.id),
-                "title": title,
-                "source": f"{urlsplit(url).hostname} · {published}\n{url}",
-                "refs": [f"news:{row.id}"],
-                "risk": "",
-                "question": "",
-            }
+        publisher, label = _publisher(url, author, metadata or {}, row.excerpt)
+        candidates.append(
+            (
+                publisher,
+                matches,
+                {
+                    "id": str(row.id),
+                    "title": title,
+                    "source": f"{label} · {published}\n{url}",
+                    "publisher": publisher if publisher != "nasdaq.com" else None,
+                    "refs": [f"news:{row.id}"],
+                    "risk": "",
+                    "question": "",
+                },
+            )
         )
-        if len(items) == 3:
-            break
+    items, publishers, topics, selected = [], set(), set(), set()
+    # First prefer distinct publishers; then fill remaining slots with relevant
+    # articles from repeated publishers, without claiming independent events.
+    for diversify in (True, False):
+        for publisher, matches, item in candidates:
+            if item["id"] in selected or matches & topics:
+                continue
+            if diversify and publisher in publishers:
+                continue
+            items.append(item)
+            selected.add(item["id"])
+            publishers.add(publisher)
+            topics.update(matches)
+            if len(items) == 3:
+                return items
     return items

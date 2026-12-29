@@ -12,13 +12,23 @@ from telegram.ext import ContextTypes
 
 from news_agent.agent.router import skills_response
 from news_agent.bot.access import private_reader
+from news_agent.bot.handlers import split_telegram_message
 from news_agent.bot.public_evidence import public_evidence
-from news_agent.bot.research_replies import remember_report, resolve_reply
+from news_agent.bot.research_replies import (
+    GENERAL_REPLY,
+    ITEM_NUMBER,
+    remember_report,
+    resolve_reply,
+)
 from news_agent.bot.research_status import research_status
 from news_agent.discovery.delivery import PrivateInbox
-from news_agent.discovery.reports import Report, ReportRequest, _render, run_report
+from news_agent.discovery.reports import Report, ReportDateError, ReportRequest, _render, run_report
+from news_agent.research.extraction import _alias_map_from_settings
+from news_agent.research.reporting import format_source_health
 from news_agent.settings import Settings
+from news_agent.storage.repositories import SourceRepository
 from news_agent.v2.client import read_discovery
+from news_agent.v2.pilot_sources import ISSUER_FEEDS
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +59,8 @@ HELP = """Hello Stock · Private research
 /themes — Approved themes
 /theme memory — Investigate one theme
 
-Try “What happened with NVDA?” or /research yesterday.
+Try “NVDA”, “What happened with NVDA?” or /research yesterday.
+Without a verified roster, current company and daily or weekly requests show unverified press.
 Use YYYY-MM-DD for a past date. Reply to a result with “evidence 1” for its exact source.
 
 /changes and /timeline NVDA open the earlier V2 views. /skills lists other commands.
@@ -64,9 +75,6 @@ LABELS = {
 }
 CLARIFY = (
     "Choose one company, theme or period. Try /company NVDA, /theme memory or /research YYYY-MM-DD."
-)
-FOLLOWUP = re.compile(
-    r"\b(?:sources?|articles?|evidence|why|changed|links?|citations?|details?|item)\b|^\d+$", re.I
 )
 
 
@@ -114,15 +122,102 @@ async def _report(data: dict, req: ReportRequest, owner: int) -> Report:
     return result
 
 
+def _research_text(text: str, settings: Settings) -> str:
+    """Pin short company turns before considering an older reply or a model."""
+    phrase = " ".join(text.rstrip("?.!").split())
+    if (
+        text.startswith("/")
+        or len(phrase) > 256
+        or phrase.casefold()
+        in {
+            "hi",
+            "hello",
+            "hey",
+            "ok",
+            "okay",
+            "yes",
+            "no",
+            "thanks",
+            "help",
+            "ai",
+        }
+    ):
+        return text
+    if re.fullmatch(
+        r"(?:(?:show|give) me )?(?:the )?(?:today['’]s |daily )?rank(?:ing)?s?(?: today)?",
+        phrase,
+        re.I,
+    ):
+        return "/research"
+    aliases = _alias_map_from_settings(settings)
+    symbols = set(aliases.values()) | ISSUER_FEEDS.keys()
+    names = re.split(r"\s*(?:,|/|&|\band\b|\bor\b)\s*", phrase, flags=re.I)
+    if len(names) > 1 and all(
+        aliases.get(name.casefold(), name.lstrip("$").upper()) in symbols for name in names
+    ):
+        raise ValueError("Choose one company")
+    match = re.fullmatch(
+        r"(?:(?:what about|how about|what changed (?:with|for)|what happened (?:with|to)|"
+        r"(?:can you )?(?:pull|show me) (?:the )?(?:stored |company )?research for|"
+        r"rank|research(?: company)?) )?(\$?[\w. -]+?)(?: (today|yesterday|\d{4}-\d\d-\d\d))?",
+        phrase,
+        re.I,
+    )
+    if not match:
+        return text
+    name, day = match.groups()
+    ticker = aliases.get(name.casefold(), name.lstrip("$").upper())
+    if ticker in symbols:
+        return f"/company {ticker}" + (f" {day}" if day else "")
+    if (
+        re.fullmatch(r"(?:what|how) about (?:it|this|that|them)", phrase, re.I)
+        or re.fullmatch(r"\$[a-zA-Z]{1,5}|[A-Z]{2,5}", name)
+        or len(symbols.intersection(name.upper().split())) > 1
+    ):
+        raise ValueError("Ambiguous company")
+    return text
+
+
+async def _press(factory, now, *, query="", since=None, observation_id=None, gap=False):
+    if query and (len(query) > 128 or not re.fullmatch(r"\$?[\w .+-]+", query)):
+        return CLARIFY
+    items = await public_evidence(factory, query, now, since=since, observation_id=observation_id)
+    if observation_id is not None and not items:
+        return "The original article is unavailable or superseded. No replacement was used."
+    window = "Last seven days"
+    if since is not None and now - since <= timedelta(hours=25):
+        window = "Today"
+    label = f"{query} · {window}" if query else window
+    reason = "No verified issuer roster at this cutoff. No ranking was produced." if gap else ""
+    if not items:
+        return f"{reason}\n{label} · No matching public headlines available.".strip()
+    req = ReportRequest(
+        skill="public-news",
+        subject=None if observation_id else label[:128],
+        start=since or now - timedelta(days=7),
+        end=now,
+    )
+    return req, Report("complete", "", "", [], items=items, selection_note=reason)
+
+
 async def _prepare(data: dict, owner: int, message, now: datetime):
     text = (message.text or "").strip()
+    factory, settings = data["session_factory"], data["settings"]
+    try:
+        text = _research_text(text, settings)
+    except ValueError:
+        return CLARIFY
     parts = text.split(maxsplit=1)
     command = parts[0].split("@")[0].lower() if parts else ""
-    factory, settings = data["session_factory"], data["settings"]
     if command in {"/start", "/help", "/skills"}:
-        return HELP + ("\n\n" + skills_response() if command == "/skills" else "")
-    if command in {"/status", "/discovery"}:
+        return HELP + (
+            "\n\n" + skills_response(private_research=True) if command == "/skills" else ""
+        )
+    if command in {"/status", "/discovery", "/researchstatus"}:
         return await research_status(factory, settings, discovery=command == "/discovery")
+    if command == "/sourcehealth":
+        async with factory() as session:
+            return format_source_health(await SourceRepository(session).list_all())
     if (
         command == "/evidence_today"
         or text.casefold().rstrip("?") == "show today's market headlines"
@@ -133,12 +228,14 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
         start = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
         if start == now:
             return "The new research day has just started. Try again after the next poll."
-        items = await public_evidence(factory, "", now, since=start)
-        if not items:
-            return "No matching public market headlines found for today."
-        req = ReportRequest(skill="public-news", subject="Today", start=start, end=now)
-        return req, Report("complete", "", "", [], items=items)
-    if command.startswith("/") and command not in {
+        return await _press(factory, now, since=start)
+    if command == "/candidates":
+        if len(parts) > 1:
+            return CLARIFY
+        text = "/research"
+    elif command == "/signals":
+        text = "/company " + (parts[1] if len(parts) > 1 else "")
+    elif command.startswith("/") and command not in {
         "/research",
         "/weekly",
         "/company",
@@ -147,41 +244,75 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
         "/evidence",
     }:
         return None
+
     reply = getattr(message, "reply_to_message", None)
+    prompt = " ".join(text.removeprefix("/").rstrip("?.!").split())
+    if command == "/evidence":
+        prompt = "evidence" + (" " + parts[1] if len(parts) > 1 else "")
+    if command == "/evidence" and len(parts) > 1 and not parts[1].isdigit():
+        return await _press(factory, now, query=parts[1])
+    if command == "/evidence" and not reply and len(parts) == 1:
+        return "Use /evidence NVDA or /evidence memory to search public headlines."
     selected = None
-    if reply and (not command.startswith("/") or command == "/evidence") and FOLLOWUP.search(text):
-        selected = await resolve_reply(
-            factory, owner, reply.message_id, text.removeprefix("/"), now
-        )
+    followup = ITEM_NUMBER.fullmatch(prompt) or GENERAL_REPLY.fullmatch(prompt)
+    if command == "/evidence" or (
+        not command.startswith("/") and followup and (reply or prompt.casefold() != "what changed")
+    ):
+        if not reply:
+            return "Reply to the original result with “evidence 1”, or use /evidence NVDA."
+        selected = await resolve_reply(factory, owner, reply.message_id, prompt, now)
         if isinstance(selected, str):
             return selected
         if selected is None:
-            if not re.search(r"source|article|evidence|why|changed|detail", text, re.I):
-                return "No saved evidence for that message. Reply to the original result."
-            # Existing alerts and V2 reports have their own exact reference resolver.
-            return None if not command.startswith("/") else "Reply to a saved research result."
-    if (command == "/evidence" and selected is None) or isinstance(selected, int):
-        query = parts[1] if len(parts) == 2 else ""
-        if selected is None and not query:
-            return "Use /evidence NVDA or /evidence memory to search public headlines."
-        items = await public_evidence(factory, query, now, observation_id=selected)
-        if not items:
-            if selected is not None:
-                return "The original article is unavailable or superseded. No replacement was used."
-            return "No accessible public headlines matched in the last seven days."
-        req = ReportRequest(skill="public-news", start=now - timedelta(days=7), end=now)
-        return req, Report("complete", "", "", [], items=items)
+            # Old alerts and V2 reports have their own saved reference resolver.
+            if (
+                settings.v2_telegram_enabled
+                and not command.startswith("/")
+                and re.search(r"source|article|evidence|why|changed|detail", text, re.I)
+            ):
+                return None
+            return "No saved evidence for that message. Reply to the original result."
+        if isinstance(selected, int):
+            return await _press(factory, now, observation_id=selected)
     if selected is None:
         graph = data["chat_graph"]
         try:
             selected = await graph.main_agent.select_research(
                 text, now, harness=graph.harness, owner=owner
             )
+        except ReportDateError as exc:
+            return str(exc)
         except ValueError:
             return CLARIFY
         if selected is None:
-            return CLARIFY if command.startswith("/") else None
-    return selected, await _report(data, selected, owner)
+            if command.startswith("/") or re.search(
+                r"\b(?:rankings?|rank|evidence)\b|^(?:what|how) about\b", text, re.I
+            ):
+                return CLARIFY
+            return None
+    if selected.skill == "company-research" and selected.subject:
+        name = selected.subject.lstrip("$")
+        ticker = _alias_map_from_settings(settings).get(name.casefold(), name)
+        if re.fullmatch(r"[a-zA-Z]{1,5}", ticker):
+            selected = selected.model_copy(update={"subject": ticker.upper()})
+    report = await _report(data, selected, owner)
+    if (
+        report.status == "partial"
+        and report.no_roster
+        and len(report.calls) == 1
+        and not report.corrections
+        and not report.items
+        and selected.as_of is None
+        and selected.skill in {"daily-research", "weekly-review", "company-research"}
+    ):
+        if selected.subject:
+            since = None
+            if re.search(r"\s(?:today|\d{4}-\d{2}-\d{2})\??$", text, re.I):
+                local = now.astimezone(ZoneInfo(settings.daily_research_report_timezone))
+                since = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+            return await _press(factory, now, query=selected.subject, since=since, gap=True)
+        return await _press(factory, now, since=selected.start.astimezone(UTC), gap=True)
+    return selected, report
 
 
 def _pages(req: ReportRequest, report: Report):
@@ -197,6 +328,12 @@ def _pages(req: ReportRequest, report: Report):
         heading += "\n" + report.selection_note
     elif report.fallback:
         heading += "\nUsing the original ranking (B)."
+    if req.skill == "public-news" and len(report.items) > 1:
+        publishers = {item.get("publisher") for item in report.items}
+        if len(publishers) == 1 and None not in publishers:
+            heading += "\nOne publisher. No independent confirmation here."
+        else:
+            heading += "\nHeadlines may share a source. Independent confirmation is unverified."
     rows = report.corrections + report.items
     if not rows:
         reason = report.text
@@ -258,7 +395,8 @@ async def handle_research(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if result is None:
         return False
     if isinstance(result, str):
-        await message.reply_text(result, disable_web_page_preview=True)
+        for chunk in split_telegram_message(result):
+            await message.reply_text(chunk, disable_web_page_preview=True)
         return True
     req, report = result
     for text, page in _pages(req, report):
