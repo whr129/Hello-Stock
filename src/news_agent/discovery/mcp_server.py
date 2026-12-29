@@ -1,7 +1,8 @@
-"""Offline application factory. No automatic listener, network session or credential reads."""
+"""Discovery MCP factory and explicit runtime configuration."""
 
 import asyncio
 import json
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -17,6 +18,35 @@ from starlette.routing import Mount
 
 from news_agent.discovery.reads import TOOLS, Query, read
 from news_agent.v2.mcp_server import BearerAuth, Reader
+from news_agent.v2.reads import read_session_factory
+
+
+def configured_database() -> tuple[AsyncEngine, Reader]:
+    """Use only the dedicated reader connection and a persistent operator-supplied pin key."""
+    if os.environ.get("DISCOVERY_MODE") not in {"shadow", "private"}:
+        raise ValueError("Discovery reads require shadow or private mode")
+    cipher = Fernet(os.environ["DISCOVERY_MCP_PIN_KEY"].encode("ascii"))
+    url = os.environ["DISCOVERY_MCP_DATABASE_URL"]
+    if url in {os.environ.get("DATABASE_URL"), os.environ.get("V2_MCP_DATABASE_URL")}:
+        raise ValueError("Discovery requires a separate restricted reader")
+    engine = read_session_factory(url).kw["bind"]
+    return engine, database_reader(engine, cipher)
+
+
+def configured_app(legacy: BearerAuth) -> Starlette:
+    if os.environ.get("DISCOVERY_MODE") != "private":
+        raise ValueError("Discovery endpoint requires private mode")
+    tokens = tuple(
+        os.environ[name]
+        for name in ("DISCOVERY_MCP_TOKEN", "DISCOVERY_MCP_CODEX_TOKEN")
+        if os.environ.get(name)
+    )
+    # Check credentials before creating a database pool.
+    BearerAuth(None, tokens)
+    if set(tokens).intersection(legacy.tokens) or len(set(tokens)) != len(tokens):
+        raise ValueError("distinct credentials required")
+    engine, reader = configured_database()
+    return build_app(reader, tokens, legacy=legacy, engine=engine)
 
 
 def database_reader(engine: AsyncEngine, cipher: Fernet, *, export: bool = False) -> Reader:
@@ -130,7 +160,11 @@ DESCRIPTIONS = {
 
 
 def build_app(
-    reader: Reader, tokens: tuple[str, ...], *, legacy: BearerAuth | None = None
+    reader: Reader,
+    tokens: tuple[str, ...],
+    *,
+    legacy: BearerAuth | None = None,
+    engine: AsyncEngine | None = None,
 ) -> Starlette:
     """Explicit composition only. The existing application serves only V2 by default."""
     if len(set(tokens)) != len(tokens) or (legacy and set(tokens).intersection(legacy.tokens)):
@@ -153,11 +187,15 @@ def build_app(
 
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
-        async with endpoint.router.lifespan_context(endpoint):
-            if legacy:
-                async with legacy.app.router.lifespan_context(legacy.app):
+        try:
+            async with endpoint.router.lifespan_context(endpoint):
+                if legacy:
+                    async with legacy.app.router.lifespan_context(legacy.app):
+                        yield
+                else:
                     yield
-            else:
-                yield
+        finally:
+            if engine is not None:
+                await engine.dispose()
 
     return Starlette(routes=routes, lifespan=lifespan)
