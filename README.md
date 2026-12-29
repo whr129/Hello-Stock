@@ -4,7 +4,7 @@ A private Telegram research assistant backed by PostgreSQL and pgvector. The
 scheduler collects market evidence and freezes dated results. Telegram and a
 VPS-local MCP service read those results. Research is informational.
 
-**[Local handoff](docs/local-handoff.md)** · [December 29 controls](reports/eval/discovery-controls-20261229.md)
+**[Telegram owner guide and chat checks](docs/telegram-upgrade.md)** · [Local handoff](docs/local-handoff.md) · [December 29 controls](reports/eval/discovery-controls-20261229.md)
 · [Issuer capture](docs/discovery-engineering.md#issuer-capture-runtime)
 · [Writer handoff](docs/discovery-migration.md#r3-database-writer-fence)
 
@@ -98,8 +98,9 @@ This command can check links over the network and save their status.
 
 | Area | Commands |
 | --- | --- |
-| V2 research | `/changes`, `/timeline <ticker>`, `/themes` |
-| Compatibility and source health | `/research`, `/candidates`, `/signals <ticker>`, `/researchstatus`, `/sourcehealth` |
+| [Owner research skills](docs/telegram-upgrade.md) | `/status`, `/discovery`, `/evidence <topic>`, `/research`, `/weekly`, `/company <ticker>`, `/themes`, `/theme <name>` |
+| V2 research | `/changes`, `/timeline <ticker>` |
+| Compatibility and source health | `/candidates`, `/signals <ticker>`, `/researchstatus`, `/sourcehealth` |
 | Sources | `/sources`, `/addsource <provider> <target>`, `/sourceconfig <id> <key> <value>`, `/sourcefields <id> <field> <value>`, `/sourcetest <id>`, `/sourcepack [category]`, `/removesource <id>` |
 | Refresh | `/refresh [market_prices\|breaking_resources\|daily_resources\|all]` |
 | Runtime | `/runtime`, `/job <run-id>`, `/refreshreport [run-id]`, `/trace <run-id>`, `/step <run-id> <step-name>`, `/alerts` |

@@ -43,8 +43,9 @@ and a controlled cutover. Private candidates and aggregate copy counts are the
 only intended new production outputs. The [automatic approval path](discovery-data-design.md#prepared-automatic-approval)
 is prepared for later activation. No paid discovery or new sends are enabled.
 
-The [Telegram upgrade plan](telegram-upgrade.md) retains the pending roadmap
-and defines owner chat checks. It does not change the live command set.
+The [Telegram owner guide](telegram-upgrade.md) covers the single-agent skills,
+private MCP reader, chat checks and pending roadmap. The MCP reader process
+uses private mode independently of the scheduler writer.
 
 ## Remaining work
 

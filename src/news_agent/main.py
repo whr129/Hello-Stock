@@ -7,6 +7,7 @@ from telegram.ext import Application
 
 from news_agent.app.supervisor import build_supervisor_graph
 from news_agent.bot.handlers import register_handlers
+from news_agent.bot.research_chat import install_menu
 from news_agent.logging import configure_logging
 from news_agent.settings import get_settings
 from news_agent.storage.database import create_session_factory
@@ -32,6 +33,7 @@ async def run_bot() -> None:
 
     logger.info("starting news agent bot")
     await application.initialize()
+    await install_menu(application.bot, settings)
     await application.start()
     await application.updater.start_polling()
     stop = asyncio.Event()

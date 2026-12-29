@@ -26,6 +26,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if contains_secret_field(update.message.text or ""):
         await update.message.reply_text("Configure credentials in the server environment.")
         return
+    if update.effective_user.id == getattr(settings, "telegram_owner_user_id", 0):
+        from news_agent.bot.research_chat import handle_research
+
+        if await handle_research(update, context):
+            return
     if await handle_v2(update, context):
         return
     if update.effective_user.id != getattr(settings, "telegram_owner_user_id", 0):
