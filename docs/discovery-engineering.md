@@ -198,7 +198,7 @@ from application results. No production change is authorized by a fixture.
 Migration `0019_discovery_capture` adds source bindings, observation receipts and
 a read barrier. No feeds are enrolled at upgrade. There is no second HTTP loop.
 
-1. Review the issuer roster and use rights outside the application. In a
+1. Review [issuer identities and use rights](issuer-readiness.md). In a
    maintenance window, leave `DISCOVERY_CAPTURE_ROSTER` empty and set
    `DISCOVERY_MODE=capture`. Feed reviewed JSON to
    `python -m news_agent.discovery.runtime --enroll` over stdin. The
@@ -206,6 +206,9 @@ a read barrier. No feeds are enrolled at upgrade. There is no second HTTP loop.
    product and one [dated roster](../src/news_agent/discovery/coverage.py).
    For each primary policy, `source` must equal the existing fixed feed URL.
    Verify the publisher, issuer, article path, quote limit and permission dates.
+   Record the explicitly reviewed corporate parent, using the issuer itself
+   only when that independence is established. Retain a real `rights_ref` for
+   each permitted use. Public accessibility and fixture rights are insufficient.
    A missing feed, unverified issuer or mismatched identity aborts enrollment.
 2. Enable `CHANGE_CAPTURE_ENABLED` and `ISSUER_FEEDS_ENABLED` and pin
    `DISCOVERY_CAPTURE_ROSTER` to the enrolled version. The scheduler reads
@@ -225,6 +228,49 @@ a read barrier. No feeds are enrolled at upgrade. There is no second HTTP loop.
    version before resuming. A new roster cannot restore a suspended theme.
    To pause, clear the roster pin and restart the scheduler. Preserve receipts.
 
-The first adapter handles only the nine fixed issuer feeds. This is insufficient
-for the 12–20 issuer optical trial. Permission review, independent inventories,
-model transport, trial authorization and delivery remain separate gates.
+The first adapter covers only the nine fixed issuer feeds. The planned
+12–20 issuer optical trial needs additional reviewed sources.
+
+### Independent coverage
+
+Use a separate publisher release archive or revision ledger. Never generate
+the expected list from the collector under test. A poll or an archive without
+correction history cannot certify an interval. The operator must independently
+establish completeness, including a quiet interval, and retain the underlying
+review. This release verifies supplied inventories. It does not crawl archives.
+
+With the capture roster pinned, pass one reviewed [inventory](../src/news_agent/discovery/inventory.py)
+per source to `python -m news_agent.discovery.inventory --reconcile` on stdin.
+
+| Field | Required evidence |
+| --- | --- |
+| `roster`, `source` | Active version and exact primary feed URL |
+| `archive_url`, `review_ref`, `independent_complete` | Separate HTTPS publisher path, durable non-secret review ID and explicit completeness confirmation |
+| `start`, `end`, `reviewed_at` | Aware timestamps, at most 31 days. Include arrivals observed from start up to the exclusive end. Review after the end, never before enrollment. |
+| `editions` | Up to 500 records. Each carries the canonical release URL as `provider_key`, revision number and `writer.fingerprint(body, commitment, product, origin)` computed from the independently reviewed edition. |
+
+A mismatch records a gap and exits 2. Missing, changed, unexpected, pending
+or unresolved editions block the interval. Reconcile all affected revisions
+before retrying. A later failure supersedes earlier success. Certification is
+known only at commit time and cannot change previous read pins. Start with
+the registration boundary, then maintain continuous coverage. Include late
+arrivals and every reopened interval. An incomplete first calendar day will
+stay incomplete. The first eligible daily window starts at the next local midnight.
+
+### Private Decisions worker
+
+Leave `DISCOVERY_APPROVAL_LAUNCH_JSON` **empty** until separate cost authorization,
+provider validation, calibration, model-use rights and the
+[writer cutover](discovery-migration.md#r3-database-writer-fence) are complete.
+Only the scheduler in private mode with the exact roster and epoch can opt in.
+Its [launch contract](../src/news_agent/discovery/automatic_approval.py) requires
+`approved`, `database`, `roster`, `monthly_usd` (at most 5), and reviewed
+`pricing` with model, policy ID, review and expiry dates, input, output and
+cache-write prices per million tokens. Keep credentials outside this JSON.
+
+Every five minutes the worker considers the enrolled product. It rechecks
+coverage, disjoint support, model permissions, owner state and writer epoch
+before reservation and publication. The fixed Decisions transport never
+follows redirects or retries. Unknown charges block further work. A successful
+decision writes a private theme revision without sending a message. Clear
+the launch setting and drain the worker before pausing or changing enrollment.

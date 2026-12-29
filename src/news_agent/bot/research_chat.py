@@ -4,6 +4,7 @@ import logging
 import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from telegram import Bot, BotCommandScopeChat, Update
 from telegram.error import TelegramError
@@ -26,6 +27,7 @@ MENU = {
     "status": "Feed health, collection times and discovery budget",
     "discovery": "Private leads and latest deduplication counts",
     "evidence": "Find public press links by company or topic",
+    "evidence_today": "Today's public market headlines with links",
     "research": "Daily research or a named company",
     "weekly": "Weekly research review",
     "company": "Company milestones and supporting events",
@@ -39,6 +41,7 @@ HELP = """Hello Stock · Private research
 /status — Check collection and coverage
 /discovery — Inspect private leads and copies
 /evidence NVDA — Search seven days of public headlines
+/evidence_today — Today's public market headlines, unverified
 
 /research — What changed today?
 /weekly — What changed this week?
@@ -108,6 +111,21 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
         return HELP + ("\n\n" + skills_response() if command == "/skills" else "")
     if command in {"/status", "/discovery"}:
         return await research_status(factory, settings, discovery=command == "/discovery")
+    if (
+        command == "/evidence_today"
+        or text.casefold().rstrip("?") == "show today's market headlines"
+    ):
+        if command == "/evidence_today" and len(parts) > 1:
+            return "Use /evidence_today on its own or /evidence NVDA for a company."
+        local = now.astimezone(ZoneInfo(settings.daily_research_report_timezone))
+        start = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+        if start == now:
+            return "The new research day has just started. Try again after the next poll."
+        items = await public_evidence(factory, "", now, since=start)
+        if not items:
+            return "No matching public market headlines found for today."
+        req = ReportRequest(skill="public-news", subject="Today", start=start, end=now)
+        return req, Report("complete", "", "", [], items=items)
     if command.startswith("/") and command not in {
         "/research",
         "/weekly",
@@ -161,6 +179,8 @@ def _pages(req: ReportRequest, report: Report):
         label += " · " + " ".join(req.subject.split())[:80]
     stamp = (req.as_of or req.end).astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
     heading = f"{label}\nAs of {stamp}"
+    if report.ranking_note:
+        heading += "\n" + report.ranking_note
     rows = report.corrections + report.items
     if not rows:
         reason = report.text
@@ -168,7 +188,10 @@ def _pages(req: ReportRequest, report: Report):
             reason = "Verified issuer coverage is incomplete. No ranking was produced."
             if report.no_roster:
                 reason = "No verified issuer roster at this cutoff. No ranking was produced."
-            reason += "\nTry /discovery for private leads or /evidence NVDA for public articles."
+            if req.skill == "daily-research" and req.as_of is None:
+                reason += "\nTap /evidence_today for today’s unverified market headlines and links."
+            else:
+                reason += "\nTry /discovery for leads or /evidence NVDA for public articles."
         elif report.status == "unavailable":
             reason = "The requested evidence is unavailable. No other source was substituted."
         elif report.status == "complete":

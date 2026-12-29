@@ -22,6 +22,7 @@ def bot(monkeypatch):
         _env_file=None,
         telegram_owner_user_id=7,
         telegram_research_token="a" * 40,
+        daily_research_report_timezone="America/Toronto",
         openai_api_key="",
         v2_telegram_enabled=True,
     )
@@ -104,6 +105,8 @@ async def test_five_skills_share_pins_and_save_only_after_send(bot, monkeypatch)
 
 async def test_no_implicit_fallback_or_second_send(bot, monkeypatch):
     data, send = bot
+    cutoff = datetime(2026, 12, 29, 15, 45, tzinfo=UTC)
+    monkeypatch.setattr(chat, "datetime", SimpleNamespace(now=lambda tz: cutoff))
     public = AsyncMock()
     monkeypatch.setattr(chat, "public_evidence", public)
     chat.read_discovery.side_effect = None
@@ -111,12 +114,36 @@ async def test_no_implicit_fallback_or_second_send(bot, monkeypatch):
         "status": "partial",
         "gaps": ["no_roster", "incomplete_coverage"],
     }
-    assert "No verified issuer roster" in await send("/research")
+    assert await send("What changed today?") == (
+        "Daily research\nAs of 2026-12-29 15:45 UTC\n"
+        "No verified issuer roster at this cutoff. No ranking was produced.\n"
+        "Tap /evidence_today for today’s unverified market headlines and links."
+    )
+    assert chat.read_discovery.await_args.args[1] == "get_changes"
+    assert chat.read_discovery.await_args.args[2]["start"] == "2026-12-29T05:00:00+00:00"
     chat.read_discovery.return_value = {"status": "denied"}
     chat.remember_report.side_effect = RuntimeError("private")
     assert "denied" in await send("/weekly")
     assert chat.read_discovery.await_count == 2 and chat.remember_report.await_count == 2
     public.assert_not_called()
+    data["chat_graph"].ainvoke.assert_not_called()
+
+
+async def test_daily_public_press_is_explicit_owner_only_and_uses_local_midnight(bot, monkeypatch):
+    data, send = bot
+    now = datetime(2026, 12, 29, 15, 45, tzinfo=UTC)
+    monkeypatch.setattr(chat, "datetime", SimpleNamespace(now=lambda tz: now))
+    lookup = AsyncMock(return_value=[dict(card(1), id="1", refs=["news:1"])])
+    monkeypatch.setattr(chat, "public_evidence", lookup)
+    assert not await send("/evidence_today", user=8)
+    assert not await send("/evidence_today", kind="group")
+    lookup.assert_not_called()
+    for prompt in ("/evidence_today", "Show today's market headlines"):
+        body = await send(prompt)
+        assert "unverified headlines" in body and "Order 1" in body
+        assert lookup.await_args.kwargs["since"] == now.replace(hour=5, minute=0)
+        assert chat.remember_report.await_args.args[3].skill == "public-news"
+    chat.read_discovery.assert_not_called()
     data["chat_graph"].ainvoke.assert_not_called()
 
 

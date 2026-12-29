@@ -5,11 +5,12 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
-from news_agent.discovery import provider
+from news_agent.discovery import automatic_approval, provider
 from news_agent.discovery.budget import ProviderBudget
-from news_agent.discovery.proposal_contracts import GENERATOR, generation_request
+from news_agent.discovery.proposal_contracts import GENERATOR, approval_request, generation_request
 from news_agent.discovery.provider import Pricing, call_provider
 
 NOW = datetime(2026, 12, 29, tzinfo=UTC)
@@ -49,6 +50,33 @@ class Sessions:
             yield self
         finally:
             self.active = False
+
+
+@pytest.mark.parametrize("status", [200, 307, 429])
+async def test_decisions_transport_is_fixed_and_never_follows_or_retries(monkeypatch, status):
+    client = httpx.AsyncClient
+    calls = []
+    packet = approval_request({"product": "optical"})
+
+    def transport(request):
+        calls.append(request.url)
+        assert request.method == "POST" and json.loads(request.content) == packet.body
+        assert request.headers["Authorization"] == "Bearer fictional"
+        return httpx.Response(
+            status, headers={"Location": "https://untrusted.invalid"}, content=b"{}"
+        )
+
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(transport), **kw)
+    )
+    if status == 200:
+        assert await automatic_approval._decide("fictional", packet) == b"{}"
+    else:
+        with pytest.raises(httpx.HTTPStatusError):
+            await automatic_approval._decide("fictional", packet)
+    assert calls == ["https://api.openai.com/v1/decisions"]
+    with pytest.raises(ValueError):
+        await automatic_approval._decide("fictional", REQUEST)
 
 
 @pytest.mark.parametrize("result", ["reserved", "duplicate", "unreconciled", "disabled"])

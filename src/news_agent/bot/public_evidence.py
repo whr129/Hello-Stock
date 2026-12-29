@@ -9,7 +9,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.agent.guardrails import contains_financial_advice_terms
 from news_agent.ingestion.dedupe import exact_content_key
-from news_agent.research.extraction import _alias_map_from_settings
+from news_agent.research.extraction import (
+    _alias_map_from_settings,
+    extract_themes,
+    sector_keywords_from_settings,
+)
 from news_agent.research.web_search import canonicalize_public_url
 from news_agent.settings import get_settings
 from news_agent.storage.models import Source
@@ -19,7 +23,12 @@ from news_agent.v2.telegram import _plain_text
 
 
 async def public_evidence(
-    factory: async_sessionmaker, query: str, now: datetime, *, observation_id: int | None = None
+    factory: async_sessionmaker,
+    query: str,
+    now: datetime,
+    *,
+    observation_id: int | None = None,
+    since: datetime | None = None,
 ) -> list[dict]:
     if now.utcoffset() is None:
         raise ValueError("Evidence lookup requires an aware cutoff")
@@ -31,7 +40,18 @@ async def public_evidence(
         MarketObservation.metadata_json["partial_history"].as_boolean().is_(False),
         MarketObservation.metadata_json["publication_time_recovered"].as_boolean().is_not(True),
     )
-    if observation_id is not None:
+    if since is not None:
+        if (
+            observation_id is not None
+            or query
+            or not timedelta() <= now - since <= timedelta(hours=25)
+        ):
+            raise ValueError("Invalid daily press window")
+        settings = get_settings()
+        aliases = _alias_map_from_settings(settings)
+        keywords = sector_keywords_from_settings(settings)
+        base = base.where(MarketObservation.published_at >= since)
+    elif observation_id is not None:
         base = base.where(MarketObservation.id == observation_id)
     else:
         query = " ".join(query.split()).strip("$")
@@ -53,10 +73,10 @@ async def public_evidence(
             await session.scalars(
                 base.order_by(
                     MarketObservation.published_at.desc(), MarketObservation.id.desc()
-                ).limit(50)
+                ).limit(150 if since is not None else 50)
             )
         )
-    items, urls, copies = [], set(), set()
+    items, urls, copies, topics = [], set(), set(), set()
     for row in rows:
         raw_url = row.url or ""
         if len(raw_url) > 2048 or re.search(r"[\s\x00-\x1f]", raw_url):
@@ -87,6 +107,18 @@ async def public_evidence(
         )
         if copy and copy in copies:
             continue
+        if since is not None:
+            # Diversify explicit headline lookups without asserting issuer exposure.
+            names = {
+                ticker
+                for name, ticker in aliases.items()
+                if re.search(rf"\b{re.escape(name)}\b", title, re.I)
+                or re.search(rf"\b{re.escape(ticker)}\b", title)
+            }
+            matches = names or set(extract_themes(title, keywords))
+            if not matches or matches & topics:
+                continue
+            topics.update(matches)
         urls.add(url)
         if copy:
             copies.add(copy)

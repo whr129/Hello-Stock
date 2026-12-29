@@ -108,33 +108,45 @@ def _coverage(
             WHERE roster_generation<=:g AND effective<=:at AND registered_at<=:at
             ORDER BY roster_generation DESC LIMIT 1
         ), periods AS (
-            SELECT issuer,status,industry,policy,source_start,permitted,complete,
-                CASE WHEN generation<=:g AND end_at<=:at
+            SELECT issuer,status,industry,policy,source_start,permitted,complete,generation,
+                CASE WHEN generation<=:g AND covered_known_at<=:at AND end_at<=:at
                      AND end_at>greatest(effective,registered_at,source_start)
                      THEN tstzrange(greatest(start_at,effective,registered_at,source_start),end_at)
                 END AS span
             FROM discovery_read_coverage JOIN roster_at USING (roster)
+        ), reviewed AS (
+            SELECT *, range_agg(span) FILTER (WHERE permitted AND complete) OVER (
+                PARTITION BY policy ORDER BY generation DESC
+                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+            ) AS later
+            FROM periods
         ), covered AS (
             SELECT issuer,status,industry,source_start,
                 range_agg(span) FILTER (WHERE permitted AND complete) AS intervals,
-                range_agg(span) FILTER (WHERE NOT complete) AS gaps,
+                range_agg(tstzmultirange(span) - coalesce(later, '{}'::tstzmultirange))
+                    FILTER (WHERE NOT complete AND span IS NOT NULL) AS gaps,
                 bool_or(permitted) AS permitted
-            FROM periods GROUP BY issuer,status,industry,policy,source_start
+            FROM reviewed GROUP BY issuer,status,industry,policy,source_start
+        ), clipped AS (
+            SELECT *, intervals * tstzmultirange(tstzrange(:start,:end)) AS observed
+            FROM covered
         ), by_source AS (
             SELECT issuer,status,industry,source_start<:end AS expected,source_start<:at AS active,
                 intervals && tstzrange(:start,:end) AS polled,
                 intervals @> tstzrange(:start,:end) AS covered_period,
-                NOT coalesce(permitted,false) OR
-                (gaps && tstzrange(:start,:end) AND NOT coalesce(
-                    intervals @> (gaps * tstzmultirange(tstzrange(:start,:end))),false
-                )) AS unavailable,
-                intervals @> tstzrange(:prior,:at) AS comparable,
-                intervals @> tstzrange(:quarter,:at) AS quarter
-            FROM covered
+                CASE WHEN lower(observed)=:start AND observed @> range_merge(observed)
+                     THEN upper(observed) ELSE :start END AS covered_until,
+                NOT coalesce(permitted,false) OR gaps && tstzrange(:start,:end) AS unavailable,
+                intervals @> tstzrange(:prior,:at)
+                    AND NOT coalesce(gaps && tstzrange(:prior,:at),false) AS comparable,
+                intervals @> tstzrange(:quarter,:at)
+                    AND NOT coalesce(gaps && tstzrange(:quarter,:at),false) AS quarter
+            FROM clipped
         )
         SELECT issuer,status,industry,
                bool_and(coalesce(polled,false)) FILTER (WHERE expected) AS polled,
                bool_and(coalesce(covered_period,false)) FILTER (WHERE expected) AS covered_period,
+               min(covered_until) FILTER (WHERE expected) AS covered_until,
                bool_or(coalesce(unavailable,false)) FILTER (WHERE expected) AS unavailable,
                bool_and(coalesce(comparable,false)) FILTER (WHERE active) AS comparable,
                bool_and(coalesce(quarter,false)) FILTER (WHERE active) AS quarter
@@ -154,7 +166,7 @@ def _coverage(
     industries = defaultdict(dict)
     for r in verified:
         industries[r.industry][r.issuer] = bool(r.covered_period and not r.unavailable)
-    return {
+    coverage = {
         "screened": len(records),
         "verified": len(verified),
         "checked": len(checked),
@@ -162,7 +174,13 @@ def _coverage(
         "outages": sum(bool(r.unavailable) for r in verified),
         "comparable_14d": sum(bool(r.comparable) for r in checked),
         "continuous_90d": sum(bool(r.quarter) for r in checked),
-    }, industries
+    }
+    # Only a trailing poll lag qualifies. Missing starts, holes and outages block the hint.
+    if verified and len(checked) == len(verified):
+        through = min(r.covered_until for r in checked)
+        if start < through < end:
+            coverage["covered_through"] = through.astimezone(UTC).isoformat()
+    return coverage, industries
 
 
 def _facts(

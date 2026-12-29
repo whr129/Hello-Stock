@@ -184,6 +184,7 @@ class Report:
     fallback: str | None = None
     omission: str | None = None
     no_roster: bool = False
+    ranking_note: str = ""
 
 
 class _Gap(Exception):
@@ -198,6 +199,14 @@ class _Session:
         self.pin: str | None = None
         self.coverage: str | None = None
         self.no_roster = False
+        self.live_daily = (
+            request.skill == "daily-research"
+            and request.trigger == "requested"
+            and request.as_of is None
+            and request.baseline is None
+            and request.start.date() == request.end.date()
+        )
+        self.ranking_note = ""
         self.calls: list[Row] = []
         self.usage = 0
         start = (
@@ -292,13 +301,33 @@ class _Session:
             yield data
             partial |= data.get("status") == "partial"
             cursor = data.get("next_cursor")
-            # Only get_changes can return partial pages from call(). Keep
-            # authorized corrections through the pinned cursor, then stop
-            # before considering routine items or advancing any baseline.
+            # Preserve corrections through the original cutoff, even during polling lag.
             if partial and (not cursor or data.get("corrections_complete") is not False):
+                if not cursor and self.live_daily and data.get("corrections_complete") is True:
+                    self._limit_ranking(data.get("coverage") or {})
+                    break
                 raise _Gap("partial")
             if not cursor:
                 break
+
+    def _limit_ranking(self, coverage: Row) -> None:
+        # MCP rechecks the entire shorter period on the same pin before returning any rank.
+        try:
+            through = datetime.fromisoformat(coverage["covered_through"])
+            end = datetime.fromisoformat(self.period["end"])
+            if (
+                coverage["checked"] == coverage["verified"] > 0
+                and coverage["outages"] == 0
+                and datetime.fromisoformat(self.period["start"]) < through < end
+                and end - through <= timedelta(minutes=15)
+            ):
+                through = through.astimezone(UTC)
+                self.period["end"] = through.isoformat()
+                self.ranking_note = f"Ranking through {through:%H:%M UTC}. Later coverage pending."
+                return
+        except (KeyError, TypeError, ValueError, OverflowError):
+            pass
+        raise _Gap("partial")
 
 
 def _card(item: Row, *, brief: bool = False, citation: bool = False) -> Row:
@@ -572,6 +601,8 @@ async def run_report(
     context = ""
     if brief:
         context = "As of " + session.period["as_of"].replace("+00:00", "Z")
+        if session.ranking_note:
+            context += " · " + session.ranking_note
         if session.coverage:
             context += " · " + session.coverage
     text = _render(items, corrections, "complete", first, context)
@@ -588,4 +619,5 @@ async def run_report(
         policy="C" if brief and recorded_c is not None and not fallback else "B",
         fallback=fallback,
         omission=next((row["id"] for row in candidates if row not in items), None),
+        ranking_note=session.ranking_note,
     )

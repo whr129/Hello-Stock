@@ -127,6 +127,16 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
                             ),
                             name="discovery-capture",
                         )
+                        if settings.discovery_approval_launch_json:
+                            from news_agent.discovery.automatic_approval import approval_cycle
+
+                            tasks.create_task(
+                                _market_periodic(
+                                    "discovery_approval", lambda: approval_cycle(factory, settings),
+                                    300, trace, stop,
+                                ),
+                                name="discovery-approval",
+                            )
             if settings.change_capture_enabled and settings.theme_discovery_mode != "off":
                 tasks.create_task(
                     _market_periodic(

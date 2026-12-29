@@ -148,8 +148,7 @@ def _group(conn: Connection, product: str, at: datetime) -> _Group | str:
     support = set(packet.proposal.supporting)
     if support != {r.event_id for r in rows}:
         return "incomplete_census"
-    # replay_vote links exactly the independent witnesses to the theme.
-    # A fourth citation would otherwise escape later withdrawal checks.
+    # Every voted citation must remain linked for withdrawal checks.
     if support != set(packet.eligibility.event_ids):
         return "untracked_support"
     latest = _latest(conn, name)

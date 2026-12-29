@@ -341,7 +341,23 @@ only while the owner is legacy. After switching, set `DISCOVERY_WRITER_EPOCH`
 to the returned epoch on the shadow or private worker. Every source transaction
 must acquire the lease before processing any arrival. An outdated worker records
 a failure without advancing receipts. A reader alone needs no writer epoch.
-Paid derivation and proactive sending remain disconnected.
+The [approval worker](discovery-engineering.md#private-decisions-worker) requires
+separate authorization and launch configuration. Proactive sending remains disconnected.
+
+## Inventory coverage migration
+
+`0021_inventory_coverage` appends the certification time to the restricted
+coverage view and checks current feed identity. The upgrade preserves SELECT
+grants. It creates no enrollment, grants, spending or coverage records.
+Require the [VPS backup and isolated restore](ci-cd.md) before promotion.
+
+The release controller rejects a saved 0020 bundle on 0021. If application
+recovery is necessary after upgrade, keep capture and approval off and publish
+a corrective build retaining migration 0021 with the last compatible application.
+Use the regular CI and promotion workflow against 0021. The PR #78 reader
+and Telegram regressions were rehearsed against 0021. Do not alter the saved
+schema marker. A database recovery requires an isolated restore, reconciliation
+of subsequent writes and confirmation of reader grants before resuming.
 
 Recovery must also stop and drain discovery, switch to `paused`, and verify the
 legacy withdrawal and veto behavior before explicitly restoring `legacy`.

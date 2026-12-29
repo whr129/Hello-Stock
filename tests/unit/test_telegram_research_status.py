@@ -28,6 +28,7 @@ async def test_status_only_renders_safe_aggregate_fields(monkeypatch, discovery)
         AsyncMock(
             return_value={
                 "sources": 15,
+                "verified": 0,
                 "used": Decimal("0.01"),
                 "unsettled": 1,
                 "leads": [],
@@ -69,4 +70,5 @@ async def test_status_only_renders_safe_aggregate_fields(monkeypatch, discovery)
         status.health_report.assert_not_awaited()
     else:
         assert "8/9 fresh" in result and "2 current errors" in result
+        assert "Verified issuers with current access · 0" in result
         status.health_report.assert_awaited_once()

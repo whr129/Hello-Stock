@@ -50,6 +50,18 @@ async def _discovery_state(factory: async_sessionmaker, now: datetime) -> dict:
                 Source.config["discovery_enabled"].as_boolean().is_(True),
             )
         )
+        verified = await session.scalar(
+            text("""
+                WITH current_roster AS (
+                    SELECT roster FROM discovery_read_coverage
+                    WHERE registered_at <= :at AND effective <= :at
+                    ORDER BY roster_generation DESC LIMIT 1
+                )
+                SELECT count(DISTINCT issuer) FROM discovery_read_coverage
+                JOIN current_roster USING (roster) WHERE status='verified' AND permitted
+            """),
+            {"at": now},
+        )
         used, unsettled = (
             await session.execute(
                 select(
@@ -118,6 +130,7 @@ async def _discovery_state(factory: async_sessionmaker, now: datetime) -> dict:
                 break
         return {
             "sources": sources,
+            "verified": verified,
             "used": used,
             "unsettled": unsettled,
             "leads": labels,
@@ -161,6 +174,7 @@ async def research_status(
                 f"Public sources · {collection['active_sources']} enabled, "
                 f"{collection['current_errors']} current errors",
                 f"Issuer feeds · {issuers.get('fresh', 0)}/{issuers.get('approved', 0)} fresh",
+                f"Verified issuers with current access · {state['verified']}",
                 f"Scheduler · {scheduler['failed_workflows']} failed, "
                 f"{scheduler['partial_workflows']} partial, "
                 f"{scheduler['running_over_15_minutes']} overdue",
@@ -191,8 +205,13 @@ async def research_status(
         [
             f"Discovery spend · ${state['used']:.4f} this UTC month, $5 ceiling, "
             f"{state['unsettled']} unsettled calls",
-            "Automatic approval activation pending. New discovery notifications pending.",
-            "Use /research, /weekly, /research MU or reply to a report for evidence.",
+            (
+                "Automatic approval configured. "
+                if settings.discovery_approval_launch_json
+                else "Automatic approval activation pending. "
+            )
+            + "New discovery notifications pending.",
+            "Use /research for verified cases or /evidence_today for public headlines.",
         ]
     )
     return "\n".join(lines)
