@@ -255,3 +255,69 @@ def test_alert_issuer_coverage_uses_verified_owner_without_evaluation_roster(tic
     article.source_verified = True
     feed_source.enabled = False
     assert not alert_article_eligibility(feed_source, article, NOW).eligible
+
+
+def test_inline_releases_are_not_truncated_by_page_budget(monkeypatch):
+    rows = [entry() | {"link": URL + str(i)} for i in range(201)]
+    monkeypatch.setattr("news_agent.v2.issuer_feeds._fetch", lambda *args: b"feed")
+    monkeypatch.setattr("news_agent.v2.issuer_feeds.feedparser.parse", lambda _: SimpleNamespace(
+        bozo=False, version="rss20", entries=rows,
+    ))
+    batch = fetch_releases("AMD", limit=3, now=NOW)
+    assert len(batch["items"]) == batch["entries_examined"] == 200
+    assert batch["sampled_pages"] == 0
+    assert batch["unexamined_entries"] == 1
+
+
+def test_page_catchup_prioritizes_unseen_and_rotates_correction_checks(monkeypatch):
+    rows = [entry() | {"link": URL + str(i), "summary": ""} for i in range(5)]
+    urls = [row["link"] for row in rows]
+    requests = []
+
+    def fetch(client, url, size):
+        requests.append(url)
+        return (b'<article class="full-news-article"><p>'
+                b'Correction: quarterly revenue decreased by ten percent.</p></article>')
+
+    monkeypatch.setattr("news_agent.v2.issuer_feeds._fetch", fetch)
+    monkeypatch.setattr("news_agent.v2.issuer_feeds.feedparser.parse", lambda _: SimpleNamespace(
+        bozo=False, version="rss20", entries=rows,
+    ))
+    first = fetch_releases("AMD", limit=2, now=NOW, known_urls=set(urls[:3]))
+    assert [item["url"] for item in first["items"]] == [urls[3], urls[0]]
+    assert first["last_page_url"] == urls[0]
+    second = fetch_releases("AMD", limit=2, now=NOW, known_urls=set(urls),
+                            page_after=first["last_page_url"])
+    third = fetch_releases("AMD", limit=2, now=NOW, known_urls=set(urls),
+                           page_after=second["last_page_url"])
+    assert [item["url"] for item in second["items"]] == urls[1:3]
+    assert [item["url"] for item in third["items"]] == urls[3:]
+    assert all(item["text"].startswith("Correction:") for item in third["items"])
+    assert all(batch["skipped"] == {"page_limit": 3} for batch in (first, second, third))
+    assert len(requests) == 9  # Three feeds and six pages; no extra HTTP budget.
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+def test_failed_unseen_pages_do_not_starve_other_pages(monkeypatch, limit):
+    rows = [entry() | {"link": URL + str(i), "summary": ""} for i in range(4)]
+    urls = [row["link"] for row in rows]
+    requested = []
+
+    def fetch(client, url, size):
+        if url == ISSUER_FEEDS["AMD"][0]:
+            return b"feed"
+        requested.append(url)
+        raise OSError("Temporary page failure")
+
+    monkeypatch.setattr("news_agent.v2.issuer_feeds._fetch", fetch)
+    monkeypatch.setattr("news_agent.v2.issuer_feeds.feedparser.parse", lambda _: SimpleNamespace(
+        bozo=False, version="rss20", entries=rows,
+    ))
+    page_after = unseen_after = None
+    for _ in range(4):
+        batch = fetch_releases("AMD", limit=limit, now=NOW, known_urls=set(urls[:2]),
+                               page_after=page_after, unseen_after=unseen_after)
+        page_after = batch["last_page_url"] or page_after
+        unseen_after = batch["last_unseen_url"] or unseen_after
+    assert set(requested) == set(urls)
+    assert len(requested) == 4 * limit

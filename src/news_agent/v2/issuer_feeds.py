@@ -89,7 +89,11 @@ def release_entry(ticker: str, entry: dict, now: datetime) -> dict | None:
     return {"url": link, "title": title, "text": body, "published_at": published}
 
 
-def fetch_releases(ticker: str, *, limit: int, now: datetime) -> dict:
+def fetch_releases(
+    ticker: str, *, limit: int, now: datetime,
+    known_urls: set[str] | None = None, page_after: str | None = None,
+    unseen_after: str | None = None,
+) -> dict:
     """Fetch bounded public text without following redirects or untrusted feed targets."""
     started = perf_counter()
     client = build_opener(_NoRedirect)
@@ -100,6 +104,7 @@ def fetch_releases(ticker: str, *, limit: int, now: datetime) -> dict:
     sampled_pages = 0
     page_error = retry_at = None
     skipped: Counter[str] = Counter()
+    candidates = []
     for entry in data.entries[:200]:
         item = release_entry(ticker, entry, now)
         if item is None:
@@ -109,11 +114,38 @@ def fetch_releases(ticker: str, *, limit: int, now: datetime) -> dict:
             skipped["duplicate"] += 1
             continue
         seen.add(item["url"])
+        candidates.append(item)
+    # Prioritize unseen pages, but reserve a recheck slot so a permanently broken
+    # new page cannot starve corrections on previously captured URLs.
+    inline = [item for item in candidates if len(item["text"]) >= 30]
+    pages = [item for item in candidates if len(item["text"]) < 30]
+    known = known_urls or set()
+    unseen = [item for item in pages if item["url"] not in known]
+    rechecks = [item for item in pages if item["url"] in known]
+    for queue, cursor in ((unseen, unseen_after), (rechecks, page_after)):
+        after = next((i + 1 for i, item in enumerate(queue) if item["url"] == cursor), 0)
+        queue[:] = queue[after:] + queue[:after]
+    new_slots = max(0, limit - 1)
+    if limit == 1:
+        # A single slot rotates the full queue so neither class can starve.
+        after = next((i + 1 for i, item in enumerate(pages)
+                      if item["url"] == page_after), 0)
+        pages = pages[after:] + pages[:after]
+    else:
+        pages = unseen[:new_slots] + rechecks[:1] + unseen[new_slots:] + rechecks[1:]
+    candidates = inline + pages
+    blocked = False
+    last_page_url = last_unseen_url = None
+    for item in candidates:
         if len(item["text"]) < 30 and ticker in PRESS_ROOMS:
-            if sampled_pages >= limit:
+            if sampled_pages >= limit or blocked:
                 skipped["page_limit"] += 1
                 continue
             sampled_pages += 1
+            if limit == 1 or item["url"] in known:
+                last_page_url = item["url"]
+            else:
+                last_unseen_url = item["url"]
             try:
                 page = _ReleasePage(item["title"])
                 page.feed(_fetch(client, item["url"], 2_500_000).decode("utf-8", "replace"))
@@ -128,17 +160,18 @@ def fetch_releases(ticker: str, *, limit: int, now: datetime) -> dict:
                 page_error = error_code(exc)
                 retry_at = retry_after(exc, now + timedelta(seconds=perf_counter() - started))
                 if retry_at or page_error in {"http_401", "http_403", "http_429"}:
-                    break
+                    blocked = True
                 continue
         if len(item["text"]) < 30:
             skipped["missing_text"] += 1
             continue
         items.append(item)
-        if len(items) >= limit:
-            break
     return {
         "items": items,
-        "entries_examined": len(items) + skipped.total(),
+        "entries_examined": min(200, len(data.entries)),
+        "unexamined_entries": max(0, len(data.entries) - 200),
+        "last_page_url": last_page_url,
+        "last_unseen_url": last_unseen_url,
         "sampled_pages": sampled_pages,
         "page_errors": skipped["page_error"],
         "page_error": page_error,
@@ -256,8 +289,16 @@ async def collect_issuer_feeds(
             if poll_paused(source, now or datetime.now(UTC)):
                 result[ticker] = {"waiting": 1}
                 continue
+            known_urls = set(await session.scalars(
+                select(MarketObservation.provider_key)
+                .where(MarketObservation.source_identity == source_identity(source))
+                .order_by(MarketObservation.observed_at.desc())
+                .limit(2000)
+            ))
             batch = await asyncio.to_thread(
-                fetch_releases, ticker, limit=limit, now=now or datetime.now(UTC)
+                fetch_releases, ticker, limit=limit, now=now or datetime.now(UTC),
+                known_urls=known_urls, page_after=(source.config or {}).get("issuer_page_after"),
+                unseen_after=(source.config or {}).get("issuer_unseen_after"),
             )
             observed = now or datetime.now(UTC)
             async with session.begin_nested():
@@ -268,7 +309,17 @@ async def collect_issuer_feeds(
                     batch["page_errors"]
                     + skipped.get("missing_text", 0)
                     + skipped.get("page_limit", 0)
+                    + skipped.get("invalid_entry", 0)
+                    + batch.get("unexamined_entries", 0)
                 )
+                if batch.get("last_page_url"):
+                    source.config = dict(source.config or {}) | {
+                        "issuer_page_after": batch["last_page_url"]
+                    }
+                if batch.get("last_unseen_url"):
+                    source.config = dict(source.config or {}) | {
+                        "issuer_unseen_after": batch["last_unseen_url"]
+                    }
                 source.last_fetched_at = observed
                 if batch["items"]:
                     source.last_success_at = observed
@@ -287,6 +338,7 @@ async def collect_issuer_feeds(
             result[ticker] = {
                 "entries_examined": batch.get("entries_examined", len(batch["items"])),
                 "observations_processed": len(batch["items"]),
+                "unexamined_entries": batch.get("unexamined_entries", 0),
                 "sampled_pages": batch["sampled_pages"],
                 "page_errors": batch["page_errors"],
                 "missed_releases": missed,
