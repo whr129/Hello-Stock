@@ -1,54 +1,26 @@
 """Optional private issuer approval. No generation, messaging or implicit spending."""
 
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-import httpx
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import Connection, select, text
 
-from news_agent.alerts.openai_decision import _ENDPOINT, _MAX_RESPONSE_BYTES
 from news_agent.discovery import models as db
 from news_agent.discovery.budget import ProviderBudget
 from news_agent.discovery.ownership import acquire_lease
 from news_agent.discovery.proposal_contracts import Request, approval_request, parse_vote
 from news_agent.discovery.proposals import Clock, Recording, Sessions, _group
-from news_agent.discovery.provider import Pricing, call_provider
+from news_agent.discovery.provider import Pricing, ProviderLaunch, call_provider, send_request
 from news_agent.discovery.publication import _apply_vote, prepare
 from news_agent.discovery.reads import _coverage
 from news_agent.settings import Settings
 from news_agent.v2.scoring import input_digest
 
 
-class ApprovalLaunch(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    approved: StrictBool
-    database: str = Field(min_length=1)
-    roster: str = Field(min_length=1)
-    monthly_usd: Decimal = Field(gt=0, le=5)
-    pricing: Pricing
-
-
 async def _decide(api_key: str, request: Request) -> bytes:
     if request.path != "/v1/decisions":
         raise ValueError("Only the Decisions contract is allowed")
-    async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
-        async with client.stream(
-            "POST",
-            _ENDPOINT,
-            headers={"Authorization": f"Bearer {api_key}"},
-            json=request.body,
-            timeout=12,
-        ) as response:
-            response.raise_for_status()
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                body.extend(chunk)
-                if len(body) > _MAX_RESPONSE_BYTES:
-                    raise ValueError("Approval response over size limit")
-            return bytes(body)
+    return await send_request(api_key, request)
 
 
 async def approval_cycle(
@@ -61,7 +33,7 @@ async def approval_cycle(
     """One operator-pinned product. Reuse the durable ledger and never retry a request."""
     if not settings.discovery_approval_launch_json or settings.discovery_mode != "private":
         return {"disabled": 1}
-    launch = ApprovalLaunch.model_validate_json(settings.discovery_approval_launch_json)
+    launch = ProviderLaunch.model_validate_json(settings.discovery_approval_launch_json)
     if not launch.approved or launch.roster != settings.discovery_capture_roster:
         return {"disabled": 1}
     async with sessions() as session:

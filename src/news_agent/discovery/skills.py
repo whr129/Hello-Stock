@@ -18,6 +18,7 @@ from news_agent.harness.registry import CapabilityRegistry
 class Skill:
     digest: str
     tools: frozenset[str]
+    instructions: str = ""
 
 
 CATALOG = {
@@ -59,7 +60,7 @@ def load_skill(name: str, *, root: Path | None = None) -> Skill:
     declared = set(re.findall(r"`((?:get|rank|search)_\w+)`", raw.decode()))
     if declared != skill.tools:
         raise ValueError("discovery skill tools do not match policy")
-    return skill
+    return Skill(skill.digest, skill.tools, raw.decode())
 
 
 def harness_reader(name: str, principal: str, specs: list[CapabilitySpec]):

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import aliased
 
 from news_agent.discovery.models import reservations
+from news_agent.discovery.ranking_c import configured
 from news_agent.settings import Settings
 from news_agent.storage.models import RuntimeRun, Source
 from news_agent.v2.discovery import evidence_query
@@ -168,9 +169,18 @@ async def research_status(
         collection, scheduler = health["collection_current"], health["scheduler_current"]
         poll = health["fast_collection_24h"]["last_successful_poll"]
         issuers = health["feeds"].get("issuer_release", {})
+        skills = [
+            label
+            for skill, label in (("daily-research", "daily"), ("weekly-review", "weekly"))
+            if configured(settings, skill)
+        ]
+        ranking = (
+            "B only" if not skills else "C configured for " + " and ".join(skills) + ", B fallback"
+        )
         lines.extend(
             [
                 f"Last successful news poll · {_stamp(poll)}",
+                f"Report ranking · {ranking}",
                 f"Public sources · {collection['active_sources']} enabled, "
                 f"{collection['current_errors']} current errors",
                 f"Issuer feeds · {issuers.get('fresh', 0)}/{issuers.get('approved', 0)} fresh",

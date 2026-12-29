@@ -99,7 +99,19 @@ async def _report(data: dict, req: ReportRequest, owner: int) -> Report:
     async def read(tool: str, args: dict) -> dict:
         return await read_discovery(settings, tool, args)
 
-    return await run_report(req, read)
+    selector = None
+    if settings.discovery_ranking_launch_json and req.skill in {"daily-research", "weekly-review"}:
+        selector = data["chat_graph"].main_agent.report_selector(req, data["session_factory"])
+    result = await run_report(req, read, select_c=selector)
+    if selector:
+        logger.info(
+            "Research selection skill=%s status=%s policy=%s fallback=%s",
+            req.skill,
+            result.status,
+            result.policy,
+            result.fallback,
+        )
+    return result
 
 
 async def _prepare(data: dict, owner: int, message, now: datetime):
@@ -181,6 +193,10 @@ def _pages(req: ReportRequest, report: Report):
     heading = f"{label}\nAs of {stamp}"
     if report.ranking_note:
         heading += "\n" + report.ranking_note
+    if report.selection_note:
+        heading += "\n" + report.selection_note
+    elif report.fallback:
+        heading += "\nUsing the original ranking (B)."
     rows = report.corrections + report.items
     if not rows:
         reason = report.text
@@ -196,6 +212,8 @@ def _pages(req: ReportRequest, report: Report):
             reason = "The requested evidence is unavailable. No other source was substituted."
         elif report.status == "complete":
             reason = "No qualifying items in this period."
+            if report.policy == "C":
+                reason = "The agent reviewed the shortlist and selected no items."
         yield heading + "\n" + reason, report
         return
     if report.status != "complete":

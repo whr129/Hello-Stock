@@ -16,10 +16,12 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from news_agent.agent.guardrails import contains_financial_advice_terms
 
+from .selection import Choice
 from .skills import Skill, load_skill, period
 
 type Row = dict[str, Any]
 type Read = Callable[[str, Row], Awaitable[Row]]
+type Selector = Callable[[list[Row], int], Awaitable[Choice | str]]
 _BRIEFS = {
     "daily-research": ("companies", "research_priority", 2),
     "weekly-review": ("themes", "momentum", 5),
@@ -185,6 +187,7 @@ class Report:
     omission: str | None = None
     no_roster: bool = False
     ranking_note: str = ""
+    selection_note: str = ""
 
 
 class _Gap(Exception):
@@ -417,7 +420,7 @@ def _card(item: Row, *, brief: bool = False, citation: bool = False) -> Row:
 
 async def _brief(
     session: _Session, request: ReportRequest, repeats: frozenset[str], corrections: list[Row]
-) -> list[Row]:
+) -> tuple[list[Row], list[Row]]:
     baseline = (request.baseline or request.start).astimezone(UTC).isoformat()
     async for data in session.pages("get_changes", mode="corrections", baseline=baseline):
         corrections.extend(_card(row) for row in data["corrections"])
@@ -426,7 +429,7 @@ async def _brief(
 
     target, policy, _ = _BRIEFS[request.skill]
     seen = set(repeats)
-    result = []
+    result, signals = [], []
     async for data in session.pages("rank_research", target=target, rank_by=policy, limit=10):
         for row in data["items"]:
             if row.get("eligible") is not True or row.get("withdrawn") or row.get("suspended"):
@@ -435,10 +438,32 @@ async def _brief(
             if keys & seen:
                 continue
             result.append(_card(row, brief=True))
+            signals.append(
+                {
+                    key: row[key]
+                    for key in (
+                        "theme",
+                        "industry",
+                        "role",
+                        "scale",
+                        "materiality",
+                        "developments",
+                        "independent_issuers",
+                        "progressions",
+                        "weekly_change",
+                        "weekly_issuers",
+                        "weekly_denominator",
+                        "comparable",
+                        "active_weeks",
+                        "recency",
+                    )
+                    if row.get(key) is not None
+                }
+            )
             seen.update(keys)
             if len(result) == 10:
-                return result
-    return result
+                return result, signals
+    return result, signals
 
 
 async def _lookup(session: _Session, req: ReportRequest, corrections: list[Row]) -> list[Row]:
@@ -489,16 +514,83 @@ async def _lookup(session: _Session, req: ReportRequest, corrections: list[Row])
     return [_card(row) for row in result["items"] + details["items"]]
 
 
+async def _weekly_support(session: _Session, cards: list[Row]) -> list[Row]:
+    """Resolve every weekly citation in one batch under the original read pin."""
+    refs = list(dict.fromkeys(ref for card in cards for ref in card["refs"]))
+    data = await session.call("search_evidence", mode="exact", references=refs, limit=len(refs))
+    if data.get("corrections") or data.get("next_cursor") or len(data["items"]) != len(refs):
+        raise _Gap("partial")
+    sources = {}
+    for ref, row in zip(refs, data["items"], strict=True):
+        if (
+            row.get("eligible") is not True
+            or row.get("refs") != [ref]
+            or row.get("current_warning")
+        ):
+            raise _Gap("partial")
+        sources[ref] = {key: row[key] for key in ("ticker", "excerpt", "published_at")}
+    return [{"support": [sources[ref] for ref in card["refs"]]} for card in cards]
+
+
+async def _choose(
+    selector: Selector, cards: list[Row], signals: list[Row], corrections: list[Row], limit: int
+) -> Row:
+    """Bind compact model choices to exact frozen cards. Corrections never leave the host."""
+    try:
+        rows = [
+            dict(card, refs=list(card["refs"]), signals=metrics)
+            for card, metrics in zip(cards, signals, strict=True)
+        ]
+        async with asyncio.timeout(18):
+            choice = await selector(rows, limit)
+        if isinstance(choice, str):
+            return {"error": choice}
+        indices = [*choice.positions]
+        if choice.omission is not None:
+            indices.append(choice.omission)
+        if any(i < 1 or i > len(cards) for i in indices):
+            return {"error": "invalid_selection"}
+        return {
+            "items": [cards[i - 1] for i in choice.positions],
+            "reason": choice.reason,
+            "omission": cards[choice.omission - 1]["id"] if choice.omission else None,
+            "corrections": [row["id"] for row in corrections],
+        }
+    except TimeoutError:
+        return {"error": "timeout"}
+    except Exception:
+        return {"error": "selector_unavailable"}
+
+
 def _selection(
     candidates: list[Row], count: int, corrections: list[Row], recorded: Row | None
 ) -> tuple[list[Row], str | None, str | None]:
-    """Offline C uses extractive claims only. An ID never authorizes a paraphrase."""
+    """Validate exact host-owned cards for both recorded and live selections."""
     standard = candidates[:count]
     if recorded is None:
         return standard, None, None
     if not isinstance(recorded, dict):
         return standard, "invalid_selection", None
-    if recorded.get("error") in ("missing_model", "budget", "timeout", "refused"):
+    if recorded.get("error") in (
+        "missing_model",
+        "selector_unavailable",
+        "invalid_packet",
+        "invalid_pricing",
+        "ledger_unavailable",
+        "budget",
+        "timeout",
+        "refused",
+        "denied",
+        "unknown",
+        "invalid_response",
+        "limit",
+        "required_only",
+        "duplicate",
+        "unreconciled",
+        "disabled",
+        "stale",
+        "call_limit",
+    ):
         return standard, recorded["error"], None
     try:
         if recorded.keys() != {"items", "corrections", "omission", "reason"}:
@@ -566,8 +658,9 @@ async def run_report(
     repeats: frozenset[str] = frozenset(),
     local: Read | None = None,
     recorded_c: Row | None = None,
+    select_c: Selector | None = None,
 ) -> Report:
-    """Run a fixed read plan. Recorded C output is a test seam, never a model call."""
+    """Freeze B first. A recorded replay never invokes the live selector."""
     skill = load_skill(request.skill)
     session = _Session(request, skill, read, local)
     corrections: list[Row] = []
@@ -576,9 +669,34 @@ async def run_report(
     try:
         async with asyncio.timeout(15):
             if brief:
-                candidates = await _brief(session, request, repeats, corrections)
+                original_period = session.period.copy()
+                candidates, signals = await _brief(session, request, repeats, corrections)
             else:
                 candidates = await _lookup(session, request, corrections)
+        if brief and candidates and select_c is not None and recorded_c is None:
+            weekly = request.skill == "weekly-review"
+            if 2 * len(session.calls) + int(weekly) > 5 or (
+                weekly and sum(len(card["refs"]) for card in candidates) > 20
+            ):
+                recorded_c = {"error": "call_limit"}
+            else:
+                enriched = signals
+                if weekly:
+                    async with asyncio.timeout(8):
+                        evidence = await _weekly_support(session, candidates)
+                    enriched = [a | b for a, b in zip(signals, evidence, strict=True)]
+                recorded_c = await _choose(
+                    select_c, candidates, enriched, corrections, _BRIEFS[request.skill][2]
+                )
+                # Recheck the same pin after I/O, including timeout or refusal. Never
+                # render a cached B fallback if display rights or support changed.
+                previous = corrections
+                corrections = []
+                session.period = original_period
+                async with asyncio.timeout(15):
+                    refreshed = await _brief(session, request, repeats, corrections)
+                if refreshed != (candidates, signals) or previous != corrections:
+                    raise _Gap("partial")
     except Exception as exc:
         # A denied, invalid or ambiguous result cannot use another model or reader.
         status = str(exc) if isinstance(exc, _Gap) else "unavailable"
@@ -606,8 +724,18 @@ async def run_report(
         if session.coverage:
             context += " · " + session.coverage
     text = _render(items, corrections, "complete", first, context)
+    selection_note = ""
     if reason:
-        text += f"\nSelection changed after reviewing {reason}."
+        selection_note = f"Selection changed after reviewing {reason}."
+    if select_c and recorded_c and not fallback:
+        selection_note = {
+            "exposure": "Agent selection based on the strength of business exposure.",
+            "risk": "Agent selection based on risks worth investigating.",
+            "uncertainty": "Agent selection based on unresolved questions.",
+            None: "The agent kept the original ranking.",
+        }[reason]
+    if selection_note:
+        text += "\n" + selection_note
     return Report(
         status="complete",
         text=text,
@@ -620,4 +748,5 @@ async def run_report(
         fallback=fallback,
         omission=next((row["id"] for row in candidates if row not in items), None),
         ranking_note=session.ranking_note,
+        selection_note=selection_note,
     )

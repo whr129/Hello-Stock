@@ -391,3 +391,94 @@ async def test_gap_preserves_authorized_reversal_without_ranking():
     assert result.status == "partial" and result.text.startswith("Correction — Order 99")
     assert not result.items and len(result.calls) == 1
     assert result.calls[0]["status"] == "partial"
+
+
+async def test_selector_is_confined_to_frozen_cases_and_cannot_hide_corrections():
+    from unittest.mock import AsyncMock
+
+    from news_agent.discovery.selection import Choice
+
+    req = request()
+    baseline = await run_report(req, read)
+    for positions, omission, reason in [
+        ([0], 1, "risk"),
+        ([11], 1, "risk"),
+        ([2, 2], 1, "exposure"),
+        ([2, 3, 4], 1, "risk"),
+        ([4], 2, "exposure"),
+        ([3], 1, "baseline"),
+    ]:
+        selector = AsyncMock(
+            return_value=Choice(positions=positions, reason=reason, omission=omission)
+        )
+        result = await run_report(req, read, select_c=selector)
+        assert result.policy == "B" and result.fallback == "invalid_selection"
+        assert result.text == baseline.text and result.corrections == baseline.corrections
+
+    selector = AsyncMock(return_value=Choice(positions=[10], reason="risk", omission=1))
+    result = await run_report(req, read, select_c=selector)
+    assert result.policy == "C" and result.items == [card(9)]
+    assert result.corrections == baseline.corrections and result.text.startswith("Correction")
+    rows, limit = selector.await_args.args
+    assert len(rows) == 10 and limit == 2 and card(99)["id"] not in {r["id"] for r in rows}
+
+
+async def test_selector_skips_incomplete_empty_explicit_replay_and_unverifiable_shortlists():
+    from unittest.mock import AsyncMock
+
+    selector = AsyncMock()
+
+    async def empty(tool, args):
+        return response(corrections=[], corrections_complete=True)
+
+    async def partial(tool, args):
+        return {"status": "partial", "gaps": ["no_roster"]}
+
+    assert (await run_report(request(), partial, select_c=selector)).no_roster
+    assert not (await run_report(request(), empty, select_c=selector)).items
+    await run_report(request("company-research", subject="A"), read, select_c=selector)
+    await run_report(request(), read, select_c=selector, recorded_c={"error": "budget"})
+    refill = await run_report(
+        request(), read, select_c=selector, repeats=frozenset(f"I{i}" for i in range(10))
+    )
+    assert refill.fallback == "call_limit" and refill.items == [card(10), card(11)]
+    selector.assert_not_awaited()
+
+
+async def test_timeout_uses_only_revalidated_b_and_never_a_changed_pin():
+    from unittest.mock import AsyncMock
+
+    selector = AsyncMock(side_effect=TimeoutError)
+    original = await run_report(request(), read)
+    result = await run_report(request(), read, select_c=selector)
+    assert result.policy == "B" and result.text == original.text and result.fallback == "timeout"
+
+    async def switched(tool, args):
+        data = await read(tool, args)
+        return dict(data, read_pin="other") if selector.await_count > 1 else data
+
+    denied = await run_report(request(), switched, select_c=selector)
+    assert denied.status == "unavailable" and not denied.items
+
+
+def test_selector_wire_only_accepts_one_structured_choice():
+    from news_agent.discovery.selection import parse_choice
+
+    def parse(content):
+        return parse_choice(
+            {
+                "status": "completed",
+                "usage": {"output_tokens": 24},
+                "output": [{"type": "message", "role": "assistant", "content": [content]}],
+            }
+        )
+
+    with pytest.raises(ValueError):
+        parse({"type": "refusal", "refusal": "No"})
+    for text in [
+        '{"positions":[true],"reason":"exposure","omission":1}',
+        '{"positions":[],"positions":[1],"reason":"risk","omission":2}',
+        '{"positions":[1],"reason":"risk","omission":2,"title":"fake"}',
+    ]:
+        with pytest.raises(ValueError):
+            parse({"type": "output_text", "text": text})

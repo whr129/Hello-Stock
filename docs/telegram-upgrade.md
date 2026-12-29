@@ -9,7 +9,7 @@ their own configuration.
 | Send | What to check |
 | --- | --- |
 | `/help` and `/skills` | The private command menu and help show the research commands. Source, memory and runtime commands remain available. |
-| `/status` | Image digest prefix, news poll time, source health, fresh issuer feeds, discovery spending and pending notices. |
+| `/status` | Image digest prefix, news poll time, source health, fresh issuer feeds, configured ranking skills, discovery spending and pending notices. |
 | `/discovery` | Latest sweep, observations, exact copies, verified rewrites and new private leads. A successful sweep can find none. |
 | `/evidence_today` or `Show today's market headlines` | Up to three unverified market headlines since local midnight, grouped by distinct company or topic matches. Open exact articles by replying to the list. |
 | `/evidence NVDA` | Up to three distinct public headlines from the last seven days with publisher hosts, dates and links. These are unverified reports. |
@@ -53,17 +53,25 @@ flowchart TD
     Choice --> Plan
     Plan --> MCP[Private discovery MCP · one read pin]
     MCP --> DB[(Five restricted PostgreSQL views)]
-    DB --> Report[Deterministic B report or coverage gap]
-    Report --> Reply[Numbered owner reply]
+    DB --> B[Check corrections and rank up to ten eligible cases]
+    B -->|Enabled and authorized| C[Agent selects positions or abstains]
+    C --> Check[Recheck the same evidence and cutoff]
+    Check -->|Valid| Reply[Numbered owner reply]
+    Check -->|Invalid selection with valid evidence| Default[B picks the first cases]
+    Check -->|Evidence changed| Gap[Withhold routine cases]
+    B -->|C off| Default
+    B -->|Incomplete evidence| Gap
+    Default --> Reply
+    Gap --> Reply
     Local --> Reply
     Reply --> Refs[Save confirmed message ID, dates and exact references]
 ```
 
 The [handler](../src/news_agent/bot/research_chat.py) uses the same
 [main agent](../src/news_agent/agent/main_agent.py) as general chat. Recognized
-requests need no model. On a free-form research request, the model can select a
+requests route locally. On a free-form research request, the model can select a
 skill and copy a subject from the question. It receives no evidence, saved
-memories, administrative tools or message history during selection. General
+memories, administrative tools or message history during routing. General
 web questions and administration retain their existing routes.
 
 | Skill | Reads used |
@@ -81,11 +89,26 @@ saved references. They expire with runtime retention. Quoted press headlines
 and URLs stay outside the model. Reopening a public link rechecks the current
 source and revision. A missing citation never triggers a fresh search.
 
-**Tradeoff.** One agent keeps the dialogue and tool policy easy to inspect.
-Deterministic reports keep citations reproducible during model outages. The
-tradeoff is less flexible prose and explicit clarification for ambiguous
-requests. Ranking C and additional agents remain deferred until a paired
-evaluation demonstrates measurable improvement.
+## Hybrid ranking
+
+**B is the default.** It checks corrections first, then ranks up to ten distinct
+cases. **C is optional** for owner-requested daily and weekly reports. The main
+agent reviews the same shortlist in one tool-free turn. It can keep the order,
+choose up to two daily companies or five weekly themes, or pass on all of them.
+The host renders the original claims, risk, question and exact citations. A short
+note identifies the selection reason. Corrections keep their own slots.
+
+Check `/status` for configured skills. Ask `What changed today?` or `/weekly`,
+then reply `evidence 1` to check the first displayed item. The order can change
+under C. The exact source must follow the displayed item. A gap or a quiet
+period never triggers a ranking call. `/evidence_today` remains a separate
+unverified press lookup.
+
+**Tradeoff.** C adds one paid request and a second check of the same MCP results.
+A valid abstention stands. A refusal, duplicate request, invalid choice, timeout
+or budget limit leaves B in charge if the evidence still passes. A repeated query
+can therefore show B after C. A withdrawal or loss of display rights blocks
+routine output. See [activation and limits](discovery-interfaces.md#telegram-activation).
 
 ## Private setup
 
@@ -106,7 +129,7 @@ The December 29 audit observed 103 issuer arrivals, all historical or pre-enroll
 
 Test routing, citation parity, revisions, denials and owner controls deterministically. Use LLM-as-a-judge for usefulness and clarity against fixed evidence, with human review of failures. It cannot replace exact citation checks or establish market predictive value. Record latency from message receipt to reply, tool count, fallback rate, provider charges and owner ratings.
 
-Commands and ranking B use private reads with no new provider charges. A free-form intent selection can use one ordinary chat model turn. New discovery generation, embeddings, Decisions and C share the documented $5 monthly production ceiling. Isolated evaluation shares the existing $10 ceiling. Check remaining durable allowance before trials. Existing alert spending remains separate. Do not silently charge new research to the general chat budget.
+Routing recognized commands and running B incur no provider charges. A free-form intent selection can use one ordinary chat model turn. New discovery generation, embeddings, Decisions and C share the documented $5 monthly production ceiling. Isolated evaluation shares the existing $10 ceiling. Check remaining durable allowance before trials. Existing alert spending remains separate. Do not silently charge new research to the general chat budget.
 
 ## Pending work retained
 
@@ -116,7 +139,7 @@ Commands and ranking B use private reads with no new provider charges. A free-fo
 | [Automatic approval](discovery-data-design.md#prepared-automatic-approval) | Disabled. Activation pending verified source rights, complete issuer evidence, calibrated votes, reviewed pricing, a private writer and launch approval. |
 | Wider source coverage and approved optical roster | Pending in the data rollout. |
 | Independent event inventory and 20-trading-day pilot | Pending. Required to measure usefulness and omissions. |
-| Broader ranking C rollout and no-hint discovery evaluation | Pending. |
+| Ranking C activation and no-hint discovery evaluation | Implementation available. Paid evaluation and per-skill promotion pending. |
 | Daily report delivery and weekly/monthly evaluation notices | Pending separate rollout. |
 | 30/90/180-day market outcome tracking | Pending as observations mature. |
 | Tailscale and remote Codex access | Pending. |
