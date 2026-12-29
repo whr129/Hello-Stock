@@ -564,15 +564,16 @@ def build_supervisor_graph(session_factory: async_sessionmaker, settings: Settin
         },
     )
     graph.add_edge("persist_session", END)
-    return HarnessGraph(graph.compile(), harness)
+    return HarnessGraph(graph.compile(), harness, nodes.main_agent)
 
 
 class HarnessGraph:
     """Keep one registry, shared budget and MCP lifecycle across reflection retries."""
 
-    def __init__(self, graph, harness):
+    def __init__(self, graph, harness, main_agent: MainAgent):
         self.graph = graph
         self.harness = harness
+        self.main_agent = main_agent
 
     async def ainvoke(self, state, *args, **kwargs):
         context = self.harness.context(

@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any
+from datetime import datetime
+from typing import Any, Literal
 
 from openai import AsyncOpenAI
 
@@ -21,7 +22,7 @@ from news_agent.harness.runtime import (
     result_text,
     runtime_scope,
 )
-from news_agent.llm_contracts import chat_options
+from news_agent.llm_contracts import StrictResponseModel, chat_options, strict_response_format
 from news_agent.settings import Settings
 
 MAIN_AGENT_SYSTEM_PROMPT = """You are the main assistant of a market-research Telegram bot.
@@ -65,6 +66,11 @@ _RESEARCH_PHRASES = (
 )
 
 
+class _SkillChoice(StrictResponseModel):
+    skill: Literal["daily", "weekly", "company", "theme", "clarify"]
+    subject: str | None
+
+
 class MainAgent:
     def __init__(self, settings: Settings, *, client: Any | None = None) -> None:
         self.settings = settings
@@ -75,6 +81,61 @@ class MainAgent:
             if client is not None
             else (AsyncOpenAI(api_key=settings.openai_api_key) if settings.openai_api_key else None)
         )
+
+    async def select_research(self, text: str, now: datetime, *, harness, owner: int):
+        """Resolve explicit requests locally. Only free-form research needs a chat turn."""
+        from news_agent.discovery.reports import route_request as route_skill
+
+        zone = self.settings.daily_research_report_timezone
+        request = route_skill(text, now, zone=zone)
+        if request or text.startswith("/") or len(text) > 256:
+            return request
+        if not re.search(
+            r"\b(?:stored research|company research|research report|investment themes?|"
+            r"emerging themes?|weekly research|issuer research|research brief)\b",
+            text,
+            re.I,
+        ) or re.search(r"\b(?:buy|sell|trade|web|online|browse|search the internet)\b", text, re.I):
+            return None
+        # A model may select a read plan, never invent a time, reference or company.
+        if not self.client or re.search(
+            r"\d|\b(?:yesterday|tomorrow|since|ago|previous|last|as of|before|after)\b",
+            text,
+            re.I,
+        ):
+            raise ValueError("Use an explicit report request")
+        ctx = harness.context(principal=f"telegram:{owner}", allowed_capabilities=[])
+        async with harness.scope(ctx) as runtime:
+            response = await runtime.executor.model_completion(
+                self.client.with_options(max_retries=0).chat.completions.create,
+                context=runtime.context,
+                **chat_options(self.model),
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "Choose one research skill. Copy a single company or theme "
+                        "subject verbatim. Use null for a general daily or weekly report or "
+                        "all themes. Clarify ambiguous, unsafe or unsupported requests.",
+                    },
+                    {"role": "user", "content": text},
+                ],
+                response_format=strict_response_format(_SkillChoice, name="research_skill"),
+                timeout=self.settings.llm_timeout_seconds,
+            )
+        choice = _SkillChoice.model_validate_json(response.choices[0].message.content or "")
+        command = {
+            "daily": "/research",
+            "weekly": "/weekly",
+            "company": "/company",
+            "theme": "/themes",
+        }.get(choice.skill)
+        if not command or (choice.skill == "company" and not choice.subject):
+            raise ValueError("Ambiguous request")
+        if choice.subject:
+            if choice.skill not in {"company", "theme"} or choice.subject not in text:
+                raise ValueError("Invalid subject")
+            command += " " + choice.subject
+        return route_skill(command, now, zone=zone)
 
     async def run(
         self,

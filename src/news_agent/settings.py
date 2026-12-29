@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     v2_telegram_enabled: bool = Field(default=False, alias="V2_TELEGRAM_ENABLED")
     v2_reports_enabled: bool = Field(default=False, alias="V2_REPORTS_ENABLED")
     v2_mcp_token: SecretStr = Field(default=SecretStr(""), alias="V2_MCP_TOKEN")
+    telegram_research_token: SecretStr = Field(
+        default=SecretStr(""), alias="TELEGRAM_RESEARCH_MCP_TOKEN"
+    )
     v2_mcp_url: Literal["http://127.0.0.1:8000/mcp", "http://research-mcp:8000/mcp"] = Field(
         default="http://127.0.0.1:8000/mcp", alias="V2_MCP_URL"
     )

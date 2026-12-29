@@ -1,4 +1,4 @@
-"""Read-only operator diagnostics. This module is not exposed through MCP or Telegram."""
+"""Read-only operator diagnostics. Owner chat exposes a small aggregate subset."""
 
 import asyncio
 import json

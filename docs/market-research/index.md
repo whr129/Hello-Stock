@@ -4,7 +4,9 @@
 
 ## Research behavior
 
-With both Telegram v2 switches enabled, `/changes`, `/research`, `/candidates`
+The [owner research skills](../telegram-upgrade.md) take precedence for
+`/research` and `/themes` when enabled. On the compatibility path with both
+Telegram v2 switches enabled, `/changes`, `/research`, `/candidates`
 and `/researchstatus` read completed changes. `/signals` and `/timeline` read
 company history. Replies to a delivered message use its saved revision.
 `/sourcehealth` and `/refreshreport` remain administrative diagnostics.

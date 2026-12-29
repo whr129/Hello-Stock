@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -63,7 +64,7 @@ def route_request(
     reply: ReportRequest | None = None,
     baseline: datetime | None = None,
 ) -> ReportRequest | None:
-    """Offline router. Only pass a reply after PrivateInbox verifies the saved message.
+    """Route only with replies verified against a confirmed private message.
 
     Return None for unrelated commands and requests so the normal agent can handle them.
     """
@@ -72,26 +73,97 @@ def route_request(
             raise ValueError("Unverified skill for a saved reply")
         return reply
     phrase = " ".join(text.strip().rstrip("?").split())
-    if len(phrase) > 256 or re.search(r"\b(buy|sell|trade)\b", phrase, re.I):
+    if len(phrase) > 256 or re.search(r"\b(buy|sell|trade|web|online|browse)\b", phrase, re.I):
         return None
+    phrase = re.sub(r"^(/\w+)@[A-Za-z0-9_]+(?=\s|$)", r"\1", phrase)
+    if not re.match(
+        r"^(?:/(?:research|changes|weekly|themes?|company|timeline|signals)\b|"
+        r"(?:daily research|weekly review|emerging themes|research(?: company| theme)?|"
+        r"what (?:changed|happened with|happened to))\b)",
+        phrase,
+        re.I,
+    ):
+        return None
+    if re.match(r"what happened (?:to|with) ", phrase, re.I):
+        # Leave general questions in chat. Explicit /company handles longer names.
+        named = phrase.split(maxsplit=3)[-1].split()[0].lstrip("$")
+        if not named[:1].isupper() and not re.fullmatch(r"[a-z]{1,5}", named):
+            return None
+        if named.lower() in {"the", "my", "his", "her", "our", "their", "this", "that"}:
+            return None
+    if now.utcoffset() is None:
+        raise ValueError("Need an aware cutoff")
+    local = now.astimezone(ZoneInfo(zone))
+    cutoff, historical, week = local, False, False
+    dated = re.search(r" (?:as of |on )?(\d{4}-\d{1,2}-\d{1,2})$", phrase, re.I)
+    relative = re.search(r" (?:as of |on )?(today|yesterday|last week)$", phrase, re.I)
+    if dated:
+        value = dated[1]
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            raise ValueError("Use a date in YYYY-MM-DD format")
+        try:
+            day = datetime.fromisoformat(value).replace(tzinfo=local.tzinfo)
+        except ValueError:
+            raise ValueError("Use a valid calendar date in YYYY-MM-DD format") from None
+        if day.date() > local.date():
+            raise ValueError("Research cutoff cannot be in the future")
+        cutoff = min(local, day + timedelta(days=1) - timedelta(microseconds=1))
+        historical = day.date() < local.date()
+        phrase = phrase[: dated.start()]
+    elif relative:
+        week = relative[1].lower() == "last week"
+        days = local.weekday() + 1 if week else int(relative[1].lower() != "today")
+        day = local.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days)
+        cutoff = min(local, day + timedelta(days=1) - timedelta(microseconds=1))
+        historical = days > 0
+        phrase = phrase[: relative.start()]
+    # Reject dates and periods we cannot pin instead of treating them as a subject.
+    if re.search(
+        r"\d{4}[-/]\d|\d{1,2}/\d{1,2}|\b(?:yesterday|tomorrow|"
+        r"(?:last|past|next|previous) (?:\d+ )?(?:days?|weeks?|months?|years?)|"
+        r"as of|since(?! my last (?:review|report)$)|this (?:month|year)|"
+        r"on \d|in \d{4}|may \d|"
+        r"january|february|march|april|june|july|august|september|october|november|december)\b",
+        phrase,
+        re.I,
+    ):
+        raise ValueError("Use a single date in YYYY-MM-DD format, yesterday or last week")
     routes = (
-        ("daily-research", r"/(?:research|changes)|(?:daily research|what changed today)"),
+        ("daily-research", r"/(?:research|changes)|daily research|what changed(?: today)?"),
         ("weekly-review", r"/weekly|weekly review|what changed this week"),
-        ("theme-research", r"(?:/themes|emerging themes|research theme)(?: (.+))?"),
-        ("company-research", r"(?:/research|/timeline|/signals|research company) ([\w.-]+)"),
+        ("theme-research", r"(?:/themes?|emerging themes|research theme)(?: (.+))?"),
+        (
+            "company-research",
+            r"(?:/(?:research|company|timeline|signals)|research(?: company)?|"
+            r"what happened (?:with|to)) (.+)",
+        ),
         ("research-followup", r"what changed since my last (?:review|report)"),
     )
     for skill, pattern in routes:
         match = re.fullmatch(pattern, phrase, re.I)
         if match:
-            start, end = period(skill, now, zone)
+            if week and skill == "daily-research":
+                skill = "weekly-review"
+            if (dated or relative) and skill == "research-followup":
+                raise ValueError("Choose either an earlier date or your last report")
+            subject = match.group(1) if match.lastindex else None
+            if (
+                skill == "company-research"
+                and subject
+                and re.fullmatch(r"\$?[A-Z]{1,5}(?:[, ]+(?:and )?\$?[A-Z]{1,5})+", subject)
+            ):
+                raise ValueError("Choose a single company")
+            if subject and re.search(r"\b(?:today|this week|this month|now)\b", subject, re.I):
+                raise ValueError("Use the company or theme name followed by a date if needed")
+            start, end = period(skill, cutoff, zone)
             if skill not in _BRIEFS:
                 start = end.astimezone(UTC) - timedelta(days=30)
             return ReportRequest(
                 skill=skill,
                 start=start,
                 end=end,
-                subject=match.group(1) if match.lastindex else None,
+                as_of=cutoff if historical else None,
+                subject=subject,
                 baseline=baseline if skill == "research-followup" else None,
             )
     return None
@@ -111,6 +183,7 @@ class Report:
     policy: str = "B"
     fallback: str | None = None
     omission: str | None = None
+    no_roster: bool = False
 
 
 class _Gap(Exception):
@@ -124,6 +197,7 @@ class _Session:
         self.skill = skill
         self.pin: str | None = None
         self.coverage: str | None = None
+        self.no_roster = False
         self.calls: list[Row] = []
         self.usage = 0
         start = (
@@ -167,6 +241,8 @@ class _Session:
         if self.usage > 262_144:
             raise _Gap("partial")
         status = data.get("status")
+        if status == "partial" and "no_roster" in data.get("gaps", []):
+            self.no_roster = True
         # A gap at one issuer cannot hide an authorized withdrawal from another.
         partial_changes = (
             tool == "get_changes"
@@ -480,7 +556,14 @@ async def run_report(
         if status != "partial":
             corrections = []
         text = _render([], corrections, status, first)
-        return Report(status, text, skill.digest, session.calls, corrections=corrections)
+        return Report(
+            status,
+            text,
+            skill.digest,
+            session.calls,
+            corrections=corrections,
+            no_roster=session.no_roster,
+        )
 
     limit = _BRIEFS[request.skill][2] if brief else len(candidates)
     items, fallback, reason = _selection(

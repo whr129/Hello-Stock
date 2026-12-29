@@ -3,8 +3,8 @@
 This page describes the existing V2 application. The [discovery engineering
 plan](discovery-engineering.md) and [migration checklist](discovery-migration.md)
 describe the next release path. V2 can find private theme candidates. Automatic
-approval is prepared but disconnected. Dynamic reports and new Telegram sends
-are pending. See the [chat upgrade and owner tests](telegram-upgrade.md).
+approval is prepared but disconnected. Owner-requested reports use five skills.
+New Telegram notifications are pending. See the [owner guide](telegram-upgrade.md).
 
 [Migration and operating status](v2-migration-report.md) · [Evaluation protocol](v2-benchmark.md) ·
 [Data infrastructure review](../reports/eval/data-infrastructure-20261225.md)
@@ -29,7 +29,10 @@ flowchart TD
     Decide -->|Routine or ignore| Audit[(Decision history)]
     Store --> Runs[Completed research runs]
     Pilot[6 companies for ranking evaluation] --> Runs
-    Runs --> MCP[Read-only MCP on VPS] --> Bot[Telegram follow-ups]
+    Runs --> MCP[V2 MCP on VPS] --> Bot[Telegram follow-ups]
+    Chat --> Agent[Main agent · five research skills]
+    Agent --> Read[Private discovery MCP] --> Views[(Restricted issuer views)]
+    Views --> Requested[Requested B report or coverage gap] --> Chat
     Runs --> Digest[Daily summary · paused]
     Bot --> Chat
     Digest -.-> Chat
@@ -45,7 +48,7 @@ flowchart TD
 | [Research pilot](v2-scoring.md) | Evaluate event materiality, company priority and industry breadth for six issuers. | The same completed runs still supply research reads. An absent score stays unknown. |
 | [Search](v2-capture.md) | Combine text and optional vector results for research and theme review. | Similarity alone cannot establish ownership or change a score. |
 | [Private discovery](v2-capture.md#discovery-and-search) | Group copies and surface shared actions or recurring phrases. | A candidate cannot authorize a theme, change rankings or trigger a message. |
-| [MCP](v2-mcp.md) | Read completed results and check current source access. | No refresh, model call, message send or market quote. Keep access on the VPS until Tailscale. |
+| [MCP](v2-mcp.md) | Read V2 results or query the separate dated discovery catalog. | No refresh, model call, message send or market quote. Keep access on the VPS until Tailscale. |
 | [Telegram](v2-telegram.md) | Deliver urgent alerts, summarize daily changes when enabled and answer private follow-ups. | Replies use the saved evidence version. General chat and admin commands stay separate. |
 | [Evaluation](v2-replay.md) | Compare prior rankings with later market outcomes. | Price sampling is opt-in. Replay cannot send alerts or tune live policy. |
 
@@ -53,8 +56,7 @@ flowchart TD
 
 The [V2 daily renderer](../src/news_agent/scheduler/reports.py) reads completed
 runs directly. It bypasses MCP. Its delivery switch is independent of capture.
-The [target architecture](discovery-engineering.md#target-architecture) moves
-scheduled and requested research to the same [five skills](discovery-interfaces.md#skill-catalog)
+Owner requests use the [five skills](discovery-interfaces.md#skill-catalog)
 and [seven MCP tools](discovery-mcp.md). Ranking B works without model calls.
 Ranking C can select from B’s shortlist after evaluation. Both read versioned
 evidence at a fixed cutoff even if there has never been a report.

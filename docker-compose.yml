@@ -85,8 +85,11 @@ services:
     env_file:
       - path: .env
         required: false
+      - path: .env.telegram
+        required: false
     environment:
       V2_MCP_URL: http://research-mcp:8000/mcp
+      NEWS_AGENT_IMAGE: ${NEWS_AGENT_IMAGE:-news-agent:local}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-news_agent}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-news_agent}
     depends_on:
       migrate:
