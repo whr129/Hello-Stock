@@ -74,6 +74,7 @@ class Settings(BaseSettings):
         default="off", alias="DISCOVERY_MODE"
     )
     discovery_capture_roster: str = Field(default="", alias="DISCOVERY_CAPTURE_ROSTER")
+    discovery_writer_epoch: int | None = Field(default=None, ge=1, alias="DISCOVERY_WRITER_EPOCH")
     # Unset preserves the pre-handoff Telegram visibility policy.
     v2_theme_reads_enabled: bool | None = Field(default=None, alias="V2_THEME_READS_ENABLED")
     research_decisions_enabled: bool = Field(default=False, alias="RESEARCH_DECISIONS_ENABLED")
@@ -379,6 +380,12 @@ class Settings(BaseSettings):
             or not self.issuer_feeds_enabled
         ):
             raise ValueError("Discovery capture requires a discovery mode and V2 issuer capture")
+        if (
+            self.discovery_capture_roster
+            and self.discovery_mode in {"shadow", "private"}
+            and self.discovery_writer_epoch is None
+        ):
+            raise ValueError("Discovery worker requires an explicit writer epoch after cutover")
         return self
 
     @model_validator(mode="after")

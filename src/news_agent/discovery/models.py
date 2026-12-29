@@ -186,6 +186,15 @@ evidence = table(
 participants = table(
     "event_companies", key("event_id", "event_revisions"), key("issuer", "companies"), key("role")
 )
+theme_writer = table(
+    "theme_writer",
+    Column("id", Integer, primary_key=True),
+    Column("owner", Text, nullable=False, server_default="legacy"),
+    Column("epoch", BigInteger, nullable=False, server_default="0"),
+    CheckConstraint("id = 1"),
+    CheckConstraint("owner IN ('legacy', 'discovery', 'paused')"),
+    CheckConstraint("epoch >= 0"),
+)
 themes = table(
     "theme_revisions",
     key(),

@@ -6,7 +6,7 @@ from decimal import Decimal
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_alert_storage_postgres import URL, safe_url
 from test_discovery_walkthrough_postgres import PACK, day, document, poll
@@ -57,6 +57,12 @@ async def sessions():
     engine = create_async_engine(safe_url())
     try:
         async with engine.connect() as conn, conn.begin() as root:
+            # Child session commits release savepoints, never this guarded root transaction.
+            epoch = await conn.scalar(text("SELECT public.switch_theme_writer(0, 'discovery')"))
+            await conn.execute(
+                text("SELECT public.acquire_discovery_theme_lease(:epoch, 'private', 'off')"),
+                {"epoch": epoch},
+            )
             await conn.run_sync(populate)
             yield async_sessionmaker(conn, join_transaction_mode="create_savepoint")
             await root.rollback()

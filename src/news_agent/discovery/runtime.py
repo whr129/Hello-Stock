@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from news_agent.discovery import models as db
 from news_agent.discovery.coverage import Contract, Policy, Roster
 from news_agent.discovery.extraction import extract
+from news_agent.discovery.ownership import acquire_lease
 from news_agent.discovery.publication import revoke
 from news_agent.discovery.writer import Document, capture, fingerprint, register
 from news_agent.settings import Settings, get_settings
@@ -261,6 +262,16 @@ async def capture_cycle(factory: async_sessionmaker, settings: Settings) -> dict
     for key in keys:
         try:
             async with asyncio.timeout(20), factory.begin() as session:
+                if settings.discovery_mode == "capture":
+                    if not await session.scalar(text("SELECT public.lock_legacy_capture()")):
+                        raise PermissionError("Capture worker has been replaced")
+                else:
+                    await acquire_lease(
+                        session,
+                        expected_epoch=settings.discovery_writer_epoch,
+                        discovery_mode=settings.discovery_mode,
+                        legacy_mode=settings.theme_discovery_mode,
+                    )
                 result = await session.run_sync(_batch, version, key)
             counts.update(result)
         except Exception:
