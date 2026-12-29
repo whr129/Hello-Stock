@@ -55,6 +55,8 @@ A healthy HTTP response alone does not prove timely capture or complete coverage
 
 ## Operator checks
 
+- `scheduler_trace_diagnostics` separates running rows older than 24 hours from recent rows older than 15 minutes. Historical rows are split by whether a later run of the same scheduler workflow has a recorded terminal status and completion time at the cutoff. Neither age nor a later completion establishes whether the old process is alive. Existing totals and scheduler gap warnings remain unchanged.
+- A cancelled periodic scheduler task attempts to mark its open trace `cancelled`, allowing up to one second for cooperative database cleanup. Cancellation always propagates, including when cleanup fails. Abrupt process termination or an unavailable database can still leave a running row. Historical traces remain unchanged.
 - Use `/sourcehealth` for active interruptions, cooldowns and review flags. Disabled sources are counted separately.
 - Run `python -m news_agent.v2.health` for `collection_current`, `scheduler_current`, overdue issuer feeds and `history_warnings`. In `fast_collection_24h`, compare reported failed attempts with reported attempts. A single failed source makes a cycle partial. Empty cycles never advance the last successful poll.
 - Run the [audit SQL](../scripts/audit-pipeline.sql) after upgrading. Look up public source IDs and sanitized incident events. Use cycle counters for totals because the per-source history is bounded. During a database outage, check scheduler logs as well.

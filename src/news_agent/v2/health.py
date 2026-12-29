@@ -205,6 +205,28 @@ async def health_report(
                AND started_at<:long_running) AS running_over_15_minutes
             FROM latest
         """)
+        scheduler_traces = await row("""
+            WITH running AS (
+              SELECT r.started_at, EXISTS (
+                SELECT 1 FROM runtime_runs later
+                WHERE later.trigger='scheduler' AND later.workflow=r.workflow
+                  AND later.started_at>r.started_at AND later.started_at<=:now
+                  AND later.completed_at BETWEEN later.started_at AND :now
+                  AND later.status IN ('completed','completed_with_errors','failed','cancelled')
+              ) AS later_finished
+              FROM runtime_runs r
+              WHERE r.trigger='scheduler' AND r.status='running' AND r.started_at<=:now
+            )
+            SELECT count(*) FILTER (WHERE started_at<:since) AS historical_running,
+              count(*) FILTER (WHERE started_at<:since AND later_finished)
+                AS historical_running_with_later_finished_run,
+              count(*) FILTER (WHERE started_at<:since AND NOT later_finished)
+                AS historical_running_without_later_finished_run,
+              count(*) FILTER (WHERE started_at>=:since AND started_at<:long_running)
+                AS recent_running_over_15_minutes
+            FROM running
+        """)
+        scheduler_traces["process_state"] = "not_checked"
         fast_polls = await row("""
             WITH polls AS (
               SELECT status, completed_at,
@@ -310,6 +332,7 @@ async def health_report(
         "projections": projections,
         "scheduler_24h": scheduler,
         "scheduler_current": scheduler_current,
+        "scheduler_trace_diagnostics": scheduler_traces,
         "collection_current": collection,
         "fast_collection_24h": fast_polls,
         "themes": themes,

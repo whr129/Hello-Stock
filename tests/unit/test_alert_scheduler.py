@@ -115,3 +115,59 @@ async def test_drain_finishes_current_operation_without_waiting_for_next_tick():
     trace.finish_run.assert_awaited_once_with(
         trace.ensure_run.return_value, status="completed", summary="{'processed': 1}"
     )
+
+
+@pytest.mark.parametrize("cleanup", ["success", "error", "timeout", "cancelled"])
+async def test_cancelled_periodic_run_attempts_bounded_trace_cleanup(cleanup):
+    entered = asyncio.Event()
+
+    async def operation():
+        entered.set()
+        await asyncio.Event().wait()
+
+    async def finish(*args, **kwargs):
+        if cleanup == "error":
+            raise OSError("PRIVATE_DATABASE_DETAIL")
+        if cleanup == "timeout":
+            await asyncio.Event().wait()
+        if cleanup == "cancelled":
+            raise asyncio.CancelledError("PRIVATE_CANCELLATION_DETAIL")
+
+    trace = SimpleNamespace(
+        ensure_run=AsyncMock(return_value=42), finish_run=AsyncMock(side_effect=finish),
+        record_error=AsyncMock(),
+    )
+    task = asyncio.create_task(jobs._market_periodic("collect", operation, 300, trace))
+    await asyncio.wait_for(entered.wait(), 2)
+    task.cancel("original cancellation")
+    with pytest.raises(asyncio.CancelledError, match="original cancellation"):
+        await asyncio.wait_for(task, 2)
+    trace.finish_run.assert_awaited_once_with(
+        42, status="cancelled", summary="Scheduler task cancelled"
+    )
+    trace.record_error.assert_not_awaited()
+
+
+async def test_cancellation_while_recording_failure_still_closes_open_trace():
+    recording = asyncio.Event()
+
+    async def operation():
+        raise ValueError("PRIVATE_REMOTE_DETAIL")
+
+    async def record_error(**kwargs):
+        recording.set()
+        await asyncio.Event().wait()
+
+    trace = SimpleNamespace(
+        ensure_run=AsyncMock(return_value=42), finish_run=AsyncMock(),
+        record_error=AsyncMock(side_effect=record_error),
+    )
+    task = asyncio.create_task(jobs._market_periodic("collect", operation, 300, trace))
+    await asyncio.wait_for(recording.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 2)
+    trace.finish_run.assert_awaited_once_with(
+        42, status="cancelled", summary="Scheduler task cancelled"
+    )
+    assert trace.record_error.await_args.kwargs["error_message"] == "ValueError"
