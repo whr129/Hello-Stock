@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 from news_agent.ingestion.polling import poll_interrupted, poll_time
 from news_agent.research.schemas import CandidateExplanation, CompanyResearchPacket, ResearchClaim
-from news_agent.research.source_health import score_source_health
+from news_agent.research.source_health import SourceHealth, score_source_health
 from news_agent.storage.models import RuntimeRun, Source
 
 GUARDRAIL_TEXT = (
@@ -107,27 +107,27 @@ def format_source_health(sources: list[Source]) -> str:
     now = datetime.now(UTC)
     lines = ["Research source health"]
     ranked = sorted(
-        (source for source in sources if source.enabled),
-        key=lambda source: (
-            not poll_interrupted(source),
-            score_source_health(
-                config=dict(source.config or {}),
-                last_success_at=source.last_success_at,
-                last_fetched_at=source.last_fetched_at,
-                last_error=source.last_error,
-            ).score,
-        ),
+        ((source, _display_source_health(source, now)) for source in sources if source.enabled),
+        key=lambda item: (not poll_interrupted(item[0]), item[1].score),
     )
-    for source in ranked[:12]:
-        health = score_source_health(
-            config=dict(source.config or {}),
-            last_success_at=source.last_success_at,
-            last_fetched_at=source.last_fetched_at,
-            last_error=source.last_error,
-        )
+    for source, health in ranked[:12]:
+        config = source.config or {}
+        interrupted = poll_interrupted(source)
+        if not (
+            source.last_success_at
+            or source.last_fetched_at
+            or interrupted
+            or poll_time(config.get("alert_last_success_at"))
+            or poll_time(config.get("alert_last_fetched_at"))
+            or poll_time((config.get("source_health") or {}).get("checked_at"))
+            or (source.poll_health or {}).get("events")
+        ):
+            lines.append(f"- {source.name}: not yet checked")
+            continue
         metrics = dict((source.config or {}).get("source_health") or {})
+        status = "failing" if interrupted else health.status
         lines.append(
-            f"- {source.name}: {health.status}, score {health.score:.0f}, "
+            f"- {source.name}: {status}, score {health.score:.0f}, "
             f"accepted {int(metrics.get('accepted', 0) or 0)}/"
             f"{int(metrics.get('fetched', 0) or 0)} fetched"
         )
@@ -147,6 +147,30 @@ def format_source_health(sources: list[Source]) -> str:
     if len(sources) > len(ranked):
         lines.append(f"Disabled sources excluded from live checks · {len(sources) - len(ranked)}")
     return "\n".join(lines)
+
+
+def _display_source_health(source: Source, now: datetime) -> SourceHealth:
+    """Combine collection clocks for diagnostics without changing ingestion scoring."""
+    config = dict(source.config or {})
+
+    def latest(bulk: datetime | None, fast: object) -> datetime | None:
+        if bulk and bulk.tzinfo is None:
+            bulk = bulk.replace(tzinfo=UTC)
+        return max(filter(None, (bulk, poll_time(fast))), default=None)
+
+    return score_source_health(
+        config=config,
+        last_success_at=latest(source.last_success_at, config.get("alert_last_success_at")),
+        last_fetched_at=latest(source.last_fetched_at, config.get("alert_last_fetched_at")),
+        last_error=(
+            (source.poll_health or {}).get("error")
+            or source.last_error
+            or config.get("alert_last_error")
+        )
+        if poll_interrupted(source)
+        else None,
+        now=now,
+    )
 
 
 def format_research_status(runs: list[RuntimeRun], sources: list[Source] | None = None) -> str:

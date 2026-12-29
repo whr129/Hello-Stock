@@ -210,6 +210,8 @@ async def test_source_health_report_lists_status_and_score(monkeypatch) -> None:
         external_account="https://example.com/feed.xml",
         enabled=True,
         config={"source_health": {"fetched": 10, "accepted": 8, "saved": 5}},
+        last_fetched_at=datetime.now(UTC),
+        last_success_at=datetime.now(UTC),
     )
 
     monkeypatch.setattr(agents.SourceRepository, "list_all", AsyncMock(return_value=[source]))
@@ -250,3 +252,87 @@ def test_source_health_explains_cooldown_recovery_without_provider_error_text():
     assert "Source review required" in text
     assert "Collection recovered" in text
     assert "secret" not in text
+
+
+def test_source_health_distinguishes_unpolled_failed_empty_and_old_sources():
+    now = datetime.now(UTC)
+    sources = [
+        Source(name="New", enabled=True, config={}),
+        Source(
+            name="Failed",
+            enabled=True,
+            config={},
+            last_fetched_at=now,
+            last_error="timeout",
+            poll_health={"error": "timeout"},
+        ),
+        Source(
+            name="Empty",
+            enabled=True,
+            config={},
+            last_fetched_at=now,
+            last_success_at=now,
+        ),
+        Source(
+            name="Old",
+            enabled=True,
+            config={},
+            last_fetched_at=now - timedelta(days=3),
+            last_success_at=now - timedelta(days=3),
+        ),
+        Source(
+            name="Fast",
+            enabled=True,
+            config={"alert_last_success_at": now.isoformat()},
+        ),
+    ]
+    text = format_source_health(sources)
+    lines = {line.split(":", 1)[0]: line for line in text.splitlines() if line.startswith("- ")}
+    assert lines["- New"] == "- New: not yet checked"
+    assert "failing" in lines["- Failed"]
+    assert "healthy" in lines["- Empty"] and "0/0 fetched" in lines["- Empty"]
+    assert "healthy" not in lines["- Old"] and "score" in lines["- Old"]
+    assert "not yet checked" not in lines["- Fast"]
+
+
+def test_source_health_uses_latest_success_across_fast_and_bulk_polls():
+    now = datetime.now(UTC)
+    old = now - timedelta(days=90)
+    sources = [
+        Source(name="Fresh fast", enabled=True, config={"alert_last_success_at": now.isoformat()}),
+        Source(
+            name="Stale fast",
+            enabled=True,
+            config={
+                "alert_last_success_at": old.isoformat(),
+                "alert_last_fetched_at": now.isoformat(),
+            },
+        ),
+        Source(
+            name="Fast recovered",
+            enabled=True,
+            last_success_at=old,
+            config={"alert_last_success_at": now.isoformat()},
+        ),
+        Source(
+            name="Bulk recovered",
+            enabled=True,
+            last_success_at=now,
+            config={"alert_last_success_at": old.isoformat()},
+        ),
+        Source(
+            name="Failed fast",
+            enabled=True,
+            config={"alert_last_fetched_at": now.isoformat()},
+            poll_health={"error": "timeout"},
+        ),
+    ]
+    text = format_source_health(sources)
+    lines = {line.split(":", 1)[0]: line for line in text.splitlines() if line.startswith("- ")}
+    assert "healthy" in lines["- Fresh fast"]
+    assert "stale" in lines["- Stale fast"]
+    assert "healthy" in lines["- Fast recovered"]
+    assert "healthy" in lines["- Bulk recovered"]
+    assert "failing" in lines["- Failed fast"]
+    assert "healthy" not in lines["- Failed fast"]
+    assert text.index("Failed fast") < text.index("Stale fast") < text.index("Fresh fast")

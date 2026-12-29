@@ -10,13 +10,14 @@ their own configuration.
 | --- | --- |
 | `/help` and `/skills` | The private command menu and help show the research commands. Source, memory and runtime commands remain available. |
 | `/status` | Image digest prefix, news poll time, source health, fresh issuer feeds, configured ranking skills, discovery spending and pending notices. |
+| `/sourcehealth` | Source diagnostics. An unpolled feed says “not yet checked”. An empty successful poll can be healthy. |
 | `/discovery` | Latest sweep, observations, exact copies, verified rewrites and new private leads. A successful sweep can find none. |
 | `/evidence_today` or `Show today's market headlines` | Up to three unverified market headlines since local midnight, grouped by distinct company or topic matches. Open exact articles by replying to the list. |
 | `/evidence NVDA` | Up to three unverified public headlines from the last seven days, with dates, attribution and direct links. A copy on Nasdaq can carry another publisher's byline. |
 | Reply to that result with `evidence 1` | Reopen exactly the first article. An inaccessible or revised article produces a gap. |
 | Reply `Show me the evidence` to a result containing several items | The bot asks which number. Reply to the original result with `evidence 2`. |
 | `What changed today?`, `show me the rank today` or `/research` | Today’s corrections and eligible cases. With no roster, see public headlines since local midnight. |
-| `What changed this week?` or `/weekly` | Theme developments over seven local dates. With no roster, see public press for the same period. |
+| `What changed this week?`, `What are the strongest themes this week?` or `/weekly` | Up to five approved themes over seven local dates, with the latest supporting disclosure when available. With no roster, see public press for that period. |
 | `NVDA`, `nvda`, `What happened with NVDA?` or `/company NVDA` | Company milestones when verified. With no roster, see matching public headlines for the last seven days. `NVDA today` limits press to today. |
 | `Research theme memory` or `/theme memory` | Approved mechanism and supported companies. Use `/themes` for the ranked list. A private lead cannot appear as approved. |
 | `/research yesterday` or `/research 2026-12-25` | The UTC cutoff reflects the end of that calendar day in the configured report timezone. |
@@ -32,6 +33,16 @@ prefers different publishers and labels unattributed Nasdaq copies. A headline
 match supplies a link to investigate. It carries no score or independent vote.
 Theme requests, historical cutoffs, corrections, denials, service failures and
 missing receipts cannot trigger this view. Use `/discovery` for private leads.
+
+Company reports show each revision once. A withdrawal and its superseded
+order remain separate, numbered items. Reply to a suspension with `evidence 1`
+if it is the first item. When available, the triggering revision comes first,
+followed by earlier support. Access is checked again when you reply.
+
+An explicit uppercase ticker can reach the dated issuer lookup even when it
+is absent from local aliases. “Discovery only” means the roster includes the
+company without verified research. If the research service is unavailable,
+check `/status` and retry.
 
 Reply to the original message to select an article by number. An unquoted
 `evidence 1` asks for the original message. To start a new search, specify a

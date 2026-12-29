@@ -368,3 +368,53 @@ async def test_current_week_and_explicit_company_day_keep_the_requested_window(b
     assert public.await_args.kwargs["since"] == now.replace(day=23, hour=5, minute=0)
     assert "NVDA · Today" in await send("NVDA today")
     assert public.await_args.kwargs["since"] == now.replace(hour=5, minute=0)
+
+
+async def test_explicit_unlisted_symbol_reaches_scoped_reader(bot):
+    data, send = bot
+    for prompt in ("What happened to SIMA?", "SIMA", "$simb.a"):
+        answer = await send(prompt)
+        assert "Company research" in answer
+        args = chat.read_discovery.await_args_list[-2].args[2]
+        assert args["issuer"] == ("SIMB.A" if "simb" in prompt else "SIMA")
+    chat.read_discovery.reset_mock()
+    assert "Choose one" in await send("SIMA or SIMB")
+    assert "Choose one" in await send("$SIMA, $SIMB")
+    chat.read_discovery.assert_not_called()
+    data["chat_graph"].ainvoke.assert_not_called()
+
+
+async def test_named_sources_in_reply_require_explicit_target_choice(bot, monkeypatch):
+    data, send = bot
+    source = SimpleNamespace(message_id=31)
+    lookup = AsyncMock()
+    resolve = AsyncMock()
+    monkeypatch.setattr(chat, "public_evidence", lookup)
+    monkeypatch.setattr(chat, "resolve_reply", resolve)
+    answer = await send("What about the sources for AMD?", reply=source)
+    assert "AMD" in answer and "quoted" in answer and "/evidence AMD" in answer
+    assert "evidence 1" in answer
+    lookup.assert_not_called()
+    resolve.assert_not_called()
+    data["chat_graph"].ainvoke.assert_not_called()
+
+
+async def test_weekly_theme_question_uses_existing_skill(bot):
+    data, send = bot
+    for prompt in ("What are the strongest themes this week?", "Show me top themes this week"):
+        assert "Weekly review" in await send(prompt)
+        assert [c.args[1] for c in chat.read_discovery.await_args_list[-2:]] == [
+            "get_changes", "rank_research"
+        ]
+    data["chat_graph"].ainvoke.assert_not_called()
+
+
+async def test_trade_request_preserves_company_with_safe_research_alternative(bot):
+    data, send = bot
+    for prompt in ("Should I buy NVDA today?", "Should I sell Nvidia?", "Should I buy $SIMA?"):
+        answer = await send(prompt)
+        ticker = "SIMA" if "SIMA" in prompt else "NVDA"
+        assert "recommend" in answer and "buying or selling" in answer
+        assert f"/company {ticker}" in answer and "dated evidence" in answer
+    chat.read_discovery.assert_not_called()
+    data["chat_graph"].ainvoke.assert_not_called()

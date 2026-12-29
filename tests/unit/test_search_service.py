@@ -57,3 +57,5 @@ async def test_general_search_service_handles_missing_client() -> None:
 
     assert result.metadata["status"] == "unavailable"
     assert "unavailable" in result.answer.lower()
+    assert "/weekly" in result.answer and "/company SYMBOL" in result.answer
+    assert "/candidates" not in result.answer and "/signals" not in result.answer

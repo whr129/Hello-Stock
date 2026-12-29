@@ -183,6 +183,28 @@ def _coverage(
     return coverage, industries
 
 
+def _discovery_only(conn: Connection, gen: int, at: datetime, subject: str) -> bool:
+    matches = conn.execute(
+        text("""
+        WITH roster_at AS (
+            SELECT roster FROM discovery_read_coverage
+            WHERE roster_generation<=:g AND effective<=:at AND registered_at<=:at
+            ORDER BY roster_generation DESC LIMIT 1
+        )
+        SELECT DISTINCT issuer,status
+        FROM discovery_read_coverage JOIN roster_at USING (roster)
+        WHERE lower(issuer)=lower(:subject) OR lower(ticker)=lower(:subject)
+            OR EXISTS (
+                SELECT 1 FROM jsonb_array_elements_text(aliases) alias
+                WHERE lower(alias)=lower(:subject)
+            )
+        LIMIT 2
+        """),
+        {"g": gen, "at": at, "subject": subject},
+    ).all()
+    return len(matches) == 1 and matches[0].status == "discovery_only"
+
+
 def _facts(
     conn: Connection,
     gen: int,
@@ -301,7 +323,14 @@ def _matches(row: dict, q: Query) -> bool:
 
 
 def _cases(
-    links: list, events: dict, q: Query, at: datetime, coverage: dict
+    links: list,
+    events: dict,
+    q: Query,
+    at: datetime,
+    coverage: dict,
+    revisions: dict,
+    start: datetime,
+    end: datetime,
 ) -> tuple[list, list, list, set]:
     groups = defaultdict(list)
     for link in links:
@@ -323,9 +352,33 @@ def _cases(
         refs = list(dict.fromkeys(ref for fact in facts for ref in fact["refs"]))
         if head.status == "suspended":
             if q.baseline and q.baseline <= head.known_at < (q.end or at):
+                # Only a support replacement in this publication caused this suspension.
+                # Owner reverts and later corrections must not inherit a guessed cause.
+                causes = sorted(
+                    (
+                        event
+                        for event_id, event in events.items()
+                        if revisions[event_id][0] in ids
+                        and revisions[event_id][1] == head.generation
+                    ),
+                    key=lambda event: event["id"],
+                )
+                # Explain the theme impact here. The issuer correction carries the passage.
+                reason = "Recheck prior evidence."
+                if causes:
+                    reason = "A supporting disclosure changed."
+                    if len(ids) == 3 and any(event["withdrawn"] for event in causes):
+                        reason = "Fewer than three issuers still support the approved case."
+                causal_refs = [ref for event in causes for ref in event["refs"]]
+                receipt = list(dict.fromkeys(causal_refs + refs))
+                if len(receipt) > 20:
+                    # A full 20-witness theme still needs a reopenable withdrawal receipt.
+                    reason += " Earlier support is abbreviated."
                 corrections.append(
                     dict(
-                        id=head.id, title=f"{name} — suspended. Recheck prior evidence.", refs=refs
+                        id=head.id,
+                        title=f"{name} — suspended. {reason}",
+                        refs=receipt[:20],
                     )
                 )
             continue
@@ -354,6 +407,10 @@ def _cases(
             }
             for week in range(2)
         ]
+        in_window = [
+            fact for fact in facts if start <= datetime.fromisoformat(fact["recency"]) < end
+        ]
+        latest = max(in_window, key=lambda fact: (fact["recency"], fact["id"]), default=None)
         themes.append(
             dict(
                 **common,
@@ -371,6 +428,18 @@ def _cases(
                 active_weeks=None,
                 comparable=comparable,
                 support=sorted(ids),
+                **(
+                    {
+                        "latest_development": {
+                            key: latest[key]
+                            for key in ("ticker", "excerpt", "published_at", "recency", "refs")
+                        }
+                        if latest
+                        else None
+                    }
+                    if q.target == "themes"
+                    else {}
+                ),
             )
         )
         disclosures = [
@@ -486,7 +555,10 @@ def _select(
     latest = {}
     for event in events.values():
         latest.setdefault(event["event"], event)
-    themes, companies, corrections, scope = _cases(links, events, q, at, coverage)
+    revisions = {f["event_id"]: (f["previous"], f["generation"]) for f in facts}
+    themes, companies, corrections, scope = _cases(
+        links, events, q, at, coverage, revisions, start, end
+    )
     history = [
         v for v in events.values() if _matches(v, q) and (not q.theme or v["event"] in scope)
     ]
@@ -623,6 +695,17 @@ def read(
         rows, corrections, gaps = _select(
             conn, tool, q, at, start, end, pin["generation"], export, coverage, industries
         )
+        subject_status = {}
+        if (
+            tool == "get_companies"
+            and not rows
+            and not export
+            and not q.theme
+            and not q.references
+            and (q.issuer or q.company)
+            and _discovery_only(conn, pin["generation"], at, q.issuer or q.company)
+        ):
+            subject_status["subject_status"] = "discovery_only"
         if not coverage["screened"]:
             gaps.append("no_roster")
         if not q.references and (
@@ -659,6 +742,7 @@ def read(
             corrections=corrections[offset:cut],
             corrections_complete=cut >= len(corrections),
             next_cursor=next_cursor,
+            **subject_status,
         )
     except (ValueError, InvalidToken, OverflowError):
         return {"status": "invalid", "items": [], "corrections": []}

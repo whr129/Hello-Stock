@@ -185,7 +185,7 @@ async def test_reopen_after_withdrawal_preserves_warning_and_scoped_corrections(
         )
     )
     poll(conn, 3, expected=gen)
-    restricted(conn)
+    role = restricted(conn)
 
     async def raw(tool, args):
         return get(tool, **args)
@@ -197,11 +197,116 @@ async def test_reopen_after_withdrawal_preserves_warning_and_scoped_corrections(
     current = await run_report(
         ReportRequest(skill="daily-research", start=day(11), end=day(13), baseline=day(11)), raw
     )
-    assert current.text.startswith("Correction") and "withdrew" in current.text
+    assert current.text.startswith("Correction") and current.text.count("withdrew") == 1
     assert not current.items
     changes = get("get_changes", mode="corrections", theme=MECHANISM, baseline=day(11))
     assert any(row.get("withdrawn") for row in changes["corrections"])
+    correction = changes["corrections"][0]
+    assert "suspended" in correction["title"] and "three issuers" in correction["title"]
+    reopened = get("search_evidence", mode="exact", references=correction["refs"])
+    assert reopened["items"][0]["withdrawn"]
+    assert ref in correction["refs"]
+    assert any(row["current_warning"] == "superseded" for row in reopened["items"])
     assert not get("rank_research", target="themes")["items"]
+    from news_agent.discovery.publication import revoke
+
+    conn.execute(text("RESET ROLE"))
+    revoke(conn, "B", day(14))
+    conn.execute(text(f"SET LOCAL ROLE {role}"))
+    denied = get("search_evidence", mode="exact", references=correction["refs"])
+    assert denied["status"] == "unavailable" and denied["items"] == []
+
+
+def test_suspension_receipt_does_not_attribute_a_later_withdrawal_to_owner_revert(conn):
+    from news_agent.discovery.publication import owner_action
+
+    approve(conn)
+    owner_action(
+        conn,
+        owner=7,
+        sender=7,
+        chat=7,
+        mechanism=MECHANISM,
+        now=day(11),
+        action="revert",
+        expected=1,
+    )
+    gen = conn.scalar(
+        text(
+            "SELECT generation FROM discovery_checkpoints c "
+            "JOIN discovery_source_policies p ON p.id=c.policy WHERE p.issuer='B'"
+        )
+    )
+    poll(conn, 3, expected=gen)
+    restricted(conn)
+    correction = reader(conn)("get_changes", mode="corrections", theme=MECHANISM, baseline=day(10))[
+        "corrections"
+    ][0]
+    assert correction["title"].endswith("Recheck prior evidence.")
+    assert len(correction["refs"]) == 3
+
+
+def test_discovery_only_company_hint_is_scoped_and_pinned(conn):
+    restricted(conn)
+    get = reader(conn)
+    result = get("get_companies", company="simd")
+    assert result["items"] == [] and result["subject_status"] == "discovery_only"
+    assert "subject_status" not in get("get_companies", company="SIMD", theme="Other")
+    assert "subject_status" not in read(
+        conn,
+        "get_companies",
+        {"company": "SIMD"},
+        cipher=Fernet(Fernet.generate_key()),
+        clock=day(15),
+        export=True,
+    )
+    assert "subject_status" not in get("get_companies", company="SIMA")
+    assert "subject_status" not in get("get_companies", company="UNKNOWN")
+    assert "subject_status" not in get("get_companies")
+    assert "subject_status" not in get(
+        "get_companies", company="SIMD", as_of=day(1).replace(hour=12)
+    )
+
+
+def test_suspension_receipt_keeps_causal_revision_after_later_correction(conn):
+    approve(conn)
+    gen = conn.scalar(
+        text(
+            "SELECT generation FROM discovery_checkpoints c "
+            "JOIN discovery_source_policies p ON p.id=c.policy WHERE p.issuer='B'"
+        )
+    )
+    gen, _ = poll(conn, 3, expected=gen)
+    poll(
+        conn,
+        3,
+        expected=gen,
+        body="B withdrew optical production orders of $18m in Q2 2026.",
+        published_at=day(13),
+        observed_at=day(13),
+    )
+    restricted(conn)
+    get = reader(conn)
+    correction = get("get_changes", mode="corrections", theme=MECHANISM, baseline=day(11))[
+        "corrections"
+    ][0]
+    assert "$12m" not in correction["title"] and "$18m" not in correction["title"]
+    reopened = get("search_evidence", mode="exact", references=correction["refs"])
+    assert "$12m" in reopened["items"][0]["excerpt"]
+    assert reopened["items"][0]["current_warning"] == "superseded"
+
+
+def test_ranked_theme_latest_development_uses_requested_window(conn):
+    approve(conn)
+    restricted(conn)
+    get = reader(conn)
+    theme = get("rank_research", target="themes", start=day(9), end=day(11))["items"][0]
+    assert theme["latest_development"]["ticker"] == "SIMC"
+    assert "commissioned" in theme["latest_development"]["excerpt"]
+    assert theme["latest_development"]["refs"]
+    # Approval is in this interval; all supporting events were observed earlier.
+    theme = get("rank_research", target="themes", start=day(10), end=day(11))["items"][0]
+    assert theme["latest_development"] is None
 
 
 def test_pin_cannot_see_later_committed_approval_at_same_virtual_time(conn):

@@ -10,7 +10,7 @@ from telegram import Bot, BotCommandScopeChat, Update
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
-from news_agent.agent.router import skills_response
+from news_agent.agent.router import NON_TICKER_WORDS, skills_response
 from news_agent.bot.access import private_reader
 from news_agent.bot.handlers import split_telegram_message
 from news_agent.bot.public_evidence import public_evidence
@@ -31,6 +31,7 @@ from news_agent.v2.client import read_discovery
 from news_agent.v2.pilot_sources import ISSUER_FEEDS
 
 logger = logging.getLogger(__name__)
+EXPLICIT_SYMBOL = re.compile(r"\$[a-zA-Z]{1,5}(?:[.-][a-zA-Z])?|[A-Z]{1,5}(?:[.-][A-Z])?")
 
 MENU = {
     "help": "How to test the research bot",
@@ -149,11 +150,21 @@ def _research_text(text: str, settings: Settings) -> str:
         re.I,
     ):
         return "/research"
+    themes = re.fullmatch(
+        r"(?:what are|show me|list) (?:the )?(?:(?:strongest|top|approved|leading) )?"
+        r"themes (this week|today)",
+        phrase,
+        re.I,
+    )
+    if themes:
+        return "/weekly" if themes[1].casefold() == "this week" else "/themes"
     aliases = _alias_map_from_settings(settings)
     symbols = set(aliases.values()) | ISSUER_FEEDS.keys()
     names = re.split(r"\s*(?:,|/|&|\band\b|\bor\b)\s*", phrase, flags=re.I)
     if len(names) > 1 and all(
-        aliases.get(name.casefold(), name.lstrip("$").upper()) in symbols for name in names
+        aliases.get(name.casefold(), name.lstrip("$").upper()) in symbols
+        or EXPLICIT_SYMBOL.fullmatch(name)
+        for name in names
     ):
         raise ValueError("Choose one company")
     match = re.fullmatch(
@@ -167,7 +178,7 @@ def _research_text(text: str, settings: Settings) -> str:
         return text
     name, day = match.groups()
     ticker = aliases.get(name.casefold(), name.lstrip("$").upper())
-    if ticker in symbols:
+    if ticker in symbols or (EXPLICIT_SYMBOL.fullmatch(name) and ticker not in NON_TICKER_WORDS):
         return f"/company {ticker}" + (f" {day}" if day else "")
     if (
         re.fullmatch(r"(?:what|how) about (?:it|this|that|them)", phrase, re.I)
@@ -203,6 +214,21 @@ async def _press(factory, now, *, query="", since=None, observation_id=None, gap
 async def _prepare(data: dict, owner: int, message, now: datetime):
     text = (message.text or "").strip()
     factory, settings = data["session_factory"], data["settings"]
+    trading = re.fullmatch(
+        r"(?:should|can) I (?:buy|sell|trade) (.+?)(?: today| now)?[?.!]*",
+        text,
+        re.I,
+    )
+    if trading:
+        try:
+            target = _research_text(trading[1], settings)
+        except ValueError:
+            target = ""
+        if target.startswith("/company "):
+            return (
+                f"I can't recommend buying or selling {target.removeprefix('/company ')}. "
+                f"Use {target} to review its dated evidence, developments and uncertainties."
+            )
     try:
         text = _research_text(text, settings)
     except ValueError:
@@ -246,6 +272,19 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
         return None
 
     reply = getattr(message, "reply_to_message", None)
+    named_sources = re.fullmatch(
+        r"(?:(?:what about|show me|give me) (?:the )?)?"
+        r"(?:sources?|evidence|articles?|links?) (?:for|about) (\$?[\w. -]{1,128})[?.!]*",
+        text,
+        re.I,
+    )
+    if reply and named_sources:
+        query = named_sources[1].rstrip("?.!").strip().lstrip("$")
+        query = _alias_map_from_settings(settings).get(query.casefold(), query)
+        return (
+            f"Choose an item from the quoted result, or start a new search for {query}. "
+            f"Reply with “evidence 1” for the quoted item, or send /evidence {query}."
+        )
     prompt = " ".join(text.removeprefix("/").rstrip("?.!").split())
     if command == "/evidence":
         prompt = "evidence" + (" " + parts[1] if len(parts) > 1 else "")
@@ -345,8 +384,6 @@ def _pages(req: ReportRequest, report: Report):
                 reason += "\nTap /evidence_today for today’s unverified market headlines and links."
             else:
                 reason += "\nTry /discovery for leads or /evidence NVDA for public articles."
-        elif report.status == "unavailable":
-            reason = "The requested evidence is unavailable. No other source was substituted."
         elif report.status == "complete":
             reason = "No qualifying items in this period."
             if report.policy == "C":
