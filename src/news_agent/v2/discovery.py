@@ -3,18 +3,22 @@
 Vectors expand recall; they never assert a company relationship or publish a theme.
 """
 
+import asyncio
 import hashlib
 import math
-import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, select, text
 from sqlalchemy.orm import aliased
 
-from news_agent.ingestion.dedupe import content_hash
+from news_agent.ingestion.polling import poll_time
+from news_agent.research.extraction import sector_keywords_from_settings
+from news_agent.settings import Settings
 from news_agent.storage.models import Source
 from news_agent.v2.models import EventIssuer, EventRevision, MarketObservation, Theme
+from news_agent.v2.theme_candidates import candidate_phrases as candidate_phrases
+from news_agent.v2.theme_candidates import group_news
 
 
 def valid_embedding(vector) -> bool:
@@ -113,53 +117,77 @@ async def hybrid_search(
     return [rows[key] for key in sorted(ranks, key=lambda k: (-ranks[k], -k))[:limit]]
 
 
-STOP_WORDS = set(
-    "the a an and or in on to of for with from at by as is are was be this "
-    "that it its new says said stock stocks shares company market markets".split()
-)
+async def _dense_neighbors(session, rows, now: datetime) -> dict[int, list[int]]:
+    ids = [
+        row.id
+        for row, _ in rows
+        if row.embedding_model
+        and valid_embedding(row.embedding)
+        and (stamp := poll_time(row.metadata_json.get("embedding_at")))
+        and row.observed_at <= stamp <= now
+    ]
+    if len(ids) < 2:
+        return {key: [] for key in ids}
+    # Rank within the authorized batch only. Unrelated embeddings must never change the shortlist.
+    result = await session.execute(
+        text("""
+        WITH batch AS MATERIALIZED (
+            SELECT id, embedding_model, embedding FROM market_observations
+            WHERE id = ANY(CAST(:ids AS integer[]))
+        )
+        SELECT b.id, ARRAY(
+            SELECT p.id FROM batch p
+            WHERE p.id < b.id AND p.embedding_model = b.embedding_model
+            ORDER BY p.embedding <=> b.embedding, p.id LIMIT 10
+        ) FROM batch b
+    """),
+        {"ids": ids},
+    )
+    return dict(result.all())
 
 
-def candidate_phrases(title: str) -> set[str]:
-    words = re.findall(r"[a-z][a-z-]{2,}", title.lower())
-    return {
-        " ".join(pair)
-        for pair in zip(words, words[1:], strict=False)
-        if not any(word in STOP_WORDS for word in pair)
-    }
-
-
-async def discover_themes(session, *, now: datetime | None = None, mode: str = "off") -> dict:
+async def discover_themes(
+    session, *, now: datetime | None = None, mode: str = "off", settings: Settings | None = None
+) -> dict:
     if mode not in {"off", "observe", "publish"}:
         raise ValueError("invalid theme discovery mode")
     if mode == "off":
         return {"candidates": 0}
     now = now or datetime.now(UTC)
-    rows = list(
-        await session.scalars(
+    since = now - timedelta(hours=48)
+    lexemes = func.tsvector_to_array(func.to_tsvector("english", MarketObservation.title))
+    rows = (
+        await session.execute(
             evidence_query(now)
+            .add_columns(lexemes)
             .where(
                 Source.config["discovery_enabled"].as_boolean().is_(True),
-                MarketObservation.observed_at >= now - timedelta(hours=48),
-                MarketObservation.metadata_json["historical_partial"].as_boolean().is_not(True),
+                MarketObservation.origin != "",
+                MarketObservation.observed_at >= since,
+                MarketObservation.published_at >= since,
+                MarketObservation.metadata_json["historical_partial"].as_boolean().is_(False),
+                MarketObservation.metadata_json["partial_history"].as_boolean().is_(False),
+                MarketObservation.metadata_json["publication_time_recovered"]
+                .as_boolean()
+                .is_not(True),
             )
             .order_by(MarketObservation.id.desc())
             .limit(1000)
         )
+    ).all()
+    dense = await _dense_neighbors(session, rows, now)
+    leads, stats = await asyncio.to_thread(
+        group_news, rows[::-1], dense, sector_keywords_from_settings(settings)
     )
     themes = list(await session.scalars(select(Theme).where(Theme.known_at <= now)))
     known_aliases = {
         alias.lower() for theme in themes for alias in [theme.name, *(theme.aliases or [])]
     }
-    groups = defaultdict(list)
-    for row in rows:
-        for phrase in candidate_phrases(row.title) - known_aliases:
-            groups[phrase].append(row)
     saved = 0
-    # Bounded review queue, never promote based on semantic proximity alone.
-    for phrase, observations in sorted(groups.items(), key=lambda pair: -len(pair[1]))[:20]:
-        if len({row.origin for row in observations}) < 3:
-            continue
-        if len({content_hash(row.title, row.excerpt) for row in observations}) < 3:
+    for phrase, ids in leads:
+        if saved >= 20:
+            break
+        if phrase in known_aliases:
             continue
         key = "candidate:" + hashlib.sha256(phrase.encode()).hexdigest()[:32]
         from news_agent.v2.capture import _lock
@@ -175,13 +203,13 @@ async def discover_themes(session, *, now: datetime | None = None, mode: str = "
                 aliases=[phrase],
                 status="candidate",
                 definition="Review required. Evidence observation IDs: "
-                + ", ".join(str(row.id) for row in observations[:20]),
+                + ", ".join(str(key_id) for key_id in ids[:20]),
                 known_at=now,
             )
         )
         saved += 1
     await session.flush()
-    return {"candidates": saved}
+    return {"candidates": saved, **stats}
 
 
 async def attach_embedding(

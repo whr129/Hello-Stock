@@ -212,6 +212,7 @@ def _batch(session: Session, version: str, key: str) -> dict[str, int]:
                 doc = "unresolved"
         if previous and isinstance(doc, Document) and previous.commitment != doc.commitment:
             doc = "unresolved"
+        diagnostics = []
         # A receipt proves an arrival, never that the release inventory is complete.
         expected, statuses = capture(
             conn,
@@ -221,6 +222,7 @@ def _batch(session: Session, version: str, key: str) -> dict[str, int]:
             now=now,
             expected=expected,
             complete=False,
+            shadow=diagnostics,
         )
         status = doc if isinstance(doc, str) else statuses[0]
         session.execute(
@@ -232,6 +234,13 @@ def _batch(session: Session, version: str, key: str) -> dict[str, int]:
             )
         )
         counts[status] += 1
+        for diagnostic in diagnostics:
+            counts["dedup_checked"] += 1
+            counts["dedup_" + diagnostic.match.kind] += 1
+            if diagnostic.match.fallback:
+                counts["dedup_fallback"] += 1
+            if diagnostic.truncated:
+                counts["dedup_truncated"] += 1
         if previous and status in {"excluded", "unresolved"}:
             # A correction that cannot be linked safely must not leave old claims readable.
             revoke(conn, policy.source, now)

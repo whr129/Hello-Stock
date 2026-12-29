@@ -66,7 +66,7 @@ async def _legacy_theme_cycle(factory: async_sessionmaker, settings: Settings) -
     async with factory.begin() as session:
         settings.require_legacy_theme_writer()
         mode = settings.theme_discovery_mode
-        result = await discover_themes(session, mode=mode)
+        result = await discover_themes(session, mode=mode, settings=settings)
         settings.require_legacy_theme_writer()
         if mode != settings.theme_discovery_mode:
             raise ValueError("Legacy theme mode changed during discovery")

@@ -35,7 +35,20 @@ populated discovery schema as a shortcut to roll back an application.
 3. With a fresh, verified read-only V2 connection already configured, run `psql -X -v ON_ERROR_STOP=1 -f scripts/audit-issuer-capture.sql` from the checkout. See `tests/evaluation/discovery/replay/README.md`. Share only the nine issuer rows and total. Report recent polls and current failures separately, excluded arrivals, original and revised counts, fraction within 30 minutes, median and p95. Preserve missing values. A December 25 sample saw activity on nine feeds but only one original arriving 43.3 hours late. That is historical context.
 4. Give the owner a brief inventory of what is running, what is published, gaps and the next safe action. Continue independent development if credentials, service access or an owner decision blocks one step.
 
+## Private discovery rollout
+
+The [hourly news path](v2-capture.md#discovery-and-search) uses the existing
+V2 writer in observe mode. Keep the separate issuer writer off until enrollment
+and a controlled cutover. Private candidates and aggregate copy counts are the
+only intended new production outputs. The [automatic approval path](discovery-data-design.md#prepared-automatic-approval)
+is prepared for later activation. No paid discovery or new sends are enabled.
+
+The [Telegram upgrade plan](telegram-upgrade.md) retains the pending roadmap
+and defines owner chat checks. It does not change the live command set.
+
 ## Remaining work
+
+The following items remain pending for the issuer rollout.
 
 - **Production baseline.** Follow `docs/ci-cd.md` for any authorized deployment. Verify the actual schema and volume, exact image revision, backup, isolated restore and rollback compatibility. Keep discovery off during initial promotion and verify V2 bot, scheduler, alerts and any already active MCP service. Avoid a second sender or duplicate polling. Never run tests, replay, or experimental jobs against the production tunnel.
 - **Runtime engineering.** Preserve the isolated recording and voting paths. Before expanding capture, review rights on each new optical source, test bounded retrieval and reconcile all revisions against an independent inventory. Measure admission recall and the receipt query on a realistic archive. The current adapter accepts one explicit product and commitment. It cannot establish broad no-hint discovery. Keep proposals, approvals, embeddings, ranking C and new messaging off. For an authorized model trial, validate live pricing and wire compatibility, pin unchanged requests, use the durable spending boundary and recheck evidence, owner actions and the writer epoch before any publication. Demonstrate recovery from uncertain costs and provider failure. Check for missing capabilities against the engineering sequence before declaring P0 or P1 complete.

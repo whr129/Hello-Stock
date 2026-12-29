@@ -192,7 +192,7 @@ def parse_proposal(payload: dict, product: str, changes: tuple[str, ...]) -> Pro
 
 def parse_vote(payload: dict) -> Vote:
     _billable(payload, OPENAI_DECISION_MODEL)
-    if payload.get("status") != "completed":
+    if "status" in payload and payload["status"] != "completed":
         raise ValueError("Unexpected decision")
     answers = payload.get("answers")
     if not isinstance(answers, list) or len(answers) != len(_QUESTIONS):

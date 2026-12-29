@@ -2,8 +2,9 @@
 
 This page describes the existing V2 application. The [discovery engineering
 plan](discovery-engineering.md) and [migration checklist](discovery-migration.md)
-describe the next release path. Dynamic reports, automatic approvals and
-new notification rules are planned changes. V2 remains the runtime described here.
+describe the next release path. V2 can find private theme candidates. Automatic
+approval is prepared but disconnected. Dynamic reports and new Telegram sends
+are pending. See the [chat upgrade and owner tests](telegram-upgrade.md).
 
 [Migration and operating status](v2-migration-report.md) · [Evaluation protocol](v2-benchmark.md) ·
 [Data infrastructure review](../reports/eval/data-infrastructure-20261225.md)
@@ -18,6 +19,8 @@ flowchart TD
     Issuers[9 issuer feeds] --> Verify[Check owner, URL, publication time and text]
     Public[Public news and macro feeds] --> Store[(PostgreSQL · articles and evidence revisions)]
     Verify --> Store
+    Store -->|Opted-in news only| Match[Hourly hybrid copy check]
+    Match -->|Three distinct news hosts| Candidates[(Private theme candidates)]
     Store --> Gate{Fresh approved evidence?}
     Gate -->|Yes| Group[Group by event and remove copies]
     Group -->|New facts| Decide[Alert decision and budget check]
@@ -41,6 +44,7 @@ flowchart TD
 | [Alerts](market-research/alerts.md) | Decide whether a new event warrants an interruption. | Independent of the six-company ranking pilot, price data and report schedule. |
 | [Research pilot](v2-scoring.md) | Evaluate event materiality, company priority and industry breadth for six issuers. | The same completed runs still supply research reads. An absent score stays unknown. |
 | [Search](v2-capture.md) | Combine text and optional vector results for research and theme review. | Similarity alone cannot establish ownership or change a score. |
+| [Private discovery](v2-capture.md#discovery-and-search) | Group copies and surface shared actions or recurring phrases. | A candidate cannot authorize a theme, change rankings or trigger a message. |
 | [MCP](v2-mcp.md) | Read completed results and check current source access. | No refresh, model call, message send or market quote. Keep access on the VPS until Tailscale. |
 | [Telegram](v2-telegram.md) | Deliver urgent alerts, summarize daily changes when enabled and answer private follow-ups. | Replies use the saved evidence version. General chat and admin commands stay separate. |
 | [Evaluation](v2-replay.md) | Compare prior rankings with later market outcomes. | Price sampling is opt-in. Replay cannot send alerts or tune live policy. |
