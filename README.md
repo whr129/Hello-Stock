@@ -4,6 +4,9 @@ A private Telegram research assistant backed by PostgreSQL and pgvector. The
 scheduler collects market evidence and freezes dated results. Telegram and a
 VPS-local MCP service read those results. Research is informational.
 
+**[Continue discovery work locally](docs/local-handoff.md)** — Start with the
+read-only VPS audit, then follow the remaining P0 and P1 work and evaluation plan.
+
 **[Offline discovery results](reports/eval/discovery-verification-20261228.md)** · [Architecture and rollout](docs/discovery-engineering.md) ·
 [Seven MCP tools](docs/discovery-mcp.md) · [Dynamic report skills](docs/discovery-interfaces.md) ·
 [Migration checklist](docs/discovery-migration.md). The current V2 service
