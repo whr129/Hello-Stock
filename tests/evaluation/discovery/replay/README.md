@@ -122,11 +122,21 @@ For the 30 days ending at `measured_utc`, interpret the columns as follows.
 | Column | Meaning |
 | --- | --- |
 | `configured`, `recent_poll` | Fixed public issuer sources passing the collector configuration checks and those returning at least one item in the last two hours. Partial batches count. |
-| `latest_poll_error` | Configured feeds with a current recorded failure or incomplete batch. A feed can have both a recent poll and an error. No recorded error does not establish a recent poll. |
-| `public_observations` | Public arrivals on those feeds. This includes rows rejected by the next two checks. |
-| `excluded_identity`, `excluded_clock_or_import` | Identity, URL or scope mismatch first, then imports, imprecise or inconsistent timestamps. The groups do not overlap. |
-| `originals`, `revisions` | Remaining first versions and later versions. An amendment may retain the original publication time. |
-| `within_30m`, `median_minutes`, `p95_minutes` | Count captured within 30 minutes, median and nearest-rank p95 from publication to observation, for originals only. Null delay means no qualifying originals. The total pools arrivals. |
+| `latest_poll_error` | Feeds with a current transport or evidence error. A feed can have both a recent poll and an error. |
+| `pending_sweeps` | Feeds with unchecked detail pages deferred by the request limit at the last poll. These can be catching up on schedule. |
+| `public_observations` | Public arrivals on those feeds. This includes rows rejected by the exclusion checks below. |
+| `excluded_identity` | Identity, URL or scope mismatch. This check runs first. |
+| `excluded_clock_or_import` | Explicit backfill, recovered or imprecise publication time, inconsistent timestamps, unknown history flags or missing source registration time. This check runs second. |
+| `excluded_archive_or_pre_enrollment` | Remaining arrivals marked historical, or published/observed before the source row's `created_at`. These are archive arrivals, not evidence of slow live capture. The three exclusion groups do not overlap. |
+| `originals`, `revisions` | Remaining post-enrollment first versions and later versions. An amendment may retain the original publication time. |
+| `within_30m`, `within_30m_fraction`, `median_minutes`, `p95_minutes` | Count and share captured within 30 minutes, median and nearest-rank p95 from publication to observation, for post-enrollment originals only. The share and delays are null when the original count is zero. The total pools qualifying arrivals. |
+
+Registration uses `sources.created_at`, not the first successful poll or a later
+policy review. Registration does not prove the collector was continuously running.
+Pauses after registration count toward lag until the collector flags a first
+capture as historical (older than 72 hours). Check excluded counts and compare
+against the independent archive to detect longer outages and missing releases.
+The benchmark leaves stored observations and alert eligibility unchanged.
 
 Investigate stale polls, rejected rows and low counts before deciding how
 much history to replay. Thirty minutes is a diagnostic cutoff. Feed success
@@ -168,7 +178,12 @@ PYTHONPATH=src .venv/bin/python -m news_agent.evaluation.discovery.v2_history \
 ```
 
 `v2_snapshot` gives the whole snapshot's median and nearest-rank p95 from
-publication to **first capture of originals**, plus exclusions. Each cutoff
+publication to **first capture of post-enrollment originals**, original and
+revision counts, within-30-minute count/share, and exclusions. Identity failures,
+`import_or_time`, and `archive_or_pre_enrollment` are separate non-overlapping
+groups. Source enrollment uses the frozen `sources.created_at`; archive labels
+before registration fail scope validation rather than becoming live capture
+misses. With no qualifying originals the share and both lag percentiles stay null. Each cutoff
 separately compares available excerpts to the archive, including later
 revisions. A late revision can still correct a claim even when it is too old
 for the urgent alert path. Historical imports, recovered dates and headlines
@@ -183,8 +198,10 @@ cutoff for analysis. Actual processing completion, theme approval, sending and
 investment lead time remain unknown. Usability lag stays null. The
 [December 25 audit](../../../../reports/eval/data-infrastructure-20261225.md)
 saw all nine issuers polled successfully and just one new original, captured
-43.3 hours late. That small sample illustrates why polling health alone
-cannot establish discovery quality.
+43.3 hours after publication under the previous audit definition. That historical
+number did not exclude pre-registration publication; rerun the current audit
+before interpreting it as live capture latency. Polling health alone cannot
+establish discovery quality.
 
 For an amendment, archive `published_at` must be the independently verified
 release time **of that revision**. If the feed kept the original timestamp,

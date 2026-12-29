@@ -209,7 +209,7 @@ async def test_shadow_mode_preserves_v2_publication_and_requires_enrollment(monk
     assert {key: interval for key, (_, interval) in tasks.items()} == {
         "headline_discovery": 905,
         "research_projection": 900,
-        **({"issuer_releases": 3600, "discovery_capture": 300} if enrolled else {}),
+        **({"issuer_releases": 900, "discovery_capture": 300} if enrolled else {}),
     }
     assert await tasks["research_projection"][0]() == {"disabled": 1, "run_id": 71}
     publish.assert_awaited_once()

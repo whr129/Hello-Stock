@@ -72,7 +72,7 @@ from news_agent.research.source_health import is_primary_article
 from news_agent.settings import Settings
 from news_agent.storage.models import Article, Source
 from news_agent.storage.queries import distinct_on
-from news_agent.v2.eligibility import alert_article_eligibility
+from news_agent.v2.eligibility import alert_article_eligibility, issuer_pages_current
 from news_agent.v2.pilot_sources import issuer_source_ticker
 
 
@@ -812,6 +812,8 @@ class MarketAlertService:
         if (getattr(source, "poll_health", None) or {}).get("error"):
             return False
         config = getattr(source, "config", None) or {}
+        if not issuer_pages_current(config, now - timedelta(hours=2), now):
+            return False
         fast_success = config.get("alert_last_success_at")
         if fast_success is not None:
             try:

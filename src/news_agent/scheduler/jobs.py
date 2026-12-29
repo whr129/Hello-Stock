@@ -111,7 +111,8 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
                     tasks.create_task(
                         _market_periodic(
                             "issuer_releases", lambda: _collect_issuers(factory),
-                            300 if alert_settings.market_alerts_enabled else 3600, trace, stop,
+                            # Hourly polls cannot cover ten pages in a two-hour window.
+                            300 if alert_settings.market_alerts_enabled else 900, trace, stop,
                         ),
                         name="issuer-releases",
                     )
@@ -167,7 +168,7 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
 async def _collect_issuers(factory: async_sessionmaker) -> dict[str, int]:
     from news_agent.v2.issuer_feeds import ISSUER_FEEDS, collect_issuer_feeds
 
-    processed = failed = waiting = 0
+    processed = failed = waiting = pending = deferred = non_releases = 0
     for ticker in ISSUER_FEEDS:
         async with factory.begin() as session:
             result = await collect_issuer_feeds(session, tickers=[ticker], limit=3)
@@ -176,6 +177,9 @@ async def _collect_issuers(factory: async_sessionmaker) -> dict[str, int]:
             waiting += 1
             continue
         processed += counts.get("observations_processed", 0)
+        pending += counts.get("pending_pages", 0)
+        deferred += counts.get("deferred_pages", 0)
+        non_releases += counts.get("skipped", {}).get("non_release", 0)
         if (
             not counts.get("observations_processed")
             or counts.get("page_errors")
@@ -184,6 +188,9 @@ async def _collect_issuers(factory: async_sessionmaker) -> dict[str, int]:
             failed += 1
     return {
         "sources": len(ISSUER_FEEDS) - waiting,
+        "pending_pages": pending,
+        "deferred_pages": deferred,
+        "non_releases": non_releases,
         "observations_processed": processed,
         "failed": failed,
     }

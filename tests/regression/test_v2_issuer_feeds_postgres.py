@@ -427,3 +427,64 @@ async def test_issuer_catchup_cursor_persists_without_claiming_complete_coverage
         assert calls[-1]["page_after"] == item["url"]
         assert item["url"] in calls[-1]["known_urls"]
         await session.rollback()
+
+
+async def test_page_budget_progress_does_not_back_off_or_claim_unchecked_pages(
+    sessions, monkeypatch,  # noqa: F811
+):
+    from news_agent.ingestion.polling import poll_interrupted, poll_paused
+
+    now = datetime.now(UTC).replace(microsecond=0)
+    ticker = "KLAC"
+    feed_url, path, issuer = ISSUER_FEEDS[ticker]
+    owner = SimpleNamespace(ticker=ticker, issuer_id=issuer, aliases=[])
+    prefix = f"https://ir.kla.com{path}123/{uuid4().hex}-"
+    entries = [
+        dict(link=prefix + str(i), title="Results", published=now.isoformat(),
+             published_parsed=now.utctimetuple(), summary="")
+        for i in range(10)
+    ]
+    requested = []
+
+    def fetch(client, url, size):
+        if url == feed_url:
+            return b"feed"
+        requested.append(url)
+        return b'<article class="full-news-article"><p>Our release about the quarter.</p></article>'
+
+    monkeypatch.setattr(issuer_feeds, "_fetch", fetch)
+    monkeypatch.setattr(issuer_feeds.feedparser, "parse", lambda _: SimpleNamespace(
+        bozo=False, version="rss20", entries=entries,
+    ))
+    async with sessions() as session:
+        source = await issuer_feeds.issuer_source(session, ticker)
+        for cycle in range(5):
+            # Exercise the slower schedule used when alerts are off.
+            at = now + timedelta(minutes=cycle * 15)
+            result = await issuer_feeds.collect_issuer_feeds(
+                session, tickers=[ticker], limit=3, now=at,
+            )
+            assert result[ticker]["observations_processed"] == 3
+            assert result[ticker]["missed_releases"] == 0
+            assert result[ticker]["deferred_pages"] == 7
+            assert not poll_interrupted(source) and not poll_paused(source, at)
+            if len(set(requested)) < len(entries):
+                assert not covered_issuers([source], [owner], at, now)
+                assert await session.get(SourceCursor, f"capture:source:{source.id}") is None
+            await session.flush()
+            session.expire(source, ["config"])
+            await session.refresh(source, ["config"])
+        assert len(set(requested)) == len(entries)
+        assert len(requested) == 15
+        assert covered_issuers([source], [owner], at, now) == {issuer}
+        cursor = await session.get(SourceCursor, f"capture:source:{source.id}")
+        assert datetime.fromisoformat(cursor.cursor["last_success_at"]) == min(
+            map(datetime.fromisoformat, source.config["issuer_page_checks"].values())
+        )
+        assert not covered_issuers([source], [owner], at, at)
+        # A stale sweep cannot confer fresh coverage just because three pages were read.
+        at += timedelta(hours=3)
+        result = await issuer_feeds.collect_issuer_feeds(session, tickers=[ticker], limit=3, now=at)
+        assert result[ticker]["pending_pages"] == 7
+        assert not covered_issuers([source], [owner], at, now)
+        await session.rollback()

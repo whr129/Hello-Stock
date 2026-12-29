@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import hashlib
 import json
 import re
 from calendar import timegm
@@ -16,7 +17,7 @@ from sqlalchemy import select
 
 from news_agent.ingestion.dedupe import content_hash
 from news_agent.ingestion.errors import error_code, retry_after
-from news_agent.ingestion.polling import poll_paused, record_poll
+from news_agent.ingestion.polling import poll_paused, poll_time, record_poll
 from news_agent.storage.database import create_session_factory
 from news_agent.storage.models import Article, Source
 from news_agent.storage.repositories import ArticleRepository
@@ -32,6 +33,7 @@ from news_agent.v2.pilot_sources import (
     _ReleasePage,
     issuer_release_url,
     issuer_source_ticker,
+    tesla_non_release,
 )
 
 
@@ -93,6 +95,7 @@ def fetch_releases(
     ticker: str, *, limit: int, now: datetime,
     known_urls: set[str] | None = None, page_after: str | None = None,
     unseen_after: str | None = None,
+    page_checks: dict[str, str] | None = None,
 ) -> dict:
     """Fetch bounded public text without following redirects or untrusted feed targets."""
     started = perf_counter()
@@ -102,13 +105,16 @@ def fetch_releases(
         raise ValueError("Invalid or empty RSS feed")
     items, seen = [], set()
     sampled_pages = 0
+    checks = {}
+    pending = 0
     page_error = retry_at = None
     skipped: Counter[str] = Counter()
     candidates = []
     for entry in data.entries[:200]:
         item = release_entry(ticker, entry, now)
         if item is None:
-            skipped["invalid_entry"] += 1
+            benign = ticker == "TSLA" and tesla_non_release(entry)
+            skipped["non_release" if benign else "invalid_entry"] += 1
             continue
         if item["url"] in seen:
             skipped["duplicate"] += 1
@@ -132,14 +138,22 @@ def fetch_releases(
                       if item["url"] == page_after), 0)
         pages = pages[after:] + pages[:after]
     else:
+        unseen.sort(key=lambda item: item["published_at"] < now - ISSUER_FRESHNESS)
         pages = unseen[:new_slots] + rechecks[:1] + unseen[new_slots:] + rechecks[1:]
     candidates = inline + pages
     blocked = False
     last_page_url = last_unseen_url = None
     for item in candidates:
         if len(item["text"]) < 30 and ticker in PRESS_ROOMS:
+            # A changed title, date or teaser invalidates a previous check of the same URL.
+            key = hashlib.sha256(json.dumps(item, default=str, sort_keys=True).encode()).hexdigest()
             if sampled_pages >= limit or blocked:
                 skipped["page_limit"] += 1
+                checked = poll_time((page_checks or {}).get(key))
+                if item["url"] in known and checked and now - timedelta(hours=2) <= checked <= now:
+                    checks[key] = checked.isoformat()
+                else:
+                    pending += 1
                 continue
             sampled_pages += 1
             if limit == 1 or item["url"] in known:
@@ -154,6 +168,7 @@ def fetch_releases(
                     body = clean_text(value)
                     if len(body) >= 30 and body != item["title"]:
                         item["text"] = body
+                        checks[key] = now.isoformat()
                         break
             except (OSError, ValueError) as exc:
                 skipped["page_error"] += 1
@@ -173,6 +188,8 @@ def fetch_releases(
         "last_page_url": last_page_url,
         "last_unseen_url": last_unseen_url,
         "sampled_pages": sampled_pages,
+        "page_checks": checks,
+        "pending_pages": pending,
         "page_errors": skipped["page_error"],
         "page_error": page_error,
         "retry_at": retry_at,
@@ -291,7 +308,11 @@ async def collect_issuer_feeds(
                 continue
             known_urls = set(await session.scalars(
                 select(MarketObservation.provider_key)
-                .where(MarketObservation.source_identity == source_identity(source))
+                .where(
+                    MarketObservation.source_identity == source_identity(source),
+                    MarketObservation.source_id == source.id,
+                    MarketObservation.public.is_(True),
+                )
                 .order_by(MarketObservation.observed_at.desc())
                 .limit(2000)
             ))
@@ -299,27 +320,32 @@ async def collect_issuer_feeds(
                 fetch_releases, ticker, limit=limit, now=now or datetime.now(UTC),
                 known_urls=known_urls, page_after=(source.config or {}).get("issuer_page_after"),
                 unseen_after=(source.config or {}).get("issuer_unseen_after"),
+                page_checks=(source.config or {}).get("issuer_page_checks"),
             )
             observed = now or datetime.now(UTC)
             async with session.begin_nested():
                 for item in batch["items"]:
                     await _capture_release(session, source, ticker, item, observed)
                 skipped = batch.get("skipped", {})
+                deferred = skipped.get("page_limit", 0)
+                pending = batch.get("pending_pages", deferred)
+                checks = batch.get("page_checks", {})
                 missed = (
                     batch["page_errors"]
                     + skipped.get("missing_text", 0)
-                    + skipped.get("page_limit", 0)
                     + skipped.get("invalid_entry", 0)
                     + batch.get("unexamined_entries", 0)
                 )
+                config = dict(source.config or {})
                 if batch.get("last_page_url"):
-                    source.config = dict(source.config or {}) | {
-                        "issuer_page_after": batch["last_page_url"]
-                    }
+                    config["issuer_page_after"] = batch["last_page_url"]
                 if batch.get("last_unseen_url"):
-                    source.config = dict(source.config or {}) | {
-                        "issuer_unseen_after": batch["last_unseen_url"]
-                    }
+                    config["issuer_unseen_after"] = batch["last_unseen_url"]
+                source.config = config | {
+                    "issuer_page_checks": checks,
+                    "issuer_pending_pages": pending,
+                    "issuer_non_releases": skipped.get("non_release", 0),
+                }
                 source.last_fetched_at = observed
                 if batch["items"]:
                     source.last_success_at = observed
@@ -329,7 +355,11 @@ async def collect_issuer_feeds(
                 elif not batch["items"]:
                     source.last_error = "no_evidence"
                 else:
-                    await mark_captured(session, source.id)
+                    if not pending:
+                        through = min(
+                            map(datetime.fromisoformat, checks.values()), default=observed
+                        )
+                        await mark_captured(session, source.id, through=through)
                     source.last_error = None
                 record_poll(
                     source, "issuer", observed, duration_ms=int((perf_counter() - started) * 1000),
@@ -342,6 +372,8 @@ async def collect_issuer_feeds(
                 "sampled_pages": batch["sampled_pages"],
                 "page_errors": batch["page_errors"],
                 "missed_releases": missed,
+                "deferred_pages": deferred,
+                "pending_pages": pending,
                 "skipped": skipped,
             }
         except (OSError, ValueError) as exc:

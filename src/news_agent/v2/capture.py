@@ -451,7 +451,7 @@ if __name__ == "__main__":
     asyncio.run(_main(parser.parse_args().batch_size))
 
 
-async def mark_captured(session, source_id: int) -> None:
+async def mark_captured(session, source_id: int, *, through: datetime | None = None) -> None:
     """Commit the ingestion watermark with the observations, never before them."""
     identity = f"capture:source:{source_id}"
     await _lock(session, identity)
@@ -460,7 +460,7 @@ async def mark_captured(session, source_id: int) -> None:
         cursor = SourceCursor(source_identity=identity)
         session.add(cursor)
     now = datetime.now(UTC)
-    cursor.cursor = {"last_success_at": now.isoformat()}
+    cursor.cursor = {"last_success_at": (through or now).isoformat()}
     cursor.updated_at = now
 
 

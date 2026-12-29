@@ -199,8 +199,9 @@ Preview the fixed URLs with `python -m news_agent.v2.issuer_feeds`. For one
 manual poll use `--apply --limit 3`. Repeat `--ticker` to select specific feeds.
 The scheduler requires both `CHANGE_CAPTURE_ENABLED=true` and
 `ISSUER_FEEDS_ENABLED=true`. It polls nine feeds every five minutes when alerts
-are enabled and hourly otherwise, up to three releases per feed. A successful
-poll can return old releases.
+are enabled and every 15 minutes otherwise. Each poll examines up to 200 RSS
+entries and fetches at most three detail pages per feed. A successful poll can
+return old releases. See [rolling coverage](collection-reliability.md#bounded-issuer-catch-up).
 
 | Check | Result |
 | --- | --- |

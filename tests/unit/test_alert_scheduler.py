@@ -8,7 +8,7 @@ from news_agent.scheduler import jobs
 from news_agent.settings import Settings
 
 
-@pytest.mark.parametrize("enabled,interval", [(False, 3600), (True, 300)])
+@pytest.mark.parametrize("enabled,interval", [(False, 900), (True, 300)])
 async def test_issuer_polling_fits_alert_window(monkeypatch, enabled, interval):
     settings = Settings(
         _env_file=None, market_alerts_enabled=enabled, change_capture_enabled=True,

@@ -18,7 +18,9 @@ WITH roster(ticker, issuer, feed) AS (
         ('NVDA','sec-cik-0001045810','https://nvidianews.nvidia.com/cats/press_release.xml'),
         ('TSLA','sec-cik-0001318605','https://ir.tesla.com/rss.xml')
 ), scoped AS (
-    SELECT r.ticker, s.id AS source_id, s.last_success_at, o.id AS obs_id, o.revision,
+    SELECT r.ticker, s.id AS source_id, s.last_success_at, s.created_at AS enrolled_at,
+           o.id AS obs_id, o.revision,
+           (s.config->>'issuer_pending_pages') ~ '^[1-9][0-9]*$' AS pending,
            -- A partial batch with some items can advance last_success_at.
            CASE WHEN s.poll_health IS NULL
                 THEN coalesce(nullif(s.last_error, ''), s.config->>'alert_last_error', '')
@@ -39,11 +41,16 @@ WITH roster(ticker, issuer, feed) AS (
              AND o.metadata_json->>'event_type' = 'issuer_release'
              AND coalesce(o.metadata_json->'discovery_only', 'false') = 'false'::jsonb
              AS in_scope,
-           o.metadata_json @> '{"historical_partial":false,"partial_history":false}'
+           o.metadata_json->'historical_partial' IN ('true'::jsonb, 'false'::jsonb)
+             AND o.metadata_json->'partial_history' IN ('true'::jsonb, 'false'::jsonb)
              AND coalesce(o.metadata_json->'backfill', 'false') = 'false'::jsonb
              AND coalesce(o.metadata_json->'publication_time_recovered', 'false') = 'false'::jsonb
              AND coalesce(o.metadata_json->>'publication_time_precision', 'instant') = 'instant'
+             AND s.created_at IS NOT NULL
              AND o.published_at IS NOT NULL AND o.published_at <= o.observed_at AS valid_clock,
+           o.metadata_json->'historical_partial' = 'true'::jsonb
+             OR o.metadata_json->'partial_history' = 'true'::jsonb
+             OR o.published_at < s.created_at OR o.observed_at < s.created_at AS archived,
            extract(epoch FROM (o.observed_at - o.published_at)) / 60.0 AS lag_min
     FROM roster r
     LEFT JOIN sources s ON s.provider = 'issuer_rss' AND s.enabled AND s.owner_user_id IS NULL
@@ -55,7 +62,7 @@ WITH roster(ticker, issuer, feed) AS (
     LEFT JOIN market_observations o ON o.source_id = s.id AND o.public
       AND o.observed_at BETWEEN now() - interval '30 days' AND now()
 ), arrivals AS (
-    SELECT *, in_scope AND valid_clock AND revision = 1 AS original
+    SELECT *, in_scope AND valid_clock AND NOT archived AND revision = 1 AS original
     FROM scoped
 )
 SELECT now() AS measured_utc, coalesce(ticker,'TOTAL') AS issuer,
@@ -64,12 +71,17 @@ SELECT now() AS measured_utc, coalesce(ticker,'TOTAL') AS issuer,
            WHERE last_success_at BETWEEN now() - interval '2 hours' AND now()
        ) AS recent_poll,
        count(DISTINCT source_id) FILTER (WHERE interrupted) AS latest_poll_error,
+       count(DISTINCT source_id) FILTER (WHERE pending) AS pending_sweeps,
        count(obs_id) AS public_observations,
        count(obs_id) FILTER (WHERE in_scope IS NOT TRUE) AS excluded_identity,
        count(obs_id) FILTER (WHERE in_scope AND valid_clock IS NOT TRUE) AS excluded_clock_or_import,
+       count(obs_id) FILTER (WHERE in_scope AND valid_clock AND archived)
+         AS excluded_archive_or_pre_enrollment,
        count(*) FILTER (WHERE original) AS originals,
-       count(*) FILTER (WHERE in_scope AND valid_clock AND revision > 1) AS revisions,
+       count(*) FILTER (WHERE in_scope AND valid_clock AND NOT archived AND revision > 1) AS revisions,
        count(*) FILTER (WHERE original AND lag_min <= 30) AS within_30m,
+       (count(*) FILTER (WHERE original AND lag_min <= 30))::numeric
+         / nullif(count(*) FILTER (WHERE original), 0) AS within_30m_fraction,
        round((percentile_cont(0.5) WITHIN GROUP (ORDER BY lag_min)
               FILTER (WHERE original))::numeric, 1) AS median_minutes,
        round(percentile_disc(0.95) WITHIN GROUP (ORDER BY lag_min)

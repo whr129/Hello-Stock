@@ -25,7 +25,8 @@ async def test_issuer_polls_isolate_feed_failures_and_report_only_counts(monkeyp
     collector = AsyncMock(side_effect=[
         {"AMD": {"error": "private provider detail"}},
         {"INTC": {"observations_processed": 1, "page_errors": 1}},
-        {"INTU": {"observations_processed": 2, "page_errors": 0}},
+        {"INTU": {"observations_processed": 2, "page_errors": 0, "deferred_pages": 7,
+                  "pending_pages": 4, "skipped": {"non_release": 2}}},
         {"KLAC": {"observations_processed": 1, "page_errors": 0, "missed_releases": 1}},
         {"TSLA": {"waiting": 1}},
     ])
@@ -33,6 +34,7 @@ async def test_issuer_polls_isolate_feed_failures_and_report_only_counts(monkeyp
     monkeypatch.setattr(issuer_feeds, "collect_issuer_feeds", collector)
     assert await _collect_issuers(factory) == {
         "sources": 4, "observations_processed": 4, "failed": 3,
+        "pending_pages": 4, "deferred_pages": 7, "non_releases": 2,
     }
     assert factory.begin.call_count == 5
 

@@ -69,6 +69,7 @@ def test_collection_health_distinguishes_recovery_cooldown_and_private_sources(m
         "active_sources": 3, "current_errors": 2, "cooldown_sources": 1,
         "review_required": 1, "overdue_issuer_sources": 1,
         "retained_failure_events_24h": 2, "retained_recoveries_24h": 1,
+        "pending_issuer_pages": 0,
     }
     assert "PRIVATE" not in str(result)
 
