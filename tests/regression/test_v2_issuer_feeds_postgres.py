@@ -384,3 +384,46 @@ async def test_non_pilot_issuer_strict_decision_and_dispatch(
         assert len(decisions) == len(deliveries) == 1
         assert decisions[0].status == "completed"
         assert deliveries[0].status == ("expired" if revocation else "delivered")
+
+
+@pytest.mark.parametrize("gap", ["invalid_entry", "unexamined_entries"])
+async def test_issuer_catchup_cursor_persists_without_claiming_complete_coverage(
+    sessions, monkeypatch, gap,  # noqa: F811
+):
+    now = datetime.now(UTC)
+    item = {
+        "url": "https://ir.amd.com/news-events/press-releases/detail/111/" + uuid4().hex,
+        "title": "Synthetic bounded capture",
+        "text": "Quarterly revenue increased by ten percent.",
+        "published_at": now,
+    }
+    calls = []
+    batch = {
+        "items": [item], "sampled_pages": 1, "page_errors": 0,
+        "last_page_url": item["url"],
+        "skipped": {gap: 1} if gap == "invalid_entry" else {},
+        "unexamined_entries": int(gap == "unexamined_entries"),
+    }
+
+    def fetch(*args, **kwargs):
+        calls.append(kwargs)
+        return batch
+
+    monkeypatch.setattr(issuer_feeds, "fetch_releases", fetch)
+    async with sessions() as session:
+        counts = await issuer_feeds.collect_issuer_feeds(session, tickers=["AMD"], now=now)
+        source = await issuer_feeds.issuer_source(session, "AMD")
+        assert counts["AMD"]["missed_releases"] == 1
+        assert source.last_error == "incomplete_evidence"
+        assert source.config["issuer_page_after"] == item["url"]
+        assert source.config["alert_enabled"] is False
+        assert await session.get(SourceCursor, f"capture:source:{source.id}") is None
+        await session.flush()
+        session.expire(source, ["config"])
+        await session.refresh(source, ["config"])
+        await issuer_feeds.collect_issuer_feeds(
+            session, tickers=["AMD"], now=now + timedelta(hours=1),
+        )
+        assert calls[-1]["page_after"] == item["url"]
+        assert item["url"] in calls[-1]["known_urls"]
+        await session.rollback()

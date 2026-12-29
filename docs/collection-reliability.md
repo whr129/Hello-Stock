@@ -31,6 +31,28 @@ recovery, and earliest retry time. Routine successes keep their existing counter
 | HTTP 401 or 403 | Wait five minutes after the first denial. Repeated denial uses the local cap and flags the source for review. The existing two-401 quarantine can still disable a source. GDELT retains its 24-hour access-denial and one-hour throttle minimums. |
 | First clean poll | Clear the active incident with the successful write. A late result from before a newer success cannot reopen the incident. |
 
+## Bounded issuer catch-up
+
+Each poll examines up to 200 RSS entries. Inline release text is captured without
+using the original-page budget; the scheduler still permits only three page
+requests per issuer per poll. Previously, the first three usable entries ended
+the scan and could hide older releases or corrections indefinitely.
+
+For page-only entries, recent persisted observations identify previously captured
+URLs. Unseen pages get priority, with one request reserved to recheck a known
+page for corrections. Separate cursors rotate both queues, including failed
+pages, and persist in source configuration in the capture transaction. A one-page
+budget rotates the full queue. Repeated URLs still pass through immutable revision
+handling; the collector does not send Telegram messages directly.
+
+Invalid timestamps or URLs, missing text, deferred pages and entries beyond the
+200-entry scan remain explicit gaps. Such polls retain usable evidence but do
+not advance the complete-coverage watermark. Catch-up does not reconstruct
+releases already removed from RSS. The known-URL lookup uses at most 2,000 recent
+observations per source; older URLs may be treated as unseen and fetched again.
+Feed-to-archive reconciliation remains necessary to measure omitted disclosures.
+A healthy HTTP response alone does not prove timely capture or complete coverage.
+
 ## Operator checks
 
 - Use `/sourcehealth` for active interruptions, cooldowns and review flags. Disabled sources are counted separately.
