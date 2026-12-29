@@ -12,27 +12,32 @@ their own configuration.
 | `/status` | Image digest prefix, news poll time, source health, fresh issuer feeds, configured ranking skills, discovery spending and pending notices. |
 | `/discovery` | Latest sweep, observations, exact copies, verified rewrites and new private leads. A successful sweep can find none. |
 | `/evidence_today` or `Show today's market headlines` | Up to three unverified market headlines since local midnight, grouped by distinct company or topic matches. Open exact articles by replying to the list. |
-| `/evidence NVDA` | Up to three distinct public headlines from the last seven days with publisher hosts, dates and links. These are unverified reports. |
+| `/evidence NVDA` | Up to three unverified public headlines from the last seven days, with dates, attribution and direct links. A copy on Nasdaq can carry another publisher's byline. |
 | Reply to that result with `evidence 1` | Reopen exactly the first article. An inaccessible or revised article produces a gap. |
 | Reply `Show me the evidence` to a result containing several items | The bot asks which number. Reply to the original result with `evidence 2`. |
-| `What changed today?` or `/research` | Today’s corrections and eligible cases, or the specific reason ranking is unavailable. |
-| `What changed this week?` or `/weekly` | Trailing seven local dates of theme developments. |
-| `What happened with NVDA?` or `/company NVDA` | Company and dated milestones, subject to verified coverage. `/research NVDA` is also supported. |
+| `What changed today?`, `show me the rank today` or `/research` | Today’s corrections and eligible cases. With no roster, see public headlines since local midnight. |
+| `What changed this week?` or `/weekly` | Theme developments over seven local dates. With no roster, see public press for the same period. |
+| `NVDA`, `nvda`, `What happened with NVDA?` or `/company NVDA` | Company milestones when verified. With no roster, see matching public headlines for the last seven days. `NVDA today` limits press to today. |
 | `Research theme memory` or `/theme memory` | Approved mechanism and supported companies. Use `/themes` for the ranked list. A private lead cannot appear as approved. |
 | `/research yesterday` or `/research 2026-12-25` | The UTC cutoff reflects the end of that calendar day in the configured report timezone. |
-| `/research 2026-02-30` | Clarification. No current report is substituted. |
+| `/research 2026-02-30` | The bot identifies the invalid calendar date and asks for YYYY-MM-DD. |
 | `What changed since my last report?` | Compare with the last compatible confirmed scheduled delivery. Requested views never advance it. |
 | `/changes` and `/timeline NVDA` | Earlier V2 reports and company history remain accessible. Old alert replies retain their original resolver. |
-| `Can you pull the stored research for NVDA?` | The chat model selects a bounded company lookup or asks for clarification. |
+| `Can you pull the stored research for NVDA?` | The same company read as `NVDA`. An explicit ticker takes precedence over a previous report. |
 
-A healthy feed can still have no enrolled issuer evidence. Without a verified
-roster, the daily, weekly, company and theme skills explain the gap. Use
-`/evidence` for explicit public press searches and `/discovery` for private leads.
-Neither command supplies independent votes, alters scores or authorizes a theme.
-The explicit daily press lookup checks up to 150 recent opted-in headlines
-against configured company names and sector terms. It never runs automatically
-after a failed research read. A headline match provides a link to investigate.
-It does not establish a company's exposure or a material change.
+A healthy feed can still have no enrolled issuer evidence. Only an explicit
+empty-roster response on a current daily, weekly or company request opens the
+separate **Public press · unverified headlines** view. It uses opted-in sources,
+prefers different publishers and labels unattributed Nasdaq copies. A headline
+match supplies a link to investigate. It carries no score or independent vote.
+Theme requests, historical cutoffs, corrections, denials, service failures and
+missing receipts cannot trigger this view. Use `/discovery` for private leads.
+
+Reply to the original message to select an article by number. An unquoted
+`evidence 1` asks for the original message. To start a new search, specify a
+subject with `/evidence NVDA`. The private owner chat maps older `/candidates`,
+`/signals NVDA` and `/researchstatus` commands to `/research`, `/company NVDA`
+and `/status`. General chat cannot invoke the historical candidate scorer.
 
 For a live daily request, the bot checks corrections up to the request time.
 If polling trails by at most 15 minutes, it can rank the [fully covered
@@ -52,6 +57,7 @@ flowchart TD
     Main -->|Free-form research| Choice[Bounded intent selection]
     Choice --> Plan
     Plan --> MCP[Private discovery MCP · one read pin]
+    MCP -->|Current day, week or company with no roster| Local
     MCP --> DB[(Five restricted PostgreSQL views)]
     DB --> B[Check corrections and rank up to ten eligible cases]
     B -->|Enabled and authorized| C[Agent selects positions or abstains]

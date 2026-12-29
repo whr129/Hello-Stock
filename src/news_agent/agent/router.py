@@ -75,11 +75,16 @@ def help_response() -> str:
     )
 
 
-def skills_response() -> str:
+def skills_response(*, private_research: bool = False) -> str:
+    research = (
+        "Research: /research, /company <ticker>, /weekly, /themes, /status, /sourcehealth\n"
+        if private_research
+        else "Research: /research, /candidates, /signals <ticker>, /researchstatus, /sourcehealth\n"
+    )
     return (
         "Commands:\n"
         "\n"
-        "Research: /research, /candidates, /signals <ticker>, /researchstatus, /sourcehealth\n"
+        f"{research}"
         "V2 (when enabled): /changes, /timeline <ticker> [ticker], /themes\n"
         "\n"
         "Sources: /sources, /addsource <provider> <target>, /sourceconfig <id> <key> <value>, "

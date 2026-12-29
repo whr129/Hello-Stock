@@ -5,7 +5,7 @@ from langgraph.graph import END, StateGraph
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.agent.guardrails import enforce_financial_guardrails
-from news_agent.agent.main_agent import MainAgent
+from news_agent.agent.main_agent import PRIVATE_RESEARCH_GUIDANCE, MainAgent
 from news_agent.agent.reflection import ReflectionService
 from news_agent.agent.router import parse_message, route_request
 from news_agent.agent.tools import build_main_tools
@@ -29,7 +29,7 @@ from news_agent.observability.runtime import (
     RuntimeTraceService,
     summarize_run_state,
 )
-from news_agent.research.agents import ResearchSubagent
+from news_agent.research.agents import RESEARCH_TOOLS, ResearchSubagent
 from news_agent.settings import Settings
 from news_agent.storage.repositories import (
     ConversationEventRepository,
@@ -44,6 +44,16 @@ REFLECTION_EXHAUSTED_NOTE = (
     "Note: I could not confidently repair this answer after a reflection retry. "
     "You may want to rephrase or use a direct command such as /research, /candidates, or /runtime."
 )
+
+
+def _private_research_chat(settings: Settings, state: SupervisorState) -> bool:
+    owner = settings.telegram_owner_user_id
+    return bool(
+        settings.telegram_research_token
+        and owner
+        and state.get("telegram_user_id") == owner
+        and state.get("chat_id") == owner
+    )
 
 
 def _route_decision(state: SupervisorState) -> str:
@@ -206,7 +216,10 @@ class SupervisorNodes:
         }
 
     async def run_research_agent(self, state: SupervisorState) -> SupervisorState:
-        result = await self._run_domain("research", self.research_agent, state)
+        if _private_research_chat(self.settings, state):
+            result = {"response": PRIVATE_RESEARCH_GUIDANCE}
+        else:
+            result = await self._run_domain("research", self.research_agent, state)
         return {
             **state,
             "research_result": result,
@@ -320,7 +333,10 @@ class SupervisorNodes:
             }
 
         response = state.get("final_response", "")
-        if REFLECTION_EXHAUSTED_NOTE not in response:
+        if (
+            not _private_research_chat(self.settings, state)
+            and REFLECTION_EXHAUSTED_NOTE not in response
+        ):
             response = f"{response}\n\n{REFLECTION_EXHAUSTED_NOTE}".strip()
         metadata["reflection_exhausted"] = True
         metadata.setdefault("reflection_history", []).append(decision_payload)
@@ -576,9 +592,24 @@ class HarnessGraph:
         self.main_agent = main_agent
 
     async def ainvoke(self, state, *args, **kwargs):
+        private_research = _private_research_chat(self.harness.settings, state)
+        allowed = None
+        if private_research:
+            # This graph is the general-chat fallback. Research skills run before it.
+            # A capability ceiling also blocks guessed aliases and delegated tools.
+            allowed = set(self.harness.config.profiles["interactive"].allowed_capabilities) - {
+                "command.research",
+                "research_agent",
+                "research.report",
+                *RESEARCH_TOOLS,
+            }
         context = self.harness.context(
             principal=f"telegram:{state.get('telegram_user_id', 'anonymous')}",
-            data={"user_context": state.get("user_context", {})},
+            allowed_capabilities=allowed,
+            data={
+                "user_context": state.get("user_context", {}),
+                "private_research_chat": private_research,
+            },
         )
         async with self.harness.scope(context):
             return await self.graph.ainvoke(state, *args, **kwargs)

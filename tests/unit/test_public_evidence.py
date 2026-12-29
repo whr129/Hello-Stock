@@ -1,0 +1,107 @@
+"""Publisher attribution and selection do not require network or model calls."""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from sqlalchemy.dialects import postgresql
+
+from news_agent.bot.public_evidence import _publisher, public_evidence
+
+
+@pytest.mark.parametrize(
+    ("url", "author", "metadata", "excerpt", "expected"),
+    [
+        (
+            "https://www.nasdaq.com/a",
+            "Jane Doe, The Motley Fool",
+            {},
+            "",
+            ("fool.com", "The Motley Fool via nasdaq.com"),
+        ),
+        (
+            "https://www.nasdaq.com/a",
+            None,
+            {"publisher": {"name": "The Motley Fool"}},
+            "",
+            ("fool.com", "The Motley Fool via nasdaq.com"),
+        ),
+        (
+            "https://www.nasdaq.com/a",
+            None,
+            {},
+            "The Motley Fool has a disclosure policy.",
+            ("fool.com", "The Motley Fool via nasdaq.com"),
+        ),
+        (
+            "https://www.nasdaq.com/a",
+            None,
+            {},
+            "Nvidia works with The Motley Fool.",
+            ("nasdaq.com", "nasdaq.com (original publisher unavailable)"),
+        ),
+        ("https://www.fool.com/a", None, {}, "", ("fool.com", "The Motley Fool")),
+    ],
+)
+def test_publisher_requires_explicit_attribution(url, author, metadata, excerpt, expected):
+    assert _publisher(url, author, metadata, excerpt) == expected
+
+
+def lookup_factory(now):
+    rows = []
+    for index, (host, author) in enumerate(
+        [
+            ("nasdaq.com", "Jane Doe, The Motley Fool"),
+            ("fool.com", None),
+            ("nasdaq.com", "John Doe, The Motley Fool"),
+            ("reuters.com", None),
+        ],
+        start=1,
+    ):
+        rows.append(
+            (
+                SimpleNamespace(
+                    id=index,
+                    title=f"Nvidia shipment update {index}",
+                    excerpt=f"New shipment details {index}.",
+                    url=f"https://{host}/article-{index}",
+                    metadata_json={},
+                    published_at=now - timedelta(hours=1),
+                ),
+                author,
+                {},
+            )
+        )
+    session = AsyncMock()
+
+    async def execute(statement):
+        # Compile real SQL as well as checking selection behavior without a database.
+        statement.compile(dialect=postgresql.dialect())
+        return rows
+
+    session.execute.side_effect = execute
+    factory = MagicMock()
+    factory.begin.return_value.__aenter__.return_value = session
+    return factory
+
+
+async def test_public_evidence_prefers_publishers_then_fills_three_relevant_rows():
+    now = datetime(2026, 12, 29, 12, tzinfo=UTC)
+    result = await public_evidence(lookup_factory(now), "NVDA", now)
+    assert [item["id"] for item in result] == ["1", "4", "2"]
+    assert result[0]["source"].startswith("The Motley Fool via nasdaq.com")
+    assert result[1]["source"].startswith("reuters.com")
+    assert result[2]["source"].startswith("The Motley Fool ·")
+    assert result[0]["refs"] == ["news:1"]
+
+
+async def test_weekly_window_accepts_seven_local_days_but_rejects_unbounded_lookup():
+    now = datetime(2026, 12, 29, 12, tzinfo=UTC)
+    result = await public_evidence(
+        lookup_factory(now), "", now, since=now - timedelta(days=7, hours=1)
+    )
+    assert len(result) == 1  # Topic diversity remains in effect for broad date lookups.
+    for since in (now - timedelta(days=8), now + timedelta(seconds=1), now.replace(tzinfo=None)):
+        with pytest.raises(ValueError, match="Invalid public press window"):
+            await public_evidence(lookup_factory(now), "", now, since=since)

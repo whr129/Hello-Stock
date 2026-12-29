@@ -46,7 +46,7 @@ def bot(monkeypatch):
             message=message,
         )
         await handle_message(update, context)
-        return message.reply_text.await_args.args[0] if message.reply_text.await_count else None
+        return "\n".join(call.args[0] for call in message.reply_text.await_args_list) or None
 
     async def lookup(_, tool, args):
         if tool == "search_evidence":
@@ -68,6 +68,7 @@ async def test_menu_owner_and_general_agent_boundary(bot, monkeypatch):
     assert "evidence 1" in await send("/help")
     assert "/memory" in await send("/skills")
     assert await send("Hello there") == "general"
+    assert await send("HELLO") == "general"
     old = AsyncMock(return_value=True)
     monkeypatch.setattr("news_agent.v2.telegram.handle_v2", old)
     await send("/timeline NVDA")
@@ -103,11 +104,23 @@ async def test_five_skills_share_pins_and_save_only_after_send(bot, monkeypatch)
     data["chat_graph"].ainvoke.assert_not_called()
 
 
-async def test_no_implicit_fallback_or_second_send(bot, monkeypatch):
+async def test_source_health_keeps_long_diagnostics_outside_the_research_scorer(bot, monkeypatch):
+    data, send = bot
+    report = "\n".join(f"Source {n} " + "x" * 250 for n in range(20))
+    monkeypatch.setattr(chat.SourceRepository, "list_all", AsyncMock(return_value=[]))
+    monkeypatch.setattr(chat, "format_source_health", lambda sources: report)
+    chunks = MagicMock(wraps=chat.split_telegram_message)
+    monkeypatch.setattr(chat, "split_telegram_message", chunks)
+    assert await send("/sourcehealth") == report
+    chunks.assert_called_once_with(report)
+    data["chat_graph"].ainvoke.assert_not_called()
+
+
+async def test_no_matching_press_or_second_send(bot, monkeypatch):
     data, send = bot
     cutoff = datetime(2026, 12, 29, 15, 45, tzinfo=UTC)
     monkeypatch.setattr(chat, "datetime", SimpleNamespace(now=lambda tz: cutoff))
-    public = AsyncMock()
+    public = AsyncMock(return_value=[])
     monkeypatch.setattr(chat, "public_evidence", public)
     chat.read_discovery.side_effect = None
     chat.read_discovery.return_value = {
@@ -115,17 +128,16 @@ async def test_no_implicit_fallback_or_second_send(bot, monkeypatch):
         "gaps": ["no_roster", "incomplete_coverage"],
     }
     assert await send("What changed today?") == (
-        "Daily research\nAs of 2026-12-29 15:45 UTC\n"
         "No verified issuer roster at this cutoff. No ranking was produced.\n"
-        "Tap /evidence_today for today’s unverified market headlines and links."
+        "Today · No matching public headlines available."
     )
     assert chat.read_discovery.await_args.args[1] == "get_changes"
     assert chat.read_discovery.await_args.args[2]["start"] == "2026-12-29T05:00:00+00:00"
     chat.read_discovery.return_value = {"status": "denied"}
     chat.remember_report.side_effect = RuntimeError("private")
     assert "denied" in await send("/weekly")
-    assert chat.read_discovery.await_count == 2 and chat.remember_report.await_count == 2
-    public.assert_not_called()
+    assert chat.read_discovery.await_count == 2 and chat.remember_report.await_count == 1
+    public.assert_awaited_once()
     data["chat_graph"].ainvoke.assert_not_called()
 
 
@@ -154,11 +166,11 @@ async def test_main_agent_can_select_but_cannot_invent_a_subject(bot):
     create = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(message=choice)]))
     model.with_options.return_value.chat.completions.create = create
     data["chat_graph"].main_agent.client = model
-    assert "Company research" in await send("Can you pull the stored research for NVDA?")
+    assert "Company research" in await send("Could I see stored research on NVDA?")
     assert "tools" not in create.await_args.kwargs
     assert len(create.await_args.kwargs["messages"]) == 2
     choice.content = '{"skill":"company","subject":"MSFT"}'
-    assert "Choose one" in await send("Can you pull the stored research for NVDA?")
+    assert "Choose one" in await send("Could I see stored research on NVDA?")
     assert chat.read_discovery.await_count == 2
     await send("/research")
     assert create.await_count == 2
@@ -200,3 +212,159 @@ async def test_selector_config_failure_is_visible_without_logging_secrets(bot, c
     assert "invalid launch configuration" in caplog.text
     assert "fictional-secret" not in result + caplog.text
     assert chat.read_discovery.await_count == 2
+
+
+async def test_private_research_conversation_never_invokes_candidates(bot, monkeypatch):
+    data, send = bot
+    cutoff = datetime(2026, 12, 29, 15, 45, tzinfo=UTC)
+    monkeypatch.setattr(chat, "datetime", SimpleNamespace(now=lambda tz: cutoff))
+    monkeypatch.setattr(chat, "research_status", AsyncMock(return_value="9/9 fresh · B only"))
+    chat.read_discovery.side_effect = None
+    chat.read_discovery.return_value = {"status": "partial", "gaps": ["no_roster"]}
+    rows = [
+        dict(
+            card(n),
+            id=str(n),
+            title=title,
+            refs=[f"news:{n}"],
+            source=f"The Motley Fool via nasdaq.com · 2026-12-29\nhttps://news.invalid/{n}",
+        )
+        for n, title in enumerate(["Oil supply", "Nvidia chips", "Nvidia orders", "Nvidia GPUs"], 1)
+    ]
+
+    async def headlines(_, query, now, *, since=None, observation_id=None):
+        if observation_id:
+            return [rows[observation_id - 1]]
+        if query:
+            assert query == "NVDA" and since is None
+            return rows[1:]
+        assert since == cutoff.replace(hour=5, minute=0)
+        return rows[:3]
+
+    monkeypatch.setattr(chat, "public_evidence", AsyncMock(side_effect=headlines))
+    reply = SimpleNamespace(message_id=31)
+
+    def bind_receipt():
+        req, report = chat.remember_report.await_args.args[3:]
+        assert req.skill == "public-news"
+        saved = SimpleNamespace(
+            run_metadata=dict(
+                version=1,
+                public_news=True,
+                items=report.items,
+                start=req.start,
+                end=req.end,
+                as_of=req.end,
+            )
+        )
+        session = AsyncMock()
+        session.scalar.return_value = saved
+        data["session_factory"].return_value.__aenter__ = AsyncMock(return_value=session)
+
+    assert "9/9" in await send("/status")
+    assert "Oil supply" in await send("/evidence_today")
+    bind_receipt()
+    exact = await send("evidence 1", reply=reply)
+    assert "https://news.invalid/1" in exact and "Nvidia" not in exact
+    assert "Nvidia" in await send("/evidence NVDA")
+    bind_receipt()
+    for prompt in (
+        "Show me the evidence",
+        "Can you show me the evidence?",
+        "What are the sources?",
+        "Tell me more",
+    ):
+        assert "3 items" in await send(prompt, reply=reply)
+    invalid = await send("/research 2026-02-30")
+    assert "valid calendar date" in invalid and "YYYY-MM-DD" in invalid
+    chat.read_discovery.assert_not_called()
+
+    for prompt, expected in (
+        ("What changed today?", "Oil supply"),
+        ("Can you pull the stored research for NVDA?", "Nvidia chips"),
+        ("NVDA", "Nvidia chips"),
+        ("show me the rank today", "Oil supply"),
+        ("nvda", "Nvidia chips"),
+        ("$nvda", "Nvidia chips"),
+        ("What about Nvidia?", "Nvidia chips"),
+        ("What changed today?", "Oil supply"),
+        ("What changed with NVDA?", "Nvidia chips"),
+        ("/signals nvda", "Nvidia chips"),
+        ("/candidates", "Oil supply"),
+    ):
+        answer = await send(prompt, reply=reply if "changed" in prompt else None)
+        assert expected in answer and "unverified headlines" in answer and "https://" in answer
+        assert "No verified" in answer
+        if expected == "Nvidia chips":
+            assert "NVDA" in answer and "Oil supply" not in answer
+            assert chat.read_discovery.await_args.args[2]["issuer"] == "NVDA"
+        assert not any(
+            word in answer.lower()
+            for word in ("candidates", "energy supply", "score", "reflection")
+        )
+        bind_receipt()
+
+    assert "Reply" in await send("Show me the evidence")
+    assert "Reply" in await send("evidence 1")
+    for prompt in ("NVDA or AMD", "NVDA, AMD", "Nvidia and AMD", "what about it?"):
+        assert "Choose" in await send(prompt)
+    assert "/candidates" not in await send("/skills")
+    data["chat_graph"].ainvoke.assert_not_called()
+
+
+async def test_no_public_substitution_for_other_gaps_or_past_dates(bot, monkeypatch):
+    data, send = bot
+    public = AsyncMock()
+    monkeypatch.setattr(chat, "public_evidence", public)
+    chat.read_discovery.side_effect = None
+    chat.read_discovery.return_value = {"status": "partial", "gaps": ["no_roster"]}
+    for prompt in ("/themes", "/company NVDA yesterday", "/research yesterday", "/theme memory"):
+        assert "No verified" in await send(prompt)
+    for status in ("denied", "unavailable", "partial"):
+        chat.read_discovery.return_value = {"status": status}
+        await send("NVDA")
+    for extra in (
+        {"corrections": [card(1)]},
+        {"corrections_complete": False},
+        {"next_cursor": "more"},
+        {"gaps": ["no_roster", "withdrawn"]},
+    ):
+        chat.read_discovery.return_value = {"status": "partial", "gaps": ["no_roster"], **extra}
+        await send("/research")
+    public.assert_not_called()
+    data["chat_graph"].ainvoke.assert_not_called()
+
+
+async def test_unknown_receipts_and_subjects_do_not_reuse_a_previous_article(bot, monkeypatch):
+    data, send = bot
+    reply = SimpleNamespace(message_id=443)
+    resolver = AsyncMock(return_value=None)
+    monkeypatch.setattr(chat, "resolve_reply", resolver)
+    public = AsyncMock(return_value=[])
+    monkeypatch.setattr(chat, "public_evidence", public)
+    monkeypatch.setattr("news_agent.v2.references.lookup_reply", AsyncMock(return_value=None))
+    assert "no saved evidence" in await send("Show me the evidence", reply=reply)
+    assert "Choose" in await send("Show me the evidence for AMD", reply=reply)
+    public.assert_not_called()
+    resolver.assert_awaited_once()
+    assert "AMD" in await send("/evidence AMD", reply=reply)
+    assert public.await_args.args[1] == "AMD"
+    resolver.return_value = 223
+    assert "superseded" in await send("evidence 1", reply=reply)
+    assert public.await_args.kwargs["observation_id"] == 223
+    assert public.await_count == 2
+    data["chat_graph"].ainvoke.assert_not_called()
+
+
+async def test_current_week_and_explicit_company_day_keep_the_requested_window(bot, monkeypatch):
+    _, send = bot
+    now = datetime(2026, 12, 29, 15, 45, tzinfo=UTC)
+    monkeypatch.setattr(chat, "datetime", SimpleNamespace(now=lambda tz: now))
+    public = AsyncMock(return_value=[])
+    monkeypatch.setattr(chat, "public_evidence", public)
+    chat.read_discovery.side_effect = None
+    chat.read_discovery.return_value = {"status": "partial", "gaps": ["no_roster"]}
+    assert "Last seven days" in await send("/weekly")
+    assert public.await_args.kwargs["since"] == now.replace(day=23, hour=5, minute=0)
+    assert "NVDA · Today" in await send("NVDA today")
+    assert public.await_args.kwargs["since"] == now.replace(hour=5, minute=0)

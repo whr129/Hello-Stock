@@ -28,6 +28,10 @@ _BRIEFS = {
 }
 
 
+class ReportDateError(ValueError):
+    """A calendar error safe to display in chat."""
+
+
 class ReportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -102,13 +106,15 @@ def route_request(
     if dated:
         value = dated[1]
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-            raise ValueError("Use a date in YYYY-MM-DD format")
+            raise ReportDateError("Use a date in YYYY-MM-DD format.")
         try:
             day = datetime.fromisoformat(value).replace(tzinfo=local.tzinfo)
         except ValueError:
-            raise ValueError("Use a valid calendar date in YYYY-MM-DD format") from None
+            raise ReportDateError(
+                f"{value} is not a valid calendar date. Use YYYY-MM-DD."
+            ) from None
         if day.date() > local.date():
-            raise ValueError("Research cutoff cannot be in the future")
+            raise ReportDateError("Research cutoff cannot be in the future.")
         cutoff = min(local, day + timedelta(days=1) - timedelta(microseconds=1))
         historical = day.date() < local.date()
         phrase = phrase[: dated.start()]
@@ -129,7 +135,7 @@ def route_request(
         phrase,
         re.I,
     ):
-        raise ValueError("Use a single date in YYYY-MM-DD format, yesterday or last week")
+        raise ReportDateError("Use a single date in YYYY-MM-DD format, yesterday or last week.")
     routes = (
         ("daily-research", r"/(?:research|changes)|daily research|what changed(?: today)?"),
         ("weekly-review", r"/weekly|weekly review|what changed this week"),
@@ -253,7 +259,14 @@ class _Session:
         if self.usage > 262_144:
             raise _Gap("partial")
         status = data.get("status")
-        if status == "partial" and "no_roster" in data.get("gaps", []):
+        if (
+            status == "partial"
+            and data.get("gaps") in (["no_roster"], ["no_roster", "incomplete_coverage"])
+            and not data.get("corrections")
+            and data.get("corrections_complete", True) is True
+            and not data.get("items")
+            and not data.get("next_cursor")
+        ):
             self.no_roster = True
         # A gap at one issuer cannot hide an authorized withdrawal from another.
         partial_changes = (
