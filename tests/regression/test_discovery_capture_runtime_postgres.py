@@ -180,3 +180,24 @@ async def test_pending_correction_hidden_across_batch_boundary(fixture):
         assert not await session.scalar(text("SELECT count(*) FROM discovery_read_facts"))
     assert await runtime.capture_cycle(factory, settings) == {"unresolved": 1, "admitted": 1}
     assert await runtime.capture_cycle(factory, settings) == {}
+
+
+async def test_capture_obeys_database_cutover_and_never_adopts_a_new_epoch(fixture):
+    factory, settings = fixture
+    await release(factory, "The optical order #ZX-123 totaled $20 million for Q1 2027.")
+    async with factory.begin() as session:
+        epoch = await session.scalar(text("SELECT public.switch_theme_writer(0, 'discovery')"))
+    assert await runtime.capture_cycle(factory, settings) == {"failed": 1}
+    settings.discovery_mode = "shadow"
+    settings.discovery_writer_epoch = epoch
+    assert await runtime.capture_cycle(factory, settings) == {"admitted": 1}
+    async with factory.begin() as session:
+        await session.scalar(text("SELECT public.switch_theme_writer(1, 'paused')"))
+        await session.scalar(text("SELECT public.switch_theme_writer(2, 'discovery')"))
+    await release(factory, "The optical order #ZX-123 was withdrawn for Q1 2027.")
+    assert await runtime.capture_cycle(factory, settings) == {"failed": 1}
+    async with factory() as session:
+        assert await session.scalar(select(func.count()).select_from(db.receipts)) == 1
+        assert not await session.scalar(text("SELECT count(*) FROM discovery_read_facts"))
+    settings.discovery_writer_epoch = 3
+    assert await runtime.capture_cycle(factory, settings) == {"admitted": 1}

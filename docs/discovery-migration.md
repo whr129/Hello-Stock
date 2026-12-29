@@ -293,3 +293,56 @@ derived vectors, retain only permitted identifiers, hashes and times, and
 record the gap. Aggregate logs without private content.
 A separate queue, graph store, archive service or tracing vendor requires measured
 need and a new operational review.
+
+### R3 database writer fence
+
+Migration `0020_theme_writer` installs an operator-controlled singleton owner and
+monotonic epoch. Its initial `legacy / 0` state preserves legacy theme writes and
+rejects live discovery theme writes. It adds no scheduler, provider call or mode
+change. There is no test-database exemption. Disposable replay fixtures explicitly
+switch ownership and acquire a lease inside their loopback-only, `safe_url`-guarded
+root transactions. Fixture teardown rolls back both ownership and data, including
+when child sessions commit savepoints.
+
+Statement triggers protect inserts, updates, deletes and truncation on `themes`,
+`theme_companies`, `theme_events`, `discovery_theme_revisions`,
+`discovery_theme_events` and `discovery_theme_companies`. Each mutation
+holds a shared lock on the owner row until its transaction ends. The operator's
+`switch_theme_writer(expected_epoch, target)` takes the conflicting row lock,
+waits for transactions already writing to drain, increments the epoch and rejects
+an outdated expected epoch. Targets are `legacy`, `paused` and `discovery`.
+Legacy binaries require no change to be fenced after cutover.
+
+Before opting in, stop the legacy schedule and manual approvals, then switch to
+`paused` in a short operator transaction and commit. Confirm the old processes
+have drained. Set legacy discovery to `off`, select discovery `shadow` or
+`private`, and separately switch the database owner to `discovery`. Give the new
+worker that exact returned epoch. No code automatically adopts a later epoch.
+The application runtime must not have write privileges on the owner row or
+permission to invoke the operator switch function. Public function execution is
+revoked. Grant only the applicable function to the selected worker.
+Capture needs `EXECUTE` on `public.lock_legacy_capture()`. Shadow or private
+writers need `public.acquire_discovery_theme_lease(bigint, text, text)`.
+The restricted worker needs no direct access to the ownership row.
+Use an application role that cannot disable triggers or alter protected tables.
+A SQL caller can set its own PostgreSQL epoch setting. It coordinates trusted
+writers. Grant mutation privileges only to those writers. MCP readers and
+model-facing tools must never receive them. Revoking lease-function access alone does not prevent a
+caller with table-write privileges from setting the epoch itself.
+
+`discovery.ownership.acquire_lease` validates the modes and expected epoch inside
+the caller's transaction. The lease holds the owner row until commit or rollback;
+its epoch setting is transaction-local. Acquire again before publishing, with the
+same expected epoch. Do not hold the lease over external model or network calls.
+Pausing or switching ownership invalidates stale workers, even if their old
+provider response arrives later. Evidence, budget and owner-veto checks remain
+separate mandatory publication checks. The issuer adapter in capture mode runs
+only while the owner is legacy. After switching, set `DISCOVERY_WRITER_EPOCH`
+to the returned epoch on the shadow or private worker. Every source transaction
+must acquire the lease before processing any arrival. An outdated worker records
+a failure without advancing receipts. A reader alone needs no writer epoch.
+Paid derivation and proactive sending remain disconnected.
+
+Recovery must also stop and drain discovery, switch to `paused`, and verify the
+legacy withdrawal and veto behavior before explicitly restoring `legacy`.
+Downgrading removes the fence and requires all writers to be stopped first.

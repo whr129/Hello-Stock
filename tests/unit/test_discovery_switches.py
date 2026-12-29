@@ -192,6 +192,7 @@ async def test_shadow_mode_preserves_v2_publication_and_requires_enrollment(monk
         theme_discovery_mode="off",
         issuer_feeds_enabled=enrolled,
         discovery_capture_roster="pilot" if enrolled else "",
+        discovery_writer_epoch=1 if enrolled else None,
         market_alerts_enabled=False,
         research_decisions_enabled=False,
     )

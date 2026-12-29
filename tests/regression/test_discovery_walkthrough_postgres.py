@@ -33,6 +33,12 @@ def conn():
     engine = create_engine(make_url(safe_url()).set(drivername="postgresql+psycopg"))
     with engine.connect() as connection:
         with connection.begin() as tx:
+            # Enroll only this safe_url-guarded, rollback-only fixture transaction.
+            epoch = connection.scalar(text("SELECT public.switch_theme_writer(0, 'discovery')"))
+            connection.execute(
+                text("SELECT public.acquire_discovery_theme_lease(:epoch, 'private', 'off')"),
+                {"epoch": epoch},
+            )
             sources = [
                 Policy(
                     source=i,
