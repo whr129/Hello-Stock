@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     discovery_mode: Literal["off", "capture", "shadow", "private"] = Field(
         default="off", alias="DISCOVERY_MODE"
     )
+    discovery_capture_roster: str = Field(default="", alias="DISCOVERY_CAPTURE_ROSTER")
     # Unset preserves the pre-handoff Telegram visibility policy.
     v2_theme_reads_enabled: bool | None = Field(default=None, alias="V2_THEME_READS_ENABLED")
     research_decisions_enabled: bool = Field(default=False, alias="RESEARCH_DECISIONS_ENABLED")
@@ -372,6 +373,12 @@ class Settings(BaseSettings):
     def validate_theme_modes(self) -> "Settings":
         if self.theme_discovery_mode != "off":
             self.require_legacy_theme_writer()
+        if self.discovery_capture_roster and (
+            self.discovery_mode == "off"
+            or not self.change_capture_enabled
+            or not self.issuer_feeds_enabled
+        ):
+            raise ValueError("Discovery capture requires a discovery mode and V2 issuer capture")
         return self
 
     @model_validator(mode="after")

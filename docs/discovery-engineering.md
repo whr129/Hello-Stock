@@ -5,8 +5,9 @@ all five product documents and the owner decisions recorded below. Baseline
 application `bac3aee`, schema `0013_source_poll_health`. The [current offline implementation](../reports/eval/discovery-verification-20261228.md)
 includes the restricted reader, five report skills, dated archive replay,
 recorded proposals and votes, diagnostic matching and the trial scorecard.
-See [reproduction steps](../tests/evaluation/discovery/README.md). The V2 runtime is unchanged. Discovery, live trials, paid
-calls and new deliveries remain disabled.
+See [reproduction steps](../tests/evaluation/discovery/README.md). V2 remains the only polling loop. The
+[issuer adapter](#issuer-capture-runtime) and [private reader](v2-mcp.md)
+require explicit configuration. Trials, paid calls and new deliveries remain disabled.
 
 **Recommendation** — Add one discovery workflow inside the current Python application.
 The scheduler derives and publishes discovery records and owns scheduled sends.
@@ -190,3 +191,40 @@ matching. Resolve ambiguous revisions, writer ownership and correction
 recovery before bringing in a provider. The previous offline scorecard
 deliberately includes bad observations. Keep those negative controls separate
 from application results. No production change is authorized by a fixture.
+
+
+## Issuer capture runtime
+
+Migration `0019_discovery_capture` adds source bindings, observation receipts and
+a read barrier. No feeds are enrolled at upgrade. There is no second HTTP loop.
+
+1. Review the issuer roster and use rights outside the application. In a
+   maintenance window, leave `DISCOVERY_CAPTURE_ROSTER` empty and set
+   `DISCOVERY_MODE=capture`. Feed reviewed JSON to
+   `python -m news_agent.discovery.runtime --enroll` over stdin. The
+   [input contract](../src/news_agent/discovery/runtime.py) takes one literal
+   product and one [dated roster](../src/news_agent/discovery/coverage.py).
+   For each primary policy, `source` must equal the existing fixed feed URL.
+   Verify the publisher, issuer, article path, quote limit and permission dates.
+   A missing feed, unverified issuer or mismatched identity aborts enrollment.
+2. Enable `CHANGE_CAPTURE_ENABLED` and `ISSUER_FEEDS_ENABLED` and pin
+   `DISCOVERY_CAPTURE_ROSTER` to the enrolled version. The scheduler reads
+   up to 28 public arrivals per source every five minutes. It rechecks the
+   active roster, source ownership and rights inside the writer transaction.
+   Only arrivals observed since registration enter this queue. Historical
+   imports remain separate. An exact, single order or contract identifier
+   and a single supported product statement are required. Ambiguity costs recall.
+3. Check `discovery_capture` counts and receipts. Each source commits evidence,
+   statuses and checkpoints together. A busy writer yields until the next tick.
+   Failed transactions retry on that cadence. A receipt set preserves arrivals
+   that commit out of order. Unresolved rows require review, never automatic
+   retry loops. Coverage stays incomplete until independently reconciled.
+4. Pending corrections and disabled or reassigned feeds lose read visibility
+   immediately. A rejected revision of admitted evidence revokes the whole
+   source, including its other claims. Recheck the source and enroll a new
+   version before resuming. A new roster cannot restore a suspended theme.
+   To pause, clear the roster pin and restart the scheduler. Preserve receipts.
+
+The first adapter handles only the nine fixed issuer feeds. This is insufficient
+for the 12–20 issuer optical trial. Permission review, independent inventories,
+model transport, trial authorization and delivery remain separate gates.
