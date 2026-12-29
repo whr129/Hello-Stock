@@ -454,6 +454,61 @@ def test_one_poll_per_company_does_not_establish_a_continuous_week(conn):
     assert len(changes["items"]) == 3 and changes["status"] == "partial"
 
 
+def test_covered_through_requires_contiguous_permitted_intervals_on_every_feed(conn):
+    from news_agent.discovery.publication import revoke
+    from news_agent.discovery.writer import capture
+
+    get = reader(conn)
+    scope = dict(start=day(5), end=day(11), as_of=day(11), baseline=day(5), mode="corrections")
+    for source, until in zip("ABC", (8, 9, 10), strict=True):
+        generation, _ = capture(conn, source, [], start=day(5), now=day(until))
+    result = get("get_changes", **scope)
+    assert result["status"] == "partial"
+    assert result["coverage"]["covered_through"] == day(8).isoformat()
+    # A hole in C cannot be concealed by choosing A's earlier end.
+    capture(conn, "C", [], start=day(11).replace(hour=1), now=day(11), expected=generation)
+    assert "covered_through" not in get("get_changes", **scope)["coverage"]
+    pinned = dict(scope, read_pin=result["read_pin"])
+    assert get("get_changes", **pinned)["coverage"] == result["coverage"]
+    revoke(conn, "B", day(12))
+    assert "covered_through" not in get("get_changes", **pinned)["coverage"]
+
+
+async def test_late_withdrawal_overrides_a_case_in_the_covered_window(conn):
+    from test_discovery_walkthrough_postgres import document
+
+    from news_agent.discovery.reports import route_request
+    from news_agent.discovery.writer import capture
+
+    approve(conn)
+    covered, received, now = (day(10).replace(minute=m) for m in (10, 12, 15))
+    cover_through(conn, covered)
+    checkpoint = conn.scalar(
+        text(
+            "SELECT generation FROM discovery_checkpoints c "
+            "JOIN discovery_source_policies p ON p.id=c.policy WHERE p.issuer='B'"
+        )
+    )
+    withdrawal = document(3).model_copy(update={"observed_at": received, "published_at": received})
+    capture(conn, "B", [withdrawal], start=covered, now=received, expected=checkpoint)
+    restricted(conn)
+    get = reader(conn)
+
+    async def raw(tool, args):
+        return get(tool, **args)
+
+    req = route_request("What changed today?", now)
+    result = await run_report(req, raw)
+    assert result.status == "complete" and not result.items
+    assert "withdrew" in result.text and result.text.startswith("Correction")
+    assert result.calls[1]["args"]["end"] == covered.isoformat()
+    assert result.calls[0]["pin"] == result.calls[1]["pin"]
+    for scope in ({"as_of": now}, {"trigger": "scheduled"}):
+        fixed = await run_report(req.model_copy(update=scope), raw)
+        assert fixed.status == "partial" and fixed.corrections == result.corrections
+        assert len(fixed.calls) == 1
+
+
 def test_old_archive_and_theme_links_do_not_exhaust_recent_event_scan(conn, monkeypatch):
     from news_agent.discovery import reads
 
@@ -539,6 +594,7 @@ def test_poll_success_cannot_cover_another_source_for_the_same_issuer(conn, rele
     gen, _ = capture(conn, "releases", [], start=day(5), now=day(12), complete=False)
     failed = get("get_events", **args)
     assert failed["status"] == "partial" and failed["coverage"]["outages"] == 1
+    assert "covered_through" not in failed["coverage"]
     capture(conn, "releases", [], start=day(5), now=day(13), expected=gen)
     assert get("get_events", **args)["status"] == "ok"
     assert get("get_events", **args, read_pin=failed["read_pin"])["status"] == "partial"
@@ -546,3 +602,4 @@ def test_poll_success_cannot_cover_another_source_for_the_same_issuer(conn, rele
         mid = get("get_events", start=day(7), end=day(9))
         assert mid["coverage"]["outages"] == 0 and mid["coverage"]["checked"] == 1
         assert mid["status"] == "partial"  # The source mix changed during this window.
+        assert "covered_through" not in mid["coverage"]

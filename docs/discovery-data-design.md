@@ -438,7 +438,8 @@ unlock a suspension.
 
 The [approval function](../src/news_agent/discovery/automatic_approval.py) accepts
 an enrolled product and builds a constrained mechanism from its cited actions.
-It has **no scheduled caller, live transport or delivery hook**. Activation is pending.
+The [private worker](discovery-engineering.md#private-decisions-worker) is disabled
+by default. Its fixed transport has no delivery hook. Live activation is pending.
 
 | Gate | Required behavior |
 | --- | --- |
@@ -465,8 +466,8 @@ a structured proposal or abstention and a separate Decisions classification.
 Names are constrained to the product and the extracted commercial milestone.
 Words such as “pre-production” cannot establish production activity.
 The independent verifier checks all citations and stances again. The current
-writer tracks exactly three independent witnesses for withdrawal. If a larger
-group has additional citations, the runner holds it as `untracked_support`
+writer tracks all three to twenty mutually independent witnesses for withdrawal.
+Groups with overlapping or excess citations are held as `untracked_support`
 before either request. The vote records the lowest reported confidence across
 verdict, shared mechanism and contradiction. All three must reach 0.90 in
 addition to the [probability thresholds](#spending-and-calibration).

@@ -70,10 +70,10 @@ async def sessions():
         await engine.dispose()
 
 
-def recorded(request, error=None):
+def recorded(request, error=None, *, count=3):
     state = json.loads(request.body["input"])
     assert state["product"] == PRODUCT
-    assert len(state["events"]) == 3
+    assert len(state["events"]) == count
     assert all(PRODUCT in e["excerpt"] for e in state["events"])
     assert "owner" not in state and "rights_ref" not in state
     payload = dict(

@@ -11,6 +11,7 @@ their own configuration.
 | `/help` and `/skills` | The private command menu and help show the research commands. Source, memory and runtime commands remain available. |
 | `/status` | Image digest prefix, news poll time, source health, fresh issuer feeds, discovery spending and pending notices. |
 | `/discovery` | Latest sweep, observations, exact copies, verified rewrites and new private leads. A successful sweep can find none. |
+| `/evidence_today` or `Show today's market headlines` | Up to three unverified market headlines since local midnight, grouped by distinct company or topic matches. Open exact articles by replying to the list. |
 | `/evidence NVDA` | Up to three distinct public headlines from the last seven days with publisher hosts, dates and links. These are unverified reports. |
 | Reply to that result with `evidence 1` | Reopen exactly the first article. An inaccessible or revised article produces a gap. |
 | Reply `Show me the evidence` to a result containing several items | The bot asks which number. Reply to the original result with `evidence 2`. |
@@ -28,6 +29,16 @@ A healthy feed can still have no enrolled issuer evidence. Without a verified
 roster, the daily, weekly, company and theme skills explain the gap. Use
 `/evidence` for explicit public press searches and `/discovery` for private leads.
 Neither command supplies independent votes, alters scores or authorizes a theme.
+The explicit daily press lookup checks up to 150 recent opted-in headlines
+against configured company names and sector terms. It never runs automatically
+after a failed research read. A headline match provides a link to investigate.
+It does not establish a company's exposure or a material change.
+
+For a live daily request, the bot checks corrections up to the request time.
+If polling trails by at most 15 minutes, it can rank the [fully covered
+period](discovery-mcp.md#coverage-of-the-requested-dates) and show when that
+period ends. A missing feed, a gap within the day or a longer delay still
+blocks ranking. A new roster registered after midnight cannot cover that morning.
 
 ## How the single agent works
 
@@ -102,7 +113,7 @@ Commands and ranking B use private reads with no new provider charges. A free-fo
 | Item | Status |
 | --- | --- |
 | Production owner controls and notices | Pending. Rehearse pause, resume, versioned revert and explicit restore before enabling notifications. |
-| [Automatic approval](discovery-data-design.md#prepared-automatic-approval) | Prepared. Activation pending verified source rights, complete issuer evidence, calibrated votes, reviewed pricing, private writer and transport. |
+| [Automatic approval](discovery-data-design.md#prepared-automatic-approval) | Disabled. Activation pending verified source rights, complete issuer evidence, calibrated votes, reviewed pricing, a private writer and launch approval. |
 | Wider source coverage and approved optical roster | Pending in the data rollout. |
 | Independent event inventory and 20-trading-day pilot | Pending. Required to measure usefulness and omissions. |
 | Broader ranking C rollout and no-hint discovery evaluation | Pending. |

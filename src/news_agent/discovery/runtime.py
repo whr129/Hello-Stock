@@ -38,6 +38,7 @@ def _ticker(issuer: Source | None, policy: Policy, now: datetime) -> str:
         or policy.source != ISSUER_FEEDS[ticker][0]
         or policy.issuer != ISSUER_FEEDS[ticker][2]
         or policy.host != urlsplit(policy.source).hostname
+        or not policy.path.startswith(ISSUER_FEEDS[ticker][1])
         or not policy.allows(now, "fetch", "store", "index", "quote")
     ):
         raise PermissionError("Source is not admitted")
@@ -66,7 +67,8 @@ def enroll(session: Session, plan: Enrollment, now: datetime) -> None:
 
 # A headline, URL or shared product cannot prove two orders are the same.
 _ORDER = re.compile(
-    r"\b(?i:order|contract) (?:#|(?i:ID) )([A-Z0-9]+(?:-[A-Z0-9]+)*)(?=\s|[.!?,]?(?:\s|$))"
+    r"\b(?i:order|contract)[ \t]+(?:#[ \t]*|(?i:ID)(?:[ \t]*:[ \t]*|[ \t]+)|"
+    r"(?i:number)[ \t]+)([A-Z0-9]+(?:-[A-Z0-9]+)*)(?=\s|[.!?,]?(?:\s|$))"
 )
 
 
@@ -178,6 +180,11 @@ def _batch(session: Session, version: str, key: str) -> dict[str, int]:
         return {}
     conn = session.connection()
     counts = Counter()
+    certified = session.scalar(
+        select(func.max(db.intervals.c.end_at)).where(
+            db.intervals.c.policy == key, db.intervals.c.complete
+        )
+    )
     expected = (
         session.scalar(
             select(db.checkpoints.c.generation).where(
@@ -218,7 +225,8 @@ def _batch(session: Session, version: str, key: str) -> dict[str, int]:
             conn,
             policy.source,
             [doc] if isinstance(doc, Document) else [],
-            start=roster.known_at,
+            # A late arrival reopens the affected window, not every certified prior day.
+            start=min(certified or roster.known_at, row.observed_at),
             now=now,
             expected=expected,
             complete=False,
@@ -293,6 +301,13 @@ async def _register(plan: Enrollment) -> None:
     settings = get_settings()
     if settings.discovery_mode != "capture" or settings.discovery_capture_roster:
         raise ValueError("Pause the worker before enrollment")
+    # An unknown corporate parent cannot establish independent issuer evidence.
+    if any(c.status == "verified" and not c.parent for c in plan.roster.companies):
+        raise ValueError("Explicit reviewed parent IDs required for issuer enrollment")
+    if any(
+        p.rights_ref.casefold() in {"fixture-only", "synthetic-only"} for p in plan.roster.sources
+    ):
+        raise PermissionError("Test rights cannot authorize enrollment")
     factory = create_session_factory(settings)
     try:
         async with factory.begin() as session:

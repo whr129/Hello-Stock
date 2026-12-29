@@ -97,6 +97,20 @@ individually against current permissions. For staggered polling, freeze the
 requested end at the common covered-through time with a later observation
 cutoff. A request through the current instant stays partial during any lag.
 
+For an on-demand daily brief, the reader can also return
+`coverage.covered_through` when **every** verified issuer's expected feeds
+have uninterrupted, permitted coverage from the requested start. This is the
+earliest end across those feeds. Missing starts, internal gaps, and outages
+suppress it. The original read remains partial.
+
+After scanning corrections through the request time, the host may use this
+earlier end for company ranking if it falls within 15 minutes of the request
+(three capture ticks). It keeps the original knowledge cutoff and read pin.
+The ranking read must independently confirm full coverage of the shorter
+period. Telegram labels the ranking end and pending interval. Fixed historical
+cutoffs, scheduled reports, comparisons and weekly reviews keep their exact
+windows. No public headlines are substituted.
+
 The reader limits facts and support links to 2,000 each. Direct event reads
 skip the theme join and discard history before the requested window. They
 retain subsequent revisions through the cutoff to avoid resurrecting older

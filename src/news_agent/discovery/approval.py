@@ -120,7 +120,15 @@ def check_support(mechanism: str, events: list[Support], cutoff: datetime) -> El
                     "evidence": [(e.event_id, e.revision, e.identities) for e in qualified],
                 }
             )
-            return Eligibility(True, "eligible", tuple(e.event_id for e in trio), digest, mechanism)
+            # Keep every disjoint witness so a later withdrawal can suspend the whole case.
+            witnesses = trio
+            if len(qualified) <= 20 and all(
+                len({row.identities[i] for row in qualified}) == len(qualified) for i in range(4)
+            ):
+                witnesses = tuple(qualified)
+            return Eligibility(
+                True, "eligible", tuple(e.event_id for e in witnesses), digest, mechanism
+            )
     return Eligibility(False, "insufficient_independence", (), "", mechanism)
 
 
@@ -237,7 +245,12 @@ def decide(
         return Transition(theme, "paused")
     if (theme.status == "suspended") != restore:
         return Transition(theme, "suspension_lock")
-    if not support.eligible or not support.digest or len(set(support.event_ids)) != 3:
+    if (
+        not support.eligible
+        or not support.digest
+        or not 3 <= len(support.event_ids) <= 20
+        or len(set(support.event_ids)) != len(support.event_ids)
+    ):
         return Transition(theme, support.reason)
     if support.digest != expected_digest:
         return Transition(theme, "changed_evidence")

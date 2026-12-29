@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     )
     discovery_capture_roster: str = Field(default="", alias="DISCOVERY_CAPTURE_ROSTER")
     discovery_writer_epoch: int | None = Field(default=None, ge=1, alias="DISCOVERY_WRITER_EPOCH")
+    discovery_approval_launch_json: str = Field(
+        default="", alias="DISCOVERY_APPROVAL_LAUNCH_JSON", repr=False
+    )
     # Unset preserves the pre-handoff Telegram visibility policy.
     v2_theme_reads_enabled: bool | None = Field(default=None, alias="V2_THEME_READS_ENABLED")
     research_decisions_enabled: bool = Field(default=False, alias="RESEARCH_DECISIONS_ENABLED")
@@ -389,6 +392,12 @@ class Settings(BaseSettings):
             and self.discovery_writer_epoch is None
         ):
             raise ValueError("Discovery worker requires an explicit writer epoch after cutover")
+        if self.discovery_approval_launch_json and (
+            self.discovery_mode != "private"
+            or not self.discovery_capture_roster
+            or not self.openai_api_key
+        ):
+            raise ValueError("Approval requires the private issuer writer and provider access")
         return self
 
     @model_validator(mode="after")
