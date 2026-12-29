@@ -363,7 +363,12 @@ def _cases(
                     ),
                     key=lambda event: event["id"],
                 )
-                reason = " ".join(event["excerpt"] for event in causes)
+                # Explain the theme impact here. The issuer correction carries the passage.
+                reason = "Recheck prior evidence."
+                if causes:
+                    reason = "A supporting disclosure changed."
+                    if len(ids) == 3 and any(event["withdrawn"] for event in causes):
+                        reason = "Fewer than three issuers still support the approved case."
                 causal_refs = [ref for event in causes for ref in event["refs"]]
                 receipt = list(dict.fromkeys(causal_refs + refs))
                 if len(receipt) > 20:
@@ -372,7 +377,7 @@ def _cases(
                 corrections.append(
                     dict(
                         id=head.id,
-                        title=f"{name} — suspended. {reason or 'Recheck prior evidence.'}",
+                        title=f"{name} — suspended. {reason}",
                         refs=receipt[:20],
                     )
                 )

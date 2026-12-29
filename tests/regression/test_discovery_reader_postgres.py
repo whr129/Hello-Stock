@@ -197,12 +197,12 @@ async def test_reopen_after_withdrawal_preserves_warning_and_scoped_corrections(
     current = await run_report(
         ReportRequest(skill="daily-research", start=day(11), end=day(13), baseline=day(11)), raw
     )
-    assert current.text.startswith("Correction") and "withdrew" in current.text
+    assert current.text.startswith("Correction") and current.text.count("withdrew") == 1
     assert not current.items
     changes = get("get_changes", mode="corrections", theme=MECHANISM, baseline=day(11))
     assert any(row.get("withdrawn") for row in changes["corrections"])
     correction = changes["corrections"][0]
-    assert "suspended" in correction["title"] and "withdrew" in correction["title"]
+    assert "suspended" in correction["title"] and "three issuers" in correction["title"]
     reopened = get("search_evidence", mode="exact", references=correction["refs"])
     assert reopened["items"][0]["withdrawn"]
     assert ref in correction["refs"]
@@ -290,7 +290,7 @@ def test_suspension_receipt_keeps_causal_revision_after_later_correction(conn):
     correction = get("get_changes", mode="corrections", theme=MECHANISM, baseline=day(11))[
         "corrections"
     ][0]
-    assert "$12m" in correction["title"] and "$18m" not in correction["title"]
+    assert "$12m" not in correction["title"] and "$18m" not in correction["title"]
     reopened = get("search_evidence", mode="exact", references=correction["refs"])
     assert "$12m" in reopened["items"][0]["excerpt"]
     assert reopened["items"][0]["current_warning"] == "superseded"
