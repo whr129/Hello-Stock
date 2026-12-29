@@ -197,7 +197,12 @@ class Report:
 
 
 class _Gap(Exception):
-    pass
+    def __init__(self, status: str, explanation: str = ""):
+        super().__init__(status)
+        self.explanation = explanation
+
+
+_OFFLINE = "The research service is temporarily unavailable. Retry later or check /status."
 
 
 class _Session:
@@ -251,7 +256,7 @@ class _Session:
                 break
             except ConnectionRefusedError:
                 if self.local is None or reader is self.local:
-                    raise _Gap("unavailable") from None
+                    raise _Gap("unavailable", _OFFLINE) from None
                 trace["status"] = "connection_refused"
                 self.read = reader = self.local
 
@@ -268,19 +273,30 @@ class _Session:
             and not data.get("next_cursor")
         ):
             self.no_roster = True
-        # A gap at one issuer cannot hide an authorized withdrawal from another.
-        partial_changes = (
-            tool == "get_changes"
-            and status == "partial"
+        # An unrelated gap cannot hide a correction or a scoped roster explanation.
+        partial_read = (
+            status == "partial"
             and data.get("gaps") == ["incomplete_coverage"]
+            and (
+                tool == "get_changes"
+                or (
+                    tool == "get_companies"
+                    and params.get("issuer")
+                    and data.get("subject_status") == "discovery_only"
+                    and data.get("items") == []
+                    and not data.get("corrections")
+                    and not data.get("next_cursor")
+                )
+            )
         )
-        if status not in {"ok", "complete"} and not partial_changes:
+        if status not in {"ok", "complete"} and not partial_read:
             trace["status"] = (
                 status
                 if status in {"denied", "invalid", "stale", "partial", "unavailable"}
                 else "unavailable"
             )
-            raise _Gap(trace["status"])
+            offline = status == "unavailable" and not data.get("gaps")
+            raise _Gap(trace["status"], _OFFLINE if offline else "")
         pin = data["read_pin"]
         if not isinstance(pin, str) or not pin or (self.pin and pin != self.pin):
             raise _Gap("unavailable")
@@ -306,7 +322,7 @@ class _Session:
             )
         ]
         refs = list(dict.fromkeys(refs))
-        trace.update(status="partial" if partial_changes else "complete", pin=pin, refs=refs)
+        trace.update(status="partial" if partial_read else "complete", pin=pin, refs=refs)
         return data
 
     async def pages(self, tool: str, **args: Any):
@@ -346,7 +362,7 @@ class _Session:
         raise _Gap("partial")
 
 
-def _card(item: Row, *, brief: bool = False, citation: bool = False) -> Row:
+def _card(item: Row, *, brief: ReportRequest | None = None, citation: bool = False) -> Row:
     # Pass only renderable, authorized fields to the private report holder.
     refs = item["refs"]
     if not isinstance(refs, list) or not refs or not all(type(r) is str and r for r in refs):
@@ -372,6 +388,8 @@ def _card(item: Row, *, brief: bool = False, citation: bool = False) -> Row:
         card["current_warning"] = warning
     if item.get("withdrawn"):
         card["withdrawn"] = True
+        if item.get("action") == "withdrawal":
+            card["withdrawal_notice"] = True
     if citation:
         url = item.get("url")
         parsed = urlsplit(url) if isinstance(url, str) else None
@@ -400,6 +418,33 @@ def _card(item: Row, *, brief: bool = False, citation: bool = False) -> Row:
             card["source"] = f"{count} independent issuers"
             if item.get("comparable") is False:
                 card["source"] += " · Weekly comparison unavailable"
+            latest = item.get("latest_development")
+            if brief.skill == "weekly-review" and latest:
+                published = datetime.fromisoformat(latest["published_at"])
+                known = datetime.fromisoformat(latest["recency"])
+                start = (
+                    brief.baseline
+                    if brief.trigger == "scheduled" and brief.baseline
+                    else brief.start
+                )
+                if not (
+                    published <= known < brief.end
+                    and start <= known
+                    and isinstance(latest["refs"], list)
+                    and latest["refs"]
+                    and set(latest["refs"]) <= set(refs)
+                    and re.fullmatch(r"[A-Z][A-Z0-9.-]{0,14}", latest["ticker"])
+                    and isinstance(latest["excerpt"], str)
+                    and latest["excerpt"].strip()
+                ):
+                    raise _Gap("unavailable")
+                card["source"] += (
+                    f"\nLatest supporting disclosure · {latest['ticker']} · "
+                    f"{published.astimezone(UTC):%Y-%m-%d} UTC — {latest['excerpt']}"
+                )
+                review_day = (brief.end - timedelta(microseconds=1)).date()
+                if known.astimezone(brief.end.tzinfo).date() < review_day:
+                    card["source"] += f"\nNo new support for this case on {review_day}."
     path = item.get("indirect_path")
     if path and not citation:
         demand, own = path["demand"], path["supplier"]
@@ -450,7 +495,7 @@ async def _brief(
             keys = {row["id"], *row["refs"]}
             if keys & seen:
                 continue
-            result.append(_card(row, brief=True))
+            result.append(_card(row, brief=request))
             signals.append(
                 {
                     key: row[key]
@@ -511,6 +556,12 @@ async def _lookup(session: _Session, req: ReportRequest, corrections: list[Row])
         if not req.subject:
             raise _Gap("clarify")
         result = await session.call("get_companies", issuer=req.subject)
+        if not result["items"] and result.get("subject_status") == "discovery_only":
+            raise _Gap(
+                "unavailable",
+                "Tracked for discovery only. No verified company research at this cutoff. "
+                "Try /discovery for unverified leads.",
+            )
         if len(result["items"]) != 1:
             raise _Gap("clarify" if result["items"] else "unavailable")
         details = await session.call("get_timeline", company=req.subject)
@@ -524,6 +575,24 @@ async def _lookup(session: _Session, req: ReportRequest, corrections: list[Row])
         return [_card(row) for row in result["items"]]
     if details.get("next_cursor"):
         raise _Gap("partial")
+    if req.skill == "company-research":
+        # Both tools return the latest disclosure. Number each revision only once.
+        revisions = {}
+        for row in result["items"] + details["items"]:
+            key = row["id"], row.get("revision")
+            if revisions.setdefault(key, row) != row:
+                raise _Gap("unavailable")
+        cards = []
+        for row in revisions.values():
+            card = _card(row)
+            if (
+                re.fullmatch(r"[A-Z][A-Z0-9.-]{0,14}", row.get("ticker") or "")
+                and re.fullmatch(r"[a-zA-Z][a-zA-Z &/_-]{0,48}", row.get("role") or "")
+                and not contains_financial_advice_terms(row["role"])
+            ):
+                card["title"] = f"{row['ticker']} · {row['role']} · {card['title']}"
+            cards.append(card)
+        return cards
     return [_card(row) for row in result["items"] + details["items"]]
 
 
@@ -629,6 +698,8 @@ def _selection(
 
 
 def _headline(row: Row) -> str:
+    if row.get("withdrawal_notice") and not row.get("current_warning"):
+        return f"Withdrawal notice — {row['title']}"
     warnings = []
     if row.get("current_warning") == "superseded":
         warnings.append("superseded")
@@ -716,6 +787,10 @@ async def run_report(
         if status != "partial":
             corrections = []
         text = _render([], corrections, status, first)
+        if status == "unavailable":
+            text = (exc.explanation if isinstance(exc, _Gap) else "") or (
+                "The requested evidence is unavailable. No other source was substituted."
+            )
         return Report(
             status,
             text,

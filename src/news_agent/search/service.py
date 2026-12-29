@@ -78,7 +78,8 @@ class GeneralSearchService:
                 query=normalized_query,
                 answer=(
                     "General web search is unavailable right now. "
-                    "Try /research, /candidates, or /signals SYMBOL."
+                    "Use /research for daily research, /weekly for a weekly review, "
+                    "or /company SYMBOL for company research."
                 ),
                 sources=[],
                 metadata={"status": "unavailable"},

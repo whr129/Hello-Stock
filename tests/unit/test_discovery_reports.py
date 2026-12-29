@@ -2,11 +2,13 @@
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from news_agent.discovery.ranking import rank_research
+from news_agent.discovery.reads import Query, _cases
 from news_agent.discovery.reports import ReportRequest, run_report
 from news_agent.discovery.skills import CATALOG, harness_reader, load_skill, period
 from news_agent.evaluation.discovery import ranking, traces
@@ -158,6 +160,105 @@ async def test_recorded_skill_trace(skill: str, subject: str | None, path: list[
         assert report == await run_report(request(skill, trigger="scheduled"), read)
         assert "First view" in report.text
     assert all(c["refs"] for c in report.items)
+
+
+def test_suspension_at_receipt_limit_keeps_the_cause_reopenable() -> None:
+    events = {f"I{i}": dict(card(i), event=f"E{i}") for i in range(20)}
+    links = [
+        SimpleNamespace(
+            mechanism="Testing",
+            event_id=key,
+            status="suspended",
+            known_at=START,
+            generation=4,
+            id="theme",
+        )
+        for key in events
+    ]
+    events["W"] = dict(card(20), id="W", excerpt="Order withdrawn.")
+    revisions = {key: (None, 1) for key in events} | {"W": ("I0", 4)}
+    _, _, corrections, _ = _cases(
+        links, events, Query(baseline=START), END, {}, revisions, START, END
+    )
+    assert "abbreviated" in corrections[0]["title"]
+    assert len(corrections[0]["refs"]) == 20
+    assert corrections[0]["refs"][:2] == ["order-20@1.qty", "order-0@1.qty"]
+
+
+async def test_company_receipts_collapse_only_identical_revisions() -> None:
+    order = dict(card(0), ticker="SIMB", role="supplier", revision=1, current_warning="superseded")
+    withdrawn = dict(
+        order,
+        revision=2,
+        refs=["order-0@2.qty"],
+        withdrawn=True,
+        action="withdrawal",
+        current_warning=None,
+    )
+
+    async def company(tool: str, args: dict) -> dict:
+        return response(withdrawn) if tool == "get_companies" else response(withdrawn, order)
+
+    req = request("company-research", subject="SIMB.A")
+    report = await run_report(req, company)
+    assert [row["refs"] for row in report.items] == [withdrawn["refs"], order["refs"]]
+    assert "SIMB · supplier" in report.text
+    assert "Withdrawal notice" in report.text and "superseded" in report.text
+
+    async def conflict(tool: str, args: dict) -> dict:
+        return response(dict(order, current_warning=None) if tool == "get_timeline" else order)
+
+    assert (await run_report(req, conflict)).status == "unavailable"
+
+
+async def test_weekly_latest_change_must_belong_to_the_case_and_period() -> None:
+    latest = dict(
+        ticker="SIMC",
+        excerpt="C commissioned volume testing.",
+        refs=card(0)["refs"],
+        published_at="2026-05-10T14:00:00Z",
+        recency="2026-05-10T15:00:00Z",
+    )
+
+    async def weekly(tool: str, args: dict) -> dict:
+        if tool == "get_changes":
+            return response(corrections=[], corrections_complete=True)
+        return response(
+            dict(card(0), eligible=True, independent_issuers=3, latest_development=latest)
+        )
+
+    req = request("weekly-review")
+    report = await run_report(req, weekly)
+    assert "SIMC" in report.text and "2026-05-10" in report.text
+    assert latest["excerpt"] in report.text and "3 independent issuers" in report.text
+    assert "No new support" in report.text
+    latest["refs"] = card(1)["refs"]
+    assert (await run_report(req, weekly)).status == "unavailable"
+    latest.update(refs=card(0)["refs"], recency=END.isoformat())
+    assert (await run_report(req, weekly)).status == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "data,expected",
+    [
+        (response(subject_status="discovery_only"), "discovery only"),
+        (
+            response(
+                status="partial", subject_status="discovery_only", gaps=["incomplete_coverage"]
+            ),
+            "discovery only",
+        ),
+        ({"status": "unavailable"}, "service"),
+        ({"status": "unavailable", "gaps": ["reference_unavailable"]}, "evidence"),
+    ],
+)
+async def test_company_gaps_preserve_reason_without_substitution(data, expected) -> None:
+    async def gap(tool: str, args: dict) -> dict:
+        return data
+
+    report = await run_report(request("company-research", subject="SIMD"), gap)
+    assert report.status == "unavailable" and expected in report.text
+    assert not report.items and len(report.calls) == 1
 
 
 async def test_refill_and_exhaustion() -> None:
