@@ -117,6 +117,60 @@ async def test_drain_finishes_current_operation_without_waiting_for_next_tick():
     )
 
 
+@pytest.mark.parametrize("operation_failed", [True, False])
+async def test_trace_failure_cannot_skip_closure_or_replay_the_operation(operation_failed):
+    stop = asyncio.Event()
+
+    async def tick():
+        stop.set()
+        if operation_failed:
+            raise ValueError("PRIVATE_OPERATION_DETAIL")
+        return {"processed": 1}
+
+    operation = AsyncMock(side_effect=tick)
+    trace = SimpleNamespace(
+        ensure_run=AsyncMock(return_value=42),
+        record_error=AsyncMock(side_effect=OSError("PRIVATE_DB_DETAIL")),
+        finish_run=AsyncMock(side_effect=[ConnectionError("PRIVATE_DB_DETAIL"), None]),
+    )
+    await jobs._market_periodic("market_alert_deliver", operation, 300, trace, stop)
+    operation.assert_awaited_once()
+    assert trace.record_error.await_count == int(operation_failed)
+    assert trace.finish_run.await_count == 2
+    first, retry = trace.finish_run.await_args_list
+    assert first == retry
+    assert first.args == (42,)
+    assert first.kwargs == (
+        {"status": "failed", "summary": "ValueError"} if operation_failed
+        else {"status": "completed", "summary": "{'processed': 1}"}
+    )
+
+
+async def test_stalled_trace_writes_cannot_block_the_next_poll(monkeypatch):
+    stop = asyncio.Event()
+    monkeypatch.setattr(jobs, "_TRACE_WRITE_SECONDS", 0.02)
+
+    async def record_error(**kwargs):
+        await asyncio.Event().wait()
+
+    attempts = []
+
+    async def finish(run_id, *, status, summary):
+        attempts.append((run_id, status))
+        if len(attempts) == 1:
+            await asyncio.Event().wait()
+        if run_id == 2:
+            stop.set()
+
+    trace = SimpleNamespace(
+        ensure_run=AsyncMock(side_effect=[1, 2]), record_error=record_error, finish_run=finish,
+    )
+    operation = AsyncMock(side_effect=[ValueError("private"), {"processed": 1}])
+    await asyncio.wait_for(jobs._market_periodic("collect", operation, 0, trace, stop), 2)
+    assert attempts == [(1, "failed"), (1, "failed"), (2, "completed")]
+    assert operation.await_count == 2
+
+
 @pytest.mark.parametrize("cleanup", ["success", "error", "timeout", "cancelled"])
 async def test_cancelled_periodic_run_attempts_bounded_trace_cleanup(cleanup):
     entered = asyncio.Event()

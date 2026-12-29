@@ -52,6 +52,10 @@ case "$*" in
     grep -q testdump || exit 4
     if [[ $mode == backup ]]; then exit 23; fi;;
   *'SELECT version_num'*) echo "${FAKE_SCHEMA:-0007}";;
+  *'UPDATE runtime_runs'*)
+    printf '%s' "${*: -1}" > "$HOME/reconcile.sql"
+    if [[ $mode == trace_repair ]]; then exit 23; fi
+    echo 0;;
   *'SELECT COALESCE(MAX(id)'*) echo 12;;
   *'id > 12'*)
     if [[ $mode == stalled ]]; then echo f; else echo t; fi;;
@@ -148,7 +152,8 @@ def test_drains_before_verified_backup_and_can_resume_old_image(deployment):
     assert log.index("stop --timeout") < log.index("pg_dump") < log.index("pg_restore")
     restore = log.index("run --rm -i --network none")
     assert log.index("pg_restore") < restore < log.index("run --rm --no-deps migrate")
-    assert log.index("run --rm --no-deps migrate") < log.index(" up -d ")
+    assert log.index("run --rm --no-deps migrate") < log.index("UPDATE runtime_runs")
+    assert log.index("UPDATE runtime_runs") < log.index(" up -d ")
     assert "pull postgres" not in log and "up -d --no-build postgres" not in log
     assert (path / "image").read_text().strip() == IMAGE
     root = path / "news-agent"
@@ -162,6 +167,7 @@ def test_drains_before_verified_backup_and_can_resume_old_image(deployment):
     result = run(path, "rollback", bundle.name)
     assert result.returncode == 0, result.stderr
     assert " migrate" not in calls.read_text() and "pg_dump" not in calls.read_text()
+    assert "UPDATE runtime_runs" not in calls.read_text()
     assert (root / "docker-compose.yml").read_text() == "news-agent"
     assert (path / "image").read_text().strip() == PREVIOUS
 
@@ -181,14 +187,18 @@ def test_preflight_failure_leaves_writers_alone(deployment, monkeypatch, mode):
 
 
 @pytest.mark.parametrize(
-    "mode", ["backup", "restore", "corrupt", "wrong_restore", "migration", "startup", "stalled"]
+    "mode", ["backup", "restore", "corrupt", "wrong_restore", "migration",
+             "trace_repair", "startup", "stalled"]
 )
 def test_failed_cutover_stops_at_the_failed_stage(deployment, mode):
     result = run(deployment, mode=mode)
     assert result.returncode
     log = (deployment / "commands").read_text()
     assert not (deployment / "active").exists()
-    assert ("run --rm --no-deps migrate" in log) == (mode in {"migration", "startup", "stalled"})
+    assert ("run --rm --no-deps migrate" in log) == (
+        mode in {"migration", "trace_repair", "startup", "stalled"}
+    )
+    assert ("UPDATE runtime_runs" in log) == (mode in {"trace_repair", "startup", "stalled"})
     assert (" up -d " in log) == (mode in {"startup", "stalled"})
     if mode in {"backup", "restore", "corrupt", "wrong_restore"}:
         assert not list((deployment / "news-agent/recovery").iterdir())
@@ -254,6 +264,59 @@ def test_repeat_promotion_after_alignment_skips_old_index_checks(deployment, mon
     result = run(deployment)
     assert result.returncode == 0, result.stderr
     assert "0011_schema_integrity.py" not in (deployment / "commands").read_text()
+
+
+@pytest.mark.skipif(not os.getenv("NEWS_AGENT_TEST_DATABASE_URL"), reason="PostgreSQL required")
+def test_drained_repair_only_closes_superseded_periodic_traces(deployment):
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
+    from test_alert_storage_postgres import safe_url
+
+    result = run(deployment)
+    assert result.returncode == 0, result.stderr
+    repair = text((deployment / "reconcile.sql").read_text())
+    engine = create_engine(make_url(safe_url()).set(drivername="postgresql+psycopg"))
+    try:
+        with engine.connect() as conn:
+            for table in ("runtime_runs", "runtime_steps", "runtime_alerts", "runtime_errors"):
+                conn.execute(text(
+                    f"CREATE TEMP TABLE {table} AS SELECT * FROM public.{table} LIMIT 0"
+                ))
+            conn.execute(text("""
+                INSERT INTO runtime_runs (id, workflow, trigger, status, metadata, started_at)
+                SELECT n, 'market_alert_deliver', 'scheduler', 'running', '{}'::jsonb,
+                       now() - interval '2 days'
+                FROM generate_series(1, 13) AS n
+            """))
+            for statement in (
+                "UPDATE runtime_runs SET trigger='manual' WHERE id=2",
+                "UPDATE runtime_runs SET chat_id=1 WHERE id=3",
+                "UPDATE runtime_runs SET telegram_user_id=1 WHERE id=4",
+                "UPDATE runtime_runs SET metadata=jsonb_build_object('key',1) WHERE id=5",
+                "UPDATE runtime_runs SET workflow='daily_research_report' WHERE id=6",
+                "UPDATE runtime_runs SET started_at=now()-interval '1 hour' WHERE id=7",
+                "UPDATE runtime_runs SET workflow='market_alert_collect' WHERE id=8",
+                "UPDATE runtime_runs SET summary='existing' WHERE id=9",
+                "INSERT INTO runtime_steps (run_id) VALUES (10)",
+                "INSERT INTO runtime_alerts (run_id) VALUES (11)",
+                "UPDATE runtime_runs SET completed_at=now() WHERE id=12",
+                "INSERT INTO runtime_errors (run_id) VALUES (1)",
+            ):
+                conn.execute(text(statement))
+            assert conn.scalar(repair) == 0
+            conn.execute(text("""
+                UPDATE runtime_runs SET started_at=now()-interval '1 minute',
+                  status='completed', completed_at=now() WHERE id=13
+            """))
+            assert conn.scalar(repair) == 1
+            assert conn.scalar(repair) == 0
+            assert conn.execute(text("""
+                SELECT id FROM runtime_runs WHERE status='cancelled' AND completed_at=now()
+                  AND summary LIKE '%outcome unknown%'
+            """)).scalars().all() == [1]
+            assert conn.scalar(text("SELECT count(*) FROM runtime_errors WHERE run_id=1")) == 1
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.parametrize("schema", ["0010_source_articles", "0011_schema_integrity"])

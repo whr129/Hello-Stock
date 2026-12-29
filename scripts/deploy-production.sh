@@ -257,6 +257,36 @@ if [[ "$action" == promote ]]; then
   docker compose --profile app --profile research run --rm --no-deps migrate
   heads=$(docker compose --profile app --profile research run --rm --no-deps migrate alembic heads)
   [[ "$heads" == "$(sql 'SELECT version_num FROM alembic_version') (head)" ]] || fail "unexpected schema after migration"
+
+  # Only a verified, drained promotion owns this repair. Age alone cannot prove shutdown.
+  if [[ -n "$scheduler_id" ]]; then
+    running=$(container_id scheduler)
+    [[ -z "$running" ]] || fail "scheduler restarted before trace recovery"
+    recovered=$(sql "WITH recovered AS (
+    UPDATE runtime_runs AS old
+    SET status = 'cancelled', completed_at = now(),
+        summary = 'Trace reconciled after scheduler drain. Operation outcome unknown.'
+    WHERE old.trigger = 'scheduler' AND old.status = 'running'
+      AND old.started_at < now() - interval '24 hours' AND old.completed_at IS NULL
+      AND old.workflow IN ('market_alert_assess', 'market_alert_deliver', 'market_alert_collect',
+                           'issuer_releases', 'research_projection', 'headline_discovery',
+                           'theme_discovery', 'discovery_capture')
+      AND old.telegram_user_id IS NULL AND old.chat_id IS NULL
+      AND old.metadata = '{}'::jsonb AND old.summary IS NULL
+      AND NOT EXISTS (SELECT FROM runtime_steps WHERE run_id = old.id)
+      AND NOT EXISTS (SELECT FROM runtime_alerts WHERE run_id = old.id)
+      AND EXISTS (
+        SELECT FROM runtime_runs later
+        WHERE later.trigger = 'scheduler' AND later.workflow = old.workflow
+          AND later.started_at > old.started_at
+          AND later.status IN ('completed', 'completed_with_errors', 'failed', 'cancelled')
+          AND later.completed_at BETWEEN later.started_at AND now()
+      )
+    RETURNING old.id
+  ) SELECT count(*) FROM recovered")
+    [[ "$recovered" =~ ^[0-9]+$ ]] || fail "unexpected scheduler trace recovery result"
+    log "Reconciled $recovered abandoned scheduler traces"
+  fi
 fi
 
 baseline=$(sql 'SELECT COALESCE(MAX(id),0) FROM job_runs')
