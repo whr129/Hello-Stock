@@ -114,7 +114,9 @@ async def test_commit_retry_and_correction(fixture, monkeypatch):
     async with factory() as session:
         assert not await session.scalar(select(db.events.c.id))
     monkeypatch.setattr(runtime, "capture", capture)
-    assert await runtime.capture_cycle(factory, settings) == {"admitted": 1}
+    assert await runtime.capture_cycle(factory, settings) == {
+        "admitted": 1, "dedup_checked": 1, "dedup_distinct": 1,
+    }
     assert await runtime.capture_cycle(factory, settings) == {}
     facts = text("SELECT count(*) FROM discovery_read_facts")
     async with factory.begin() as session:
@@ -128,7 +130,9 @@ async def test_commit_retry_and_correction(fixture, monkeypatch):
     async with factory() as session:
         # The read barrier must work even before the next worker tick.
         assert await session.scalar(facts) == 0
-    assert await runtime.capture_cycle(factory, settings) == {"admitted": 1}
+    assert await runtime.capture_cycle(factory, settings) == {
+        "admitted": 1, "dedup_checked": 1, "dedup_update": 1,
+    }
     async with factory() as session:
         assert list(
             await session.scalars(select(db.events.c.validity).order_by(db.events.c.revision))
@@ -171,14 +175,18 @@ async def test_identity_clock_and_stale_roster(fixture):
 async def test_pending_correction_hidden_across_batch_boundary(fixture):
     factory, settings = fixture
     await release(factory, "The optical order #ZX-123 totaled $20 million for Q1 2027.")
-    assert await runtime.capture_cycle(factory, settings) == {"admitted": 1}
+    assert await runtime.capture_cycle(factory, settings) == {
+        "admitted": 1, "dedup_checked": 1, "dedup_distinct": 1,
+    }
     for index in range(29):
         await release(factory, "No identified commitment.", link=f"{LINK}-other-{index}")
     await release(factory, "The optical order #ZX-123 was withdrawn for Q1 2027.")
     assert await runtime.capture_cycle(factory, settings) == {"unresolved": 28}
     async with factory() as session:
         assert not await session.scalar(text("SELECT count(*) FROM discovery_read_facts"))
-    assert await runtime.capture_cycle(factory, settings) == {"unresolved": 1, "admitted": 1}
+    assert await runtime.capture_cycle(factory, settings) == {
+        "unresolved": 1, "admitted": 1, "dedup_checked": 1, "dedup_update": 1,
+    }
     assert await runtime.capture_cycle(factory, settings) == {}
 
 
@@ -190,7 +198,9 @@ async def test_capture_obeys_database_cutover_and_never_adopts_a_new_epoch(fixtu
     assert await runtime.capture_cycle(factory, settings) == {"failed": 1}
     settings.discovery_mode = "shadow"
     settings.discovery_writer_epoch = epoch
-    assert await runtime.capture_cycle(factory, settings) == {"admitted": 1}
+    assert await runtime.capture_cycle(factory, settings) == {
+        "admitted": 1, "dedup_checked": 1, "dedup_distinct": 1,
+    }
     async with factory.begin() as session:
         await session.scalar(text("SELECT public.switch_theme_writer(1, 'paused')"))
         await session.scalar(text("SELECT public.switch_theme_writer(2, 'discovery')"))
@@ -200,4 +210,26 @@ async def test_capture_obeys_database_cutover_and_never_adopts_a_new_epoch(fixtu
         assert await session.scalar(select(func.count()).select_from(db.receipts)) == 1
         assert not await session.scalar(text("SELECT count(*) FROM discovery_read_facts"))
     settings.discovery_writer_epoch = 3
-    assert await runtime.capture_cycle(factory, settings) == {"admitted": 1}
+    assert await runtime.capture_cycle(factory, settings) == {
+        "admitted": 1, "dedup_checked": 1, "dedup_update": 1,
+    }
+
+
+async def test_shadow_match_reports_fallback_without_merging_distinct_orders(fixture):
+    factory, settings = fixture
+    await release(factory, "The optical order #ZX-123 totaled $20 million for Q1 2027.")
+    first = await runtime.capture_cycle(factory, settings)
+    assert first == {"admitted": 1, "dedup_checked": 1, "dedup_distinct": 1}
+    await release(
+        factory, "The optical order #ZX-456 totaled $20 million for Q1 2027.",
+        link=LINK + "-different-order",
+    )
+    assert await runtime.capture_cycle(factory, settings) == {
+        "admitted": 1, "dedup_checked": 1, "dedup_distinct": 1, "dedup_fallback": 1,
+    }
+    assert await runtime.capture_cycle(factory, settings) == {}
+    async with factory() as session:
+        assert set(await session.scalars(select(db.events.c.commitment))) == {"ZX-123", "ZX-456"}
+        assert await session.scalar(select(func.count()).select_from(db.receipts)) == 2
+        assert set(await session.scalars(select(db.receipts.c.status))) == {"admitted"}
+        assert not await session.scalar(select(func.count(db.passages.c.embedding)))

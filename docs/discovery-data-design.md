@@ -209,6 +209,12 @@ also catches [some rewrites](../src/news_agent/ingestion/dedupe.py) from one
 publisher about one issuer within 36 hours. Cross-publisher accounts of the
 same deal can still appear as separate events.
 
+The [hourly private news queue](v2-capture.md#discovery-and-search) uses hybrid
+retrieval to group likely copies before counting hosts. The enrolled issuer
+adapter records the separate Dedup D matcher’s outcomes, fallbacks and truncated
+searches in shadow mode. It keeps the existing commitment identity and correction
+rules. A news lead cannot be copied into the approved issuer ledger.
+
 **P0 · Dedup D.** Combine full-text and vector search to find possible matches.
 Structured rules decide whether to link the evidence, revise an event or keep
 events separate. No model votes on duplicate pairs. Keep every permitted citation.
@@ -427,6 +433,25 @@ suppresses new selections without implying a contraction. Negative evidence
 can weaken one company case while unrelated links remain valid. Deny revoked
 passages and dependent claims immediately. Restored permissions alone cannot
 unlock a suspension.
+
+### Prepared automatic approval
+
+The [approval function](../src/news_agent/discovery/automatic_approval.py) accepts
+an enrolled product and builds a constrained mechanism from its cited actions.
+It has **no scheduled caller, live transport or delivery hook**. Activation is pending.
+
+| Gate | Required behavior |
+| --- | --- |
+| Evidence | Verify the roster and rights for each primary disclosure, coverage, dates and exact citations. Require three independent issuers, commitments and origins within 30 days. Hold conflicts, untracked extra support and suspended themes. |
+| Authority | Drain the V2 writer before switching to the private discovery writer. Pin its epoch and recheck evidence, permissions, pause and reversal state before spending and publication. |
+| Cost | Use one no-retry Decisions call with reviewed, unexpired pricing and a durable reservation within the shared $5 UTC monthly ceiling. An unchanged packet uses the same request identity. Unknown charges block more work. |
+| Vote | Calibrate the high-confidence thresholds before enabling the live caller. A missing, weak or stale vote cannot approve. A withdrawal or owner reversal requires explicit restoration. |
+| Delivery | Approval writes a private revision. No notification is queued. Sending and owner controls have a [separate release plan](telegram-upgrade.md). |
+
+The [recorded-response regression](../tests/regression/test_discovery_automatic_approval_postgres.py)
+exercises the production budget and approval path in a disposable database.
+Live accuracy and access require separate checks. Keep the transport
+compatible with the [Decisions response](https://developers.openai.com/api/reference/resources/decisions/methods/create).
 
 ### Offline proposal and vote rehearsal
 

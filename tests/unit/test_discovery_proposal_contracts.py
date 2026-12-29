@@ -54,3 +54,30 @@ def test_extra_generation_fields_and_missing_usage_are_refused():
         )
     with pytest.raises(ValueError, match="Missing usage"):
         parse_vote({"status": "completed"})
+
+
+def test_decisions_response_does_not_require_responses_status():
+    request = approval_request({"product": "optical"})
+    choices = {"verdict": "approve", "shared": "yes", "contradiction": "no"}
+    response = {
+        "model": request.body["model"],
+        "usage": {"input_tokens": 100, "output_tokens": 0},
+        "answers": [
+            {
+                "name": q["name"],
+                "type": "choice",
+                "choice": choice,
+                "confidence": 0.97,
+                "probabilities": [
+                    {"value": c["value"], "probability": int(c["value"] == choice)}
+                    for c in q["choices"]
+                ],
+            }
+            for q in request.body["questions"]
+            for choice in [choices[q["name"]]]
+        ],
+    }
+    assert parse_vote(response).verdict == "approve"
+    for status in (None, "failed", "incomplete", "in_progress"):
+        with pytest.raises(ValueError, match="Unexpected decision"):
+            parse_vote({**response, "status": status})

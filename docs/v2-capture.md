@@ -59,14 +59,28 @@ can produce new events. Scoring and publication exclude historical imports.
 
 `THEME_DISCOVERY_MODE=observe` enables a bounded review queue. Sources must also opt into
 `config.discovery_enabled=true` to retain up to five deterministically uncertain items
-per collection run; explicitly rejected items remain excluded. Discovery scans at most
-1,000 recent observations over 48 hours, excludes backfill and already known aliases,
-and requires three different article fingerprints and three different origin hosts for
-a repeated two-word phrase. At most twenty candidate groups are considered per run.
-Candidates retain evidence observation IDs in their definition. Domain ownership and
-syndication independence still need human review; distinct hosts are only a conservative
-first filter. `publish` currently retains the same review requirement and never promotes
-candidates or publishes company/theme relationships automatically.
+per collection run. Explicitly rejected items remain excluded.
+
+The hourly [candidate worker](../src/news_agent/v2/theme_candidates.py) runs locally.
+
+1. Take up to 1,000 current public observations published and seen in the last 48 hours.
+   Exclude disabled sources, withdrawals, backfills, repaired dates and partial history.
+2. Group exact full-text copies. Rank possible rewrites by English headline terms, local
+   TF-IDF cosine similarity over the first 160 body terms and available same-model pgvector
+   neighbors. Common boilerplate is dropped from large batches. Reciprocal-rank fusion
+   selects up to ten prior originals to check. Local word counts cannot infer synonyms.
+3. Require a matching full-body and editorial title variant or a supported same-issuer,
+   same-publisher rewrite, compatible context and publication times within 36 hours.
+   A truncated prefix, headline or vector alone cannot merge stories. Keep every source row.
+4. Find repeated two-word phrases or a configured sector with a shared business action.
+   Require three distinct hosts, headlines and content witnesses. Skip known labels and
+   write up to 20 new private candidates with evidence IDs. This limit applies to review
+   work only. Neither `observe` nor `publish` promotes them or queues messages.
+
+Scheduler traces include observation, vector, shortlisted pair, copy and new candidate counts.
+Zero new candidates can be a successful run. These news hosts never count as the three
+independent issuers required by [automatic approval](discovery-data-design.md#prepared-automatic-approval).
+Setting `THEME_DISCOVERY_MODE=off` pauses new candidate writes and preserves existing rows.
 
 Hybrid retrieval combines PostgreSQL lexical ranking with optional pgvector cosine
 ranking through reciprocal-rank fusion. It only reads current-as-of-cutoff revisions
@@ -75,7 +89,7 @@ cutoff. Issuer filters require explicit evidence links known by that time. Vecto
 have 1,536 finite values, be nonzero, match the requested embedding model and have been
 attached by the cutoff. Missing/invalid query vectors use lexical retrieval. Existing
 article embedding calls attach vectors to the matching captured article revision; this
-adds no model call. Retained uncertain samples currently receive lexical discovery only.
+adds no model call. Samples without stored embeddings still participate in local grouping.
 
 No autonomous theme promotion, semantic clustering, provider page/body enrichment,
 recursive improvement, or investment-performance claims are implemented in this slice.

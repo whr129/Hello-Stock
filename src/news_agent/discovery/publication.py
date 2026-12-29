@@ -274,6 +274,28 @@ def replay_vote(
     """Disposable-only replay. Restore confirmation must name a fresh, exact evidence packet."""
     if conn.scalar(text("SELECT current_database()")) != "news_agent_alert_tests":
         raise PermissionError("only disposable recorded votes")
+    return _apply_vote(
+        conn,
+        packet,
+        vote,
+        now,
+        preview_notice=preview_notice,
+        restore_key=restore_key,
+        restore_owner=restore_owner,
+    )
+
+
+def _apply_vote(
+    conn: Connection,
+    packet: Packet,
+    vote: Vote | None,
+    now: datetime,
+    *,
+    preview_notice: bool = False,
+    restore_key: str | None = None,
+    restore_owner: tuple[int, int, int] | None = None,
+) -> str:
+    """Caller holds the writer lease and has authenticated the vote and any restoration."""
     name = packet.proposal.mechanism
     lock(conn)
     current = _latest(conn, name)

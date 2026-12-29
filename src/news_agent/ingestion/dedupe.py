@@ -1,10 +1,21 @@
 import hashlib
 import json
 import re
-from collections.abc import Collection, Mapping
+from collections import defaultdict
+from collections.abc import Collection, Mapping, Sequence
 from datetime import timedelta
 
 REWRITE_WINDOW = timedelta(hours=36)
+
+
+def fuse_ranks[T: (str, int)](*channels: Sequence[T], limit: int) -> list[T]:
+    """Reciprocal-rank fusion with a stable identity tie-break."""
+    scores: dict[T, float] = defaultdict(float)
+    for channel in channels:
+        for rank, key in enumerate(channel[:100], 1):
+            scores[key] += 1 / (60 + rank)
+    return sorted(scores, key=lambda key: (-scores[key], key))[:limit]
+
 
 # Preserve word order, signs, amounts, qualifiers and punctuation. A bag of words
 # cannot distinguish a change in who bought whom or which metric a number describes.

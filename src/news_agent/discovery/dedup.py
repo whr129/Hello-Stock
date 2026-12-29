@@ -7,7 +7,6 @@ structural checks. Matching never consumes evidence or authorizes an issuer vote
 
 import json
 import re
-from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -17,7 +16,7 @@ from typing import Literal
 from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from news_agent.ingestion.dedupe import REWRITE_WINDOW, normalize_title, rewrite_key
+from news_agent.ingestion.dedupe import REWRITE_WINDOW, fuse_ranks, normalize_title, rewrite_key
 from news_agent.v2.capture import event_key
 from news_agent.v2.discovery import valid_embedding
 
@@ -232,11 +231,9 @@ def _resolve(
     lexical: list[str],
     vectors: list[str],
 ) -> Match:
-    scores = defaultdict(float)
-    for channel in (lexical if mode != "C" else [], vectors if mode != "B" else []):
-        for rank, key in enumerate(channel[:100], 1):
-            scores[key] += 1 / (60 + rank)
-    candidates = tuple(sorted(scores, key=lambda key: (-scores[key], key))[:limit])
+    candidates = tuple(
+        fuse_ranks(lexical if mode != "C" else [], vectors if mode != "B" else [], limit=limit)
+    )
     fallback = mode in ("C", "D") and not vectors and bool(history)
     results = [_compare(new, row, retrieved=row.key in candidates) for row in history]
     links = [result for result in results if result.key]
