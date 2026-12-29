@@ -144,3 +144,43 @@ async def test_update_only_history_remains_visible_and_future_dates_still_warn(s
                     MarketObservation.id == observation.id
                 ))
             await session.execute(delete(Source).where(Source.id == source.id))
+
+
+async def test_health_distinguishes_historical_traces_without_inferring_process_state(
+    sessions,  # noqa: F811
+):
+    now = datetime(1999, 4, 1, tzinfo=UTC)
+    prefix = uuid4().hex
+    runs = [
+        RuntimeRun(workflow=prefix + "-recovered", trigger="scheduler", status="running",
+                   started_at=now - timedelta(days=3)),
+        RuntimeRun(workflow=prefix + "-recovered", trigger="scheduler", status="completed",
+                   started_at=now - timedelta(hours=1), completed_at=now),
+        RuntimeRun(workflow=prefix + "-unknown", trigger="scheduler", status="running",
+                   started_at=now - timedelta(days=2)),
+        # A future terminal row cannot explain the state at this cutoff.
+        RuntimeRun(workflow=prefix + "-unknown", trigger="scheduler", status="completed",
+                   started_at=now + timedelta(hours=1), completed_at=now + timedelta(hours=2)),
+        RuntimeRun(workflow=prefix + "-recent", trigger="scheduler", status="running",
+                   started_at=now - timedelta(minutes=20)),
+    ]
+    try:
+        async with sessions.begin() as session:
+            session.add_all(runs)
+        report = await health_report(sessions, Settings(_env_file=None, DATABASE_URL=URL), now=now)
+        assert report["scheduler_trace_diagnostics"] == {
+            "historical_running": 2,
+            "historical_running_with_later_finished_run": 1,
+            "historical_running_without_later_finished_run": 1,
+            "recent_running_over_15_minutes": 1,
+            "process_state": "not_checked",
+        }
+        assert report["scheduler_current"]["running_over_15_minutes"] == 3
+        assert report["scheduler_24h"]["running_over_15_minutes"] == 1
+        assert "scheduler_errors_or_long_running_work" in report["gaps"]
+        assert prefix not in json.dumps(report, default=str)
+    finally:
+        async with sessions.begin() as session:
+            await session.execute(delete(RuntimeRun).where(
+                RuntimeRun.id.in_([run.id for run in runs if run.id is not None])
+            ))
