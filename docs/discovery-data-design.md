@@ -347,6 +347,31 @@ embedding and P1 work. Prioritize required votes on qualified candidates. Includ
 and output tokens for generation. Refresh the applicable prices before launch.
 Adding generation to the shared ceiling requires release approval.
 
+The [provider boundary](../src/news_agent/discovery/provider.py) now supports
+an explicitly supplied transport and reviewed, expiring tariff. It has no
+default credentials or scheduler activation. The caller binds the worker to
+an exact database and an approved remaining allowance. Record any spending
+outside this ledger before setting that allowance. The database stores
+`provider:evaluation:all` separately from each `provider:production:YYYY-MM`
+and from the existing `fixture:*` rehearsals.
+
+`call_provider` takes an authorization function that reads the current
+evidence, source rights and owner state and returns their digest. It commits
+one reservation before transport, accounts for usage even when the answer
+is invalid and rereads authorization after transport. Publication must recheck
+the same state under its own lock. A duplicate request never calls again.
+Idempotency includes the complete pinned request and authorization digest;
+the scheduler must reuse that request and cutoff while material evidence is
+unchanged, rather than adding each poll's timestamp to a new paid request.
+Any unfinished, unknown or over-limit charge holds other requests, including
+after a month changes. Verified reconciliation can settle an unknown cost.
+Transport must make one attempt with no implicit retries. Refusals, invalid
+answers and stale evidence still consume their recorded usage.
+
+The runtime uses the existing tables and bounds. It does not turn the
+fixture proposal runner or recorded-vote publisher into a live path. Live
+transport compatibility, tariff validation and launch remain separate gates.
+
 **High confidence is a measured release setting.** Proposed development starting
 point for a vote is `approve` with probability ≥0.95, separate confidence ≥0.90,
 shared-mechanism predicate ≥0.90 and material-contradiction probability ≤0.05.

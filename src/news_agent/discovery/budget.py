@@ -1,8 +1,9 @@
-"""Disposable-DB rehearsal of discovery's two provider spending limits.
+"""Separate disposable rehearsals and explicitly authorized runtime spending.
 
-These functions simulate reservations, never permit real spending. No scheduler,
-provider, credentials or production ledger is wired here. The caller commits each
-step separately, outside any simulated provider work.
+Fixture functions simulate spending only in the disposable test database. Provider
+functions require an explicit database and spending allowance and use separate
+ledger namespaces. Neither path activates a scheduler or loads credentials. The
+caller commits each reservation before any provider work.
 """
 
 from dataclasses import dataclass
@@ -173,6 +174,116 @@ async def settle_fixture(
             raise ValueError("Invalid actual cost")
         charge = actual.quantize(MONEY_QUANTUM, rounding=ROUND_UP)
         status = "settled" if charge <= old["maximum"] else "overrun"
+    await session.execute(
+        update(reservations).where(reservations.c.id == key).values(status=status, actual=charge)
+    )
+    return status
+
+
+@dataclass(frozen=True)
+class ProviderBudget(FixtureBudget):
+    """An operator-authorized allowance bound to one database and worker purpose."""
+
+    database: str = ""
+
+    def period(self, now: datetime) -> str:
+        return super().period(now).replace("fixture:", "provider:", 1)
+
+
+async def _provider_lock(session: AsyncSession, budget: ProviderBudget) -> None:
+    if not budget.database:
+        raise PermissionError("A provider ledger requires an explicit database")
+    database, isolation = (
+        await session.execute(
+            text("SELECT current_database(), current_setting('transaction_isolation')")
+        )
+    ).one()
+    if database != budget.database or isolation != "read committed":
+        raise PermissionError("Provider ledger database or isolation mismatch")
+    await session.execute(
+        select(
+            func.pg_advisory_xact_lock(func.hashtext("provider:discovery:" + budget.environment))
+        )
+    )
+
+
+def _provider_key(environment: Environment, request: Attempt) -> str:
+    return input_digest({"provider": request.key(environment)})
+
+
+async def reserve_provider(
+    session: AsyncSession,
+    budget: ProviderBudget,
+    request: Attempt,
+    *,
+    worker: Environment,
+    now: datetime,
+) -> str:
+    """Commit before I/O. Outstanding calls hold the account until accounted for."""
+    period = budget.period(now)
+    state = budget.check(worker, request, used=Decimal(0), uncertain=False)
+    if state != "available":
+        return state
+    if request.policy.startswith("discovery-fixture"):
+        return "fixture_policy"
+    await _provider_lock(session, budget)
+    key = _provider_key(budget.environment, request)
+    rows = (
+        (
+            await session.execute(
+                select(reservations).where(
+                    reservations.c.ledger.startswith(f"provider:{budget.environment}:")
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    if any(row["id"] == key for row in rows):
+        return "duplicate"
+    used = sum(
+        (row["actual"] for row in rows if row["status"] == "settled" and row["ledger"] == period),
+        Decimal(0),
+    )
+    state = budget.check(
+        worker, request, used=used, uncertain=any(row["status"] != "settled" for row in rows)
+    )
+    if state != "available":
+        return state
+    await session.execute(
+        insert(reservations).values(
+            id=key,
+            ledger=period,
+            purpose=request.purpose,
+            maximum=request.maximum.quantize(MONEY_QUANTUM, rounding=ROUND_UP),
+            status="reserved",
+        )
+    )
+    return "reserved"
+
+
+async def settle_provider(
+    session: AsyncSession,
+    budget: ProviderBudget,
+    request: Attempt,
+    *,
+    actual: Decimal | None,
+    reconciled: bool = False,
+) -> str:
+    """Unknown transport outcomes retain their liability, including after rollover."""
+    await _provider_lock(session, budget)
+    key = _provider_key(budget.environment, request)
+    old = (
+        (await session.execute(select(reservations).where(reservations.c.id == key)))
+        .mappings()
+        .one()
+    )
+    if old["status"] != "reserved" and not (old["status"] == "unknown" and reconciled is True):
+        return "unchanged"
+    if actual is not None and (not actual.is_finite() or actual < 0):
+        raise ValueError("Invalid actual cost")
+    charge = None if actual is None else actual.quantize(MONEY_QUANTUM, rounding=ROUND_UP)
+    status = "unknown" if charge is None else "settled" if charge <= old["maximum"] else "overrun"
     await session.execute(
         update(reservations).where(reservations.c.id == key).values(status=status, actual=charge)
     )
