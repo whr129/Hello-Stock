@@ -94,6 +94,19 @@ policies = table(
     UniqueConstraint("source", "roster"),
     CheckConstraint("valid_from < expires AND quote_limit BETWEEN 0 AND 2000"),
 )
+bindings = table(
+    "capture_sources",
+    key("policy", "source_policies"),
+    col("source_id", Integer),
+    col("product"),
+)
+receipts = table(
+    "capture_receipts",
+    key("policy", "source_policies"),
+    Column("observation", BigInteger, primary_key=True, autoincrement=False),
+    generation(),
+    col("status"),
+)
 intervals = table(
     "coverage_intervals",
     key("policy", "source_policies"),

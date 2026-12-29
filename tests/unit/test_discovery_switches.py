@@ -183,13 +183,15 @@ async def test_scoring_only_rehearsal_preserves_budget_and_disabled_policy(monke
     assert publish.await_args.kwargs["cutoff"].tzinfo is UTC
 
 
-async def test_shadow_mode_preserves_v2_publication_without_new_workers(monkeypatch):
+@pytest.mark.parametrize("enrolled", [False, True])
+async def test_shadow_mode_preserves_v2_publication_and_requires_enrollment(monkeypatch, enrolled):
     settings = Settings(
         _env_file=None,
         discovery_mode="shadow",
         change_capture_enabled=True,
         theme_discovery_mode="off",
-        issuer_feeds_enabled=False,
+        issuer_feeds_enabled=enrolled,
+        discovery_capture_roster="pilot" if enrolled else "",
         market_alerts_enabled=False,
         research_decisions_enabled=False,
     )
@@ -206,6 +208,7 @@ async def test_shadow_mode_preserves_v2_publication_without_new_workers(monkeypa
     assert {key: interval for key, (_, interval) in tasks.items()} == {
         "headline_discovery": 905,
         "research_projection": 900,
+        **({"issuer_releases": 3600, "discovery_capture": 300} if enrolled else {}),
     }
     assert await tasks["research_projection"][0]() == {"disabled": 1, "run_id": 71}
     publish.assert_awaited_once()

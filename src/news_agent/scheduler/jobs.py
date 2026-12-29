@@ -115,6 +115,16 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
                         ),
                         name="issuer-releases",
                     )
+                    if settings.discovery_capture_roster:
+                        from news_agent.discovery.runtime import capture_cycle
+
+                        tasks.create_task(
+                            _market_periodic(
+                                "discovery_capture", lambda: capture_cycle(factory, settings),
+                                300, trace, stop,
+                            ),
+                            name="discovery-capture",
+                        )
             if settings.change_capture_enabled and settings.theme_discovery_mode != "off":
                 tasks.create_task(
                     _market_periodic(
