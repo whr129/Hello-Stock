@@ -9,8 +9,8 @@ from urllib.parse import urlsplit
 from news_agent.discovery.extraction import PROSPECTIVE, UNCERTAIN
 from news_agent.discovery.ranking import rank_research
 from news_agent.ingestion.dedupe import normalize_title
+from news_agent.v2.feed_catalog import ISSUER_FEEDS
 from news_agent.v2.headlines import Member
-from news_agent.v2.pilot_sources import ISSUER_FEEDS
 
 # A category is a retrieval hint only. It cannot establish direction or attribution.
 _TOPICS = {

@@ -1,13 +1,16 @@
 # Market research
 
-[System design](../architecture.md) · [Scoring](../v2-scoring.md) · [Evidence rules](evidence-grounding.md)
+[System design](../architecture.md) · [Ranking](../discovery-mcp.md#deterministic-ranking-contract) · [Evidence rules](evidence-grounding.md)
 
 ## Research behavior
 
 The [owner research skills](../telegram-upgrade.md) handle company tickers,
 `/research` and `/themes` when enabled. In this chat `/candidates` opens daily
 research, `/signals` opens company research and `/researchstatus` opens status.
-Public headlines are labeled separately when the roster is absent. The
+Public press and discovery leads are labeled separately when the verified roster
+is absent. Research runs on demand through MCP skills. Scheduled V2 scoring
+and snapshot publication are retired. Existing `/changes`, `/timeline` and
+message references remain available through the archive reader. The
 historical candidate scorer is unavailable to the private chat agent.
 On the compatibility path with both
 Telegram v2 switches enabled, `/changes`, `/research`, `/candidates`
@@ -59,7 +62,8 @@ for a specific source. Diagnose failures with `/sourcetest`, `/sourcehealth`,
 
 The optional alert pipeline assesses new events and sustained sentiment changes.
 Only immediate decisions can queue messages. Routine labels remain in decision
-history. The daily summary reads completed research independently.
+history. Scheduled research delivery remains paused. The retained V2 summary renderer
+can read saved research independently, subject to freshness checks.
 Uncertain publication times cannot establish urgency. Sentiment
 changes require enough observations and independent sources.
 

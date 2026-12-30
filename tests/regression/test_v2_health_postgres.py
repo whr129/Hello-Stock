@@ -36,7 +36,7 @@ async def test_operator_health_is_read_only_and_redacts_runtime_details(
     async with sessions.begin() as session:
         session.add(
             RuntimeRun(
-                workflow="research_projection",
+                workflow="headline_discovery",
                 trigger="scheduler",
                 status="failed",
                 started_at=now,
@@ -55,6 +55,15 @@ async def test_operator_health_is_read_only_and_redacts_runtime_details(
     assert first["flags"]["market_price_pipeline_interval_seconds"] == 0
     assert first["quality_evaluation"] == "not_checked"
     assert "company_feed_unavailable" in first["gaps"]
+    assert "active_roster_missing" not in first["gaps"]
+    assert "completed_projection_missing_or_stale" not in first["gaps"]
+    assert "roster" not in first and "projections" not in first
+    monkeypatch.setattr(
+        "news_agent.v2.health.feed_health",
+        lambda *_: {"issuer_release": {"approved": 8, "fresh": 8, "errors": 0}},
+    )
+    partial = await health_report(sessions, settings, now=now)
+    assert "company_feed_partial" in partial["gaps"]
     serialized = json.dumps(first, default=str)
     assert "PRIVATE_TRANSCRIPT_SENTINEL" not in serialized
     assert "1234567" not in serialized
@@ -97,7 +106,7 @@ async def test_health_separates_recovered_polls_from_current_job_errors(sessions
             "last_successful_poll": runs[1].completed_at,
         }
         runs.append(RuntimeRun(
-            workflow="research_projection", trigger="scheduler", status="failed",
+            workflow="headline_discovery", trigger="scheduler", status="failed",
             started_at=now, completed_at=now, summary="PRIVATE_ERROR",
         ))
         async with sessions.begin() as session:

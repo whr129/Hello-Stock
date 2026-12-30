@@ -4,10 +4,10 @@
 all five product documents and the owner decisions recorded below. Baseline
 application `bac3aee`, schema `0013_source_poll_health`. The [current offline implementation](../reports/eval/discovery-verification-20261228.md)
 includes the restricted reader, five report skills, dated archive replay,
-recorded proposals and votes, diagnostic matching and the trial scorecard.
+recorded proposals and votes, diagnostic matching and component scorecards.
 See [reproduction steps](../tests/evaluation/discovery/README.md). V2 remains the only polling loop. The
 [issuer adapter](#issuer-capture-runtime) and [private reader](v2-mcp.md)
-require explicit configuration. Trials, paid calls and new deliveries remain disabled.
+require explicit configuration. Paid calls and new deliveries remain disabled until their independent activation checks pass.
 
 **Recommendation** — Add one discovery workflow inside the current Python application.
 The scheduler derives and publishes discovery records and owns scheduled sends.
@@ -28,14 +28,14 @@ and withdraw the affected conclusion without losing the prior case.
 | 7. [Continuous evaluation](discovery-monitoring.md) | Theme regressions, market outcomes and weekly and monthly Telegram summaries |
 
 The product contract is [the roadmap](opportunity-discovery.md), [P0](discovery-p0.md),
-[P1](discovery-p1.md), [Codex tasks](discovery-mcp.md) and [evaluation](discovery-pilot.md).
+[P1](discovery-p1.md), [Codex tasks](discovery-mcp.md) and [evaluation](discovery-evaluation.md).
 These product requirements have been revised together. The original proposal remains
 available at the [pinned PR revision](https://github.com/whr129/Hello-Stock/tree/3e484b734e95b15e8ffeff5571506e2d4b0fbad5/docs).
 
-**Release path** — A proves one lifecycle offline. B tests private optical
-discovery over 20 trading sessions. C earns broader coverage through fresh
-industry and no-hint trials. D retains only P1 improvements that beat their
-controls. E requires independent review and explicit owner opt-in. Approval
+**Release path** — Prove the evidence lifecycle and deploy independent components
+with regression coverage. Evaluate the production roster continuously and use
+fresh industries and dates for comparisons. Retain P1 improvements that beat
+their controls. Delivery requires independent review and explicit owner opt-in. Approval
 of a theme never authorizes a new source, payment or delivery channel.
 
 ## Company coverage
@@ -43,9 +43,8 @@ of a theme never authorizes a new source, payment or delivery channel.
 Maintain one roster with [two mutually exclusive statuses](opportunity-discovery.md#two-production-groups).
 Start from the 100 screened names. The nine direct-feed owners are candidates
 for verified coverage. The remaining 91 start in discovery only. Reconcile source
-permissions before cutover. The six original benchmark names remain ordinary
-verified companies if they pass the same checks. Test membership confers no
-extra collection, ranking priority or alert eligibility.
+permissions before cutover. Apply the same verification checks to every issuer.
+Evaluation samples confer no collection, ranking priority or alert eligibility.
 
 ## Target architecture
 
@@ -115,7 +114,7 @@ independent choices. R0–R8 below describe deployment order.
 | Volume | Approve all qualifying distinct themes. After opt-in send one private Telegram ping per first approval, with no daily research cap. No low-confidence pings. | Twenty qualified themes can mean twenty pings. Measure interruptions and reversals. Preserve two new daily ideas and five weekly themes. Urgent alert limits stay separate. |
 | Owner control | Revert one or pause all. A supporting withdrawal or owner reversal requires explicit restoration after evidence and model revalidation. | No silent recovery. An already read notification cannot be recalled. |
 | Cost | Free authorized data. Shared $10 isolated evaluation ceiling. After release approval all new discovery generation including C, Decisions and embeddings share $5 per UTC month. | Optional extraction and article assessment compete for the same budget. No transcript subscription. |
-| Coverage | Use one roster under 150 names with verified and discovery-only statuses. Sample 12–20 optical issuers for the trial. | No separate live test tier. The earlier 200–500 goal remains conditional. A small trial can yield zero discoveries. |
+| Coverage | Use one roster under 150 names with verified and discovery-only statuses. | Evaluation samples do not change live collection membership. Sparse independent evidence can yield zero discoveries. |
 | Walkthrough | Retain the original two-company example as a hold. Add an independent third disclosure in a separate branch for the successful case. | The original May 9 selection would now be a policy violation. Both paths must be tested. |
 
 **Unchanged boundaries.** The owner controls source rights, roster, budgets,
@@ -139,11 +138,11 @@ coding. Ship schema, disabled writer and reader in small changes.
 | R1 · Coverage | One dated roster, permissions, source intervals and gap audit. | Both exchanges, two disjoint statuses, no production test tier. |
 | R2 · Capture | Reuse admitted observations. Store article revisions, passages, cited event fields, changes and source checkpoints. | Recover missed releases, late imports and corrections across restart. |
 | R3 · Derive | Hand off theme writes. Add hybrid dedup D, versioned indexes, cost reservations, recorded proposals and votes. Link approved themes to events, industries and companies. | One writer. Ten copies count once. Separate orders survive. Two issuers hold, three can pass. A withdrawal locks the affected claim. |
-| R4 · Read and report | Harden access and pinning. Add seven reads, B and deterministic rendering. Package the five skills and exercise both triggers in the built image. | [Gate A](discovery-verification.md#walkthrough-a) including an empty projection archive, exact replies, dated comparisons and denial tests. |
-| R5 · Private discovery | Benchmark D before grouping. Calibrate generation and Decisions. Compare ranking C against B on identical inputs. Freeze the winning eligible policy before the optical trial. | [Gate B](discovery-pilot.md#prospective-discovery-trial) over 20 trading sessions. Keep B when the comparison is inconclusive. No sends. |
-| R6 · Expand | Repeat unguided discovery on grid equipment, energy infrastructure and one unseen field. Separately compare P1 retrieval, attention, decision explanations and checkpoints. | Gate C earns broader P0 coverage. Gate D retains only independently demonstrated P1 improvements. Protect untouched comparison periods. |
-| R7 · Deliver | Include [weekly and monthly evaluation](discovery-monitoring.md) in opted-in weekly reports. Switch interactive and scheduled entry points. Verify opt-in, notices, receipts, correction priority, feedback and pause controls. | Gate E requires private previews, independent miss review and explicit opt-in per channel. |
-| R8 · Retire | Verify the scoring split rehearsed in R5, stop legacy projection writes and archive the old read path. | No stale current reads, lost historical replies, duplicate sends or changes to urgent alerts. |
+| R4 · Read and report | Harden access and pinning. Add seven reads, B and deterministic rendering. Package the five skills and exercise both triggers in the built image. | [Lifecycle checks](discovery-verification.md#walkthrough-a) including an empty projection archive, exact replies, dated comparisons and denial tests. |
+| R5 · Private discovery | Benchmark D before grouping. Calibrate generation and Decisions. Compare ranking C against B on identical inputs. Freeze the selected policy for [ongoing evaluation](discovery-evaluation.md#ongoing-product-evaluation). | Review coverage, misses and independently supported usefulness. Keep B when the comparison is inconclusive. No sends. |
+| R6 · Expand | Repeat unguided discovery on grid equipment, energy infrastructure and one unseen field. Separately compare P1 retrieval, attention, decision explanations and checkpoints. | Expand only with reviewed sources and independently demonstrated quality. Retain passing P1 improvements. Protect untouched comparison periods. |
+| R7 · Deliver | Include [weekly and monthly evaluation](discovery-monitoring.md) in opted-in weekly reports. Switch interactive and scheduled entry points. Verify opt-in, notices, receipts, correction priority, feedback and pause controls. | Require private previews, independent miss review and explicit opt-in per channel. |
+| R8 · Retire | Verify that current reports work independently of archived V2 runs. Preserve exact historical replies. | No stale current reads, lost historical replies, duplicate sends or changes to urgent alerts. |
 
 Start with one offline path from a disclosure to a cited answer. Test
 deduplication before counting support. Automate discovery only once the reader
@@ -158,7 +157,7 @@ can explain its decisions. Rehearse recovery and authorization throughout.
 | Dynamic reads or periodic snapshots? | Compute from indexed versions at a fixed cutoff. This removes scheduling lag and adds query cost. Retain exact delivered references for follow-ups. | If measured reads exceed latency goals, profile joins and indexes before considering a disposable cache. |
 | Extract every document with an LLM? | Parse event fields locally first. Test structured extraction only for complex passages. Spend generation tokens on changed event groups. This can miss unusual wording. | Independent archive audits isolate systematic extraction misses and a bounded challenger improves unseen recovery. |
 | One agent or many? | One main agent with restricted tools and explicit owner commands. Keep external analysis separately attributed. | Add orchestration only if measured failures cannot be corrected by tool design or routing. |
-| Optimize velocity or precision? | Accept sparse output and count abstentions. Preserve the thresholds even when the trial is quiet. | A complete comparison diagnoses missed independent mechanisms. A policy change requires a fresh holdout. |
+| Optimize velocity or precision? | Accept sparse output and count abstentions. Preserve the thresholds when observations are sparse. | A complete comparison diagnoses missed independent mechanisms. A policy change requires a fresh holdout. |
 
 ## Implementation ownership
 
@@ -176,8 +175,7 @@ Keep existing 5–15 minute collection schedules and slower source limits. Extra
 events after capture. Apply corrections and recheck existing themes immediately
 on material changes. Urgent alerts never wait for discovery. Batch new theme
 proposals twice daily and reconcile missed groups weekly. Reconcile source
-archives nightly. For the trial, fix both batch times before launch and schedule
-the second ahead of the 18:00 New York review cutoff. A late vote enters the
+archives nightly. Configure proposal times independently of report requests. A late vote enters the
 next eligible request after its approval time. Run provider calls outside locks
 and recheck versions and permissions on commit.
 
@@ -228,8 +226,8 @@ a read barrier. No feeds are enrolled at upgrade. There is no second HTTP loop.
    version before resuming. A new roster cannot restore a suspended theme.
    To pause, clear the roster pin and restart the scheduler. Preserve receipts.
 
-The first adapter covers only the nine fixed issuer feeds. The planned
-12–20 issuer optical trial needs additional reviewed sources.
+The first adapter covers only the nine fixed issuer feeds. Add reviewed sources
+according to gaps in the shared production roster.
 
 ### Independent coverage
 

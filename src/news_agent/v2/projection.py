@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.storage.models import Source
 from news_agent.storage.queries import distinct_on
-from news_agent.v2.eligibility import PILOT_FEEDS, approved_source, issuer_pages_current
+from news_agent.v2.eligibility import MACRO_FEEDS, approved_source, issuer_pages_current
+from news_agent.v2.feed_catalog import issuer_source_ticker, roster_feeds
 from news_agent.v2.models import (
     EventAssessment,
     EventEvidence,
@@ -26,9 +27,7 @@ from news_agent.v2.models import (
     ThemeEvent,
     ThemeSnapshot,
     UniverseMember,
-    UniverseVersion,
 )
-from news_agent.v2.pilot_sources import issuer_source_ticker, roster_feeds
 from news_agent.v2.ranking import priority, ranked_companies
 from news_agent.v2.scoring import (
     OPENAI_DECISION_MODEL,
@@ -37,6 +36,7 @@ from news_agent.v2.scoring import (
     observation_key,
     research_inputs,
 )
+from news_agent.v2.universe import universe_as_of
 
 SCORE_VERSION = "materiality-v3.1"
 
@@ -167,21 +167,7 @@ async def _publish_projection(
         )
         if existing:
             return existing
-        universe = await session.scalar(
-            select(UniverseVersion)
-            .where(
-                UniverseVersion.effective_at <= cutoff,
-                UniverseVersion.imported_at <= cutoff,
-                UniverseVersion.activated_at.is_not(None),
-                UniverseVersion.activated_at <= cutoff,
-            )
-            .order_by(
-                UniverseVersion.activated_at.desc(),
-                UniverseVersion.effective_at.desc(),
-                UniverseVersion.list_version.desc(),
-            )
-            .limit(1)
-        )
+        universe = await universe_as_of(session, cutoff)
         if universe is None:
             return None
         members = list(
@@ -208,9 +194,9 @@ async def _publish_projection(
             if s.provider != "issuer_rss" or issuer_source_ticker(s) in owners
         ]
         kinds = {approved_source(s) for s in sources}
-        gaps = ["missing_approved_feed:" + k for k in PILOT_FEEDS if k not in kinds]
+        gaps = ["missing_approved_feed:" + k for k in MACRO_FEEDS if k not in kinds]
         for source in sources:
-            if approved_source(source) in PILOT_FEEDS:
+            if approved_source(source) in MACRO_FEEDS:
                 interval = 3600  # Required feeds must have succeeded within two scheduler hours.
                 if source.last_success_at is None or not (
                     cutoff - timedelta(seconds=interval * 2) <= source.last_success_at <= cutoff
@@ -274,7 +260,7 @@ async def _publish_projection(
                 if issuer_id in member_ids:
                     direct[observation_id].add(issuer_id)
             issuers = {issuer for ids in direct.values() for issuer in ids}
-            if not issuers and not any(approved_source(s) in PILOT_FEEDS for _, s in linked):
+            if not issuers and not any(approved_source(s) in MACRO_FEEDS for _, s in linked):
                 continue
             inputs = research_inputs(event.event_type, linked, direct, member_ids, cutoff)
             qualifies = inputs is not None and event.status == "active"

@@ -8,7 +8,7 @@ from sqlalchemy import select, text
 
 from news_agent.storage.database import create_session_factory
 from news_agent.storage.models import Source
-from news_agent.v2.eligibility import FEEDS, PILOT_FEEDS, approved_source
+from news_agent.v2.eligibility import FEEDS, MACRO_FEEDS, approved_source
 
 
 async def configure_sources(session, *, apply: bool = False) -> list[dict]:
@@ -18,7 +18,7 @@ async def configure_sources(session, *, apply: bool = False) -> list[dict]:
         await session.execute(text("SET TRANSACTION READ ONLY"))
     rows = list(await session.scalars(select(Source).order_by(Source.id)))
     result = []
-    for kind in PILOT_FEEDS:
+    for kind in MACRO_FEEDS:
         host, path = FEEDS[kind]
         url = "https://" + host + path
         candidates = []

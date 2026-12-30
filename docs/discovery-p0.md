@@ -1,6 +1,6 @@
 # P0 · Find the development and remember the case
 
-[Product plan](opportunity-discovery.md) · [P1](discovery-p1.md) · [Codex tasks](discovery-mcp.md) · [Evaluation](discovery-pilot.md)
+[Product plan](opportunity-discovery.md) · [P1](discovery-p1.md) · [Codex tasks](discovery-mcp.md) · [Evaluation](discovery-evaluation.md)
 
 **Done means** the investor can start with no ticker, inspect an emerging theme,
 follow the evidence to a company and return months later to learn what changed.
@@ -30,7 +30,7 @@ spanning Nasdaq and NYSE. Include demand
 owners, manufacturers and upstream suppliers. Use the same identity, domicile
 and share-class standards as the [roster review](v2-data.md#evidence-review).
 NYSE support requires a change to the current Nasdaq-only eligibility rules.
-Version that decision. Freeze trial membership separately for evaluation.
+Version that decision. Keep evaluation samples separate from collection membership.
 Only primary-source review can move a company from discovery only to verified.
 The change takes effect prospectively. A temporary feed outage leaves a
 coverage gap without changing membership.
@@ -230,7 +230,7 @@ A brief includes the theme, company, change with dates, exposure path, risk,
 next test, attention status, evidence cutoff and coverage. Hand off a short
 question and exact permitted passages to [Codex Finance](discovery-mcp.md).
 Show material corrections to previous briefs first, separately from new slots.
-Group copies and repeated claims. Send nothing during the private pilot.
+Group copies and repeated claims. New research delivery remains disabled until owner opt-in.
 
 **Accept when** both triggers at the same cutoff and baseline produce the
 same B shortlist and reasons even with no completed V2 runs. Every C selection

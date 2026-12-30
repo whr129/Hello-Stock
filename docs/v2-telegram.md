@@ -3,7 +3,8 @@
 The [owner guide](telegram-upgrade.md) covers the new research commands.
 With the bot-only discovery token configured, `/research` and `/themes` use
 the new skills. `/changes`, `/timeline`, `/signals`, old replies and delivery
-remain on V2. The routing below describes the V2 compatibility path when the
+remain on the archived V2 reader. Scheduled V2 scoring and snapshot creation
+are retired. The routing below describes the compatibility path when the
 new handler is disabled.
 
 Hello Stock supports one private Telegram user. Set `TELEGRAM_OWNER_USER_ID`
@@ -64,13 +65,15 @@ model and restart the bot. Review any explicit search or harness overrides as we
 
 ## Delivery and recovery
 
-Only urgent events can trigger a market alert. The separately scheduled V2
-summary shows selected company headlines, changes, assessment status and
-coverage gaps. It leaves out excerpts, source links and scoring details.
+Only urgent events can trigger a market alert. Scheduled research delivery
+remains disabled. The retained V2 summary renderer supports archived runs and
+existing receipts. Its sender requires a run from the local report date and
+rejects future cutoffs. Saved summaries show selected company
+headlines, changes, assessment status and coverage gaps. It leaves out excerpts, source links and scoring details.
 Reply to the original summary with “source” plus the ticker to retrieve the
 saved revision with up to three source links and short attributed excerpts
 when available. For a single-event message, “source?” is enough. Alert replies
-return the saved alert text. Keep daily delivery off during evaluation.
+return the saved alert text. Keep daily delivery off until its separate rollout is approved.
 
 Daily report text, exact chunks, included event IDs, run cutoff, universe/scoring
 versions and renderer version are saved before sending. Retries reuse the saved

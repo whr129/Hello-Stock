@@ -9,13 +9,13 @@ from urllib.parse import parse_qs, urlsplit
 
 from news_agent.ingestion.polling import poll_time
 from news_agent.storage.models import Source
-from news_agent.v2.models import MarketObservation
-from news_agent.v2.pilot_sources import (
+from news_agent.v2.feed_catalog import (
     ISSUER_FEEDS,
     ISSUER_FRESHNESS,
     issuer_release_url,
     issuer_source_ticker,
 )
+from news_agent.v2.models import MarketObservation
 
 FEEDS = {
     "sec_suspensions": ("www.sec.gov", "/enforcement-litigation/trading-suspensions/rss"),
@@ -25,7 +25,7 @@ FEEDS = {
     "sec_8k": ("www.sec.gov", "/cgi-bin/browse-edgar"),
 }
 
-PILOT_FEEDS = ("fed_policy", "bls_cpi", "bls_jobs")
+MACRO_FEEDS = ("fed_policy", "bls_cpi", "bls_jobs")
 
 
 def issuer_pages_current(config: dict, earliest: datetime, cutoff: datetime) -> bool:

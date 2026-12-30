@@ -293,7 +293,7 @@ async def capture_item(
         if "capture_members" not in session.info:
             session.info["capture_members"] = await members_as_of(session, now)
         members = session.info["capture_members"]
-    from news_agent.v2.pilot_sources import ISSUER_FEEDS, issuer_source_ticker
+    from news_agent.v2.feed_catalog import ISSUER_FEEDS, issuer_source_ticker
 
     issuer_ticker = issuer_source_ticker(source)
     publication_identities = set()

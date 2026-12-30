@@ -27,18 +27,14 @@ flowchart TD
     Decide -->|Immediate| Guard{Delivery checks pass?}
     Guard -->|Yes| Outbox[Durable outbox] --> Chat[Private Telegram chat]
     Decide -->|Routine or ignore| Audit[(Decision history)]
-    Store --> Runs[Completed research runs]
-    Pilot[6 companies for ranking evaluation] --> Runs
-    Runs --> MCP[V2 MCP on VPS] --> Bot[Telegram follow-ups]
+    Runs[(Archived research runs)] --> MCP[V2 MCP on VPS] --> Bot[Historical replies]
     Chat --> Agent[Main agent · five research skills]
     Agent --> Read[Private discovery MCP] --> Views[(Restricted issuer views)]
     Views --> B[Deterministic shortlist or coverage gap]
     B -->|Default| Chat
     B -->|Eligible and enabled| C[Agent chooses within shortlist]
     C --> Recheck[Validate choices and recheck evidence] --> Chat
-    Runs --> Digest[Daily summary · paused]
     Bot --> Chat
-    Digest -.-> Chat
     Price[Historical prices] --> Replay[Offline evaluation]
     Runs --> Replay
     Leads[GDELT · 100 companies] --> Discovery[(Observed links)]
@@ -49,8 +45,8 @@ flowchart TD
 | Component | Job | Boundary |
 | --- | --- | --- |
 | [Collection](v2-data.md) | Preserve dated source evidence and corrections. Check issuer ownership against nine fixed feeds. | A headline match alone proves nothing about an issuer. |
-| [Alerts](market-research/alerts.md) | Decide whether a new event warrants an interruption. | Independent of the six-company ranking pilot, price data and report schedule. |
-| [Research pilot](v2-scoring.md) | Evaluate event materiality, company priority and industry breadth for six issuers. | The same completed runs still supply research reads. An absent score stays unknown. |
+| [Alerts](market-research/alerts.md) | Decide whether a new event warrants an interruption. | Independent of roster membership, price data and report schedule. |
+| [Historical research](v2-scoring.md) | Preserve completed research runs and their references. | No scheduled scoring or snapshot generation. |
 | [Search](v2-capture.md) | Combine text and optional vector results for research and theme review. | Similarity alone cannot establish ownership or change a score. |
 | [Private discovery](v2-capture.md#discovery-and-search) | Group copies and surface shared actions or recurring phrases. | A candidate cannot authorize a theme, change rankings or trigger a message. |
 | [MCP](v2-mcp.md) | Read V2 results or query the separate dated discovery catalog. | No refresh, model call, message send or market quote. Keep access on the VPS until Tailscale. |
@@ -59,17 +55,16 @@ flowchart TD
 
 ## From V2 to dynamic reports
 
-The [V2 daily renderer](../src/news_agent/scheduler/reports.py) reads completed
-runs directly. It bypasses MCP. Its delivery switch is independent of capture.
+The [V2 daily renderer](../src/news_agent/scheduler/reports.py) remains available
+for compatibility and requires a completed run for the report date.
+Scheduled delivery stays paused.
 Owner requests use the [five skills](discovery-interfaces.md#skill-catalog)
 and [seven MCP tools](discovery-mcp.md). Ranking B works without model calls.
 [Ranking C](discovery-interfaces.md#telegram-activation) is wired for requested
 daily and weekly reports. It stays disabled pending paired evaluation. Both read versioned
 evidence at a fixed cutoff even if there has never been a report.
 
-Preserve old reply references and separate scoring from projection publication
-before [retiring scheduled snapshots](discovery-migration.md#retire-snapshot-dependencies).
-The independent alert path stays in place.
+Older replies stay pinned to the [original archive](discovery-migration.md#retire-snapshot-dependencies).
 
 ## Fast market alerts
 
@@ -81,8 +76,8 @@ Only an immediate decision can enter the outbox. With default delivery limits,
 require confidence of at least 0.70 and evidence at most 30 minutes old from
 one trusted primary source or two trusted publisher domains. Recheck access,
 freshness, cooldown, quiet hours and the hourly cap before sending. The model's
-`daily_report` label stays in the audit. The daily summary is selected separately
-from completed research and omits inline citations. A reply retrieves them.
+`daily_report` label stays in the audit. Daily research is requested separately.
+A reply retrieves citations.
 
 ## Release checks
 
@@ -97,8 +92,7 @@ Older explicit values override both defaults. Direct issuer collection needs
 `V2_TELEGRAM_ENABLED` and `V2_REPORTS_ENABLED` are on for evidence replies
 and the summary renderer. Keep `DAILY_RESEARCH_REPORT_ENABLED=false`.
 
-Daily delivery remains gated on verified company evidence, 20 trading days of baseline
-data, a four-week ranking comparison and seven reviewed delivery cycles. Existing
+Daily delivery requires verified coverage, reviewed previews and explicit opt-in. Existing
 alerts use their own [policy](market-research/alerts.md). Manual research, chat,
 memory and shared tables remain supported independently.
 

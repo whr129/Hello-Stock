@@ -12,9 +12,9 @@ from news_agent.discovery import models as db
 from news_agent.discovery import runtime
 from news_agent.discovery.coverage import Company, Policy, Roster
 from news_agent.settings import Settings
+from news_agent.v2.feed_catalog import ISSUER_FEEDS
 from news_agent.v2.issuer_feeds import _capture_release, issuer_source
 from news_agent.v2.models import MarketObservation
-from news_agent.v2.pilot_sources import ISSUER_FEEDS
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
 FEED, PATH, ISSUER = ISSUER_FEEDS["AMD"]
@@ -22,7 +22,7 @@ LINK = "https://ir.amd.com" + PATH + "1001/fixture"
 START = datetime(2025, 1, 1, tzinfo=UTC)
 
 
-def plan(version="pilot", *, parent=None):
+def plan(version="reviewed", *, parent=None):
     company = Company(
         ticker="AMD",
         issuer=ISSUER,
@@ -50,7 +50,7 @@ def plan(version="pilot", *, parent=None):
     return runtime.Enrollment(
         roster=Roster(
             version=version,
-            effective=START + timedelta(days=int(version != "pilot")),
+            effective=START + timedelta(days=int(version != "reviewed")),
             companies=(company,),
             sources=(policy,),
         ),
@@ -76,7 +76,7 @@ async def fixture():
         change_capture_enabled=True,
         issuer_feeds_enabled=True,
         discovery_mode="capture",
-        discovery_capture_roster="pilot",
+        discovery_capture_roster="reviewed",
     )
     try:
         async with engine.connect() as connection, connection.begin() as tx:

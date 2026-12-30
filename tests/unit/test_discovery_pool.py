@@ -7,8 +7,8 @@ import pytest
 
 from news_agent.discovery.coverage import Policy
 from news_agent.evaluation.discovery.pool import GAL_TERMS, pool_request
+from news_agent.v2.feed_catalog import GAL
 from news_agent.v2.headlines import Member
-from news_agent.v2.pilot_sources import GAL
 from news_agent.v2.pool import attributed_leads, rank_leads, rank_leads_b2
 from news_agent.v2.scoring import input_digest
 

@@ -5,7 +5,7 @@ SET LOCAL statement_timeout = '10s';
 SET LOCAL lock_timeout = '2s';
 SET LOCAL TIME ZONE 'UTC';
 
--- Keep this fixed list in sync with v2.pilot_sources.ISSUER_FEEDS.
+-- Keep this fixed list in sync with v2.feed_catalog.ISSUER_FEEDS.
 WITH roster(ticker, issuer, feed) AS (
     VALUES
         ('AMD','sec-cik-0000002488','https://ir.amd.com/news-events/press-releases/rss'),

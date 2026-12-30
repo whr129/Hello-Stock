@@ -19,8 +19,8 @@ from news_agent.ingestion.polling import poll_paused, record_poll
 from news_agent.storage.database import create_session_factory
 from news_agent.storage.models import Source
 from news_agent.v2.capture import _lock, capture_item, source_identity
+from news_agent.v2.feed_catalog import GAL, _fetch, _NoRedirect, matched_headlines
 from news_agent.v2.models import MarketObservation, SourceCursor
-from news_agent.v2.pilot_sources import GAL, _fetch, _NoRedirect, matched_headlines
 from news_agent.v2.universe import Name, Ticker
 
 IDENTITY = "gdelt:discovery"

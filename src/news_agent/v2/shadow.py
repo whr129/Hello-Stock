@@ -48,7 +48,7 @@ def feedback_summary(deliveries: list[dict], feedback: list[dict]) -> dict[str, 
 
 
 def compare_policies(data: dict[str, Any]) -> dict[str, Any]:
-    fields = ("events", "feedback", "deliveries", "pilot_feedback", "pilot_deliveries")
+    fields = ("events", "feedback", "deliveries")
     if any(not isinstance(data.get(f, []), list) for f in fields):
         raise ValueError("Shadow inputs must be arrays")
     if sum(len(data.get(f, [])) for f in fields) > MAX_ROWS:
@@ -130,12 +130,10 @@ def compare_policies(data: dict[str, Any]) -> dict[str, Any]:
         "offline": True,
         "promotion_allowed": False,
         "policies": outcomes,
-        "pilot": feedback_summary(data.get("pilot_deliveries", []), data.get("pilot_feedback", [])),
         "post_launch": feedback_summary(data.get("deliveries", []), data.get("feedback", [])),
         "limitations": [
             "No live rules, budgets, delivery or recursive tuning are modified.",
             "Feedback fractions describe respondents; silence is not negative feedback.",
-            "Pilot comparisons are observational and require comparable audience and coverage.",
             "Correction notifications need a separate delivery policy; an event is selected once.",
         ],
     }

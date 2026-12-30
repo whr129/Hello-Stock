@@ -122,7 +122,8 @@ On upgrade, replace any explicit `MARKET_ALERT_STRICT_SOURCES=false` in the
 runtime environment. False permits broader public articles to reach paid review.
 The configured official set covers the monetary policy, CPI and employment
 releases plus [nine issuer sources](../v2-data.md#direct-issuer-collection).
-Issuer alerts require the feed's own company, independently of pilot membership.
+Issuer alerts require the feed's own company. Research roster membership does not
+limit the nine feed owners that can qualify for alert review.
 One verified primary source with trust of at least 0.85 suffices. Otherwise,
 require two independent publisher domains with trust of at least 0.70 each.
 

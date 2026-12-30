@@ -193,8 +193,15 @@ async def test_seven_cycle_projection_delivery_and_reply_rehearsal(sessions, mon
     assert await handle_v2(update, context)
     assert "no saved evidence reference" in message.reply_text.await_args.args[0]
 
+    # No new run today. Never replay a prior day's archive as a fresh delivery.
+    now += timedelta(days=1)
+    before = bot.send_message.await_count
+    await service.deliver_if_due(now)
+    assert bot.send_message.await_count == before
+
     # A transport timeout after a possible acceptance must never automatically resend.
     now += timedelta(days=1)
+    await publish_projection(sessions, cutoff=now, previous_run_id=previous_run)
     bot.send_message.side_effect = TimeoutError("synthetic acceptance unknown")
     before = bot.send_message.await_count
     await service.deliver_if_due(now)

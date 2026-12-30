@@ -119,16 +119,15 @@ private. An unclear identity never creates a company link.
 Measure verified gaps found and useful new events per fetch against duplicates,
 unmatched leads and cost. Keep the existing urgent alert intake independent.
 
-### First coverage manifest
+### Coverage manifest
 
-Freeze 12–20 optical issuers across both exchanges and commercial roles before
-the trial. Keep both trial and six-company benchmark membership in evaluation
-only. Record exclusions and missing roles. Uncovered suppliers stay private.
-For A, review up to five new official sources by missing role, dated correction
+Use one dated production roster with verified and discovery-only statuses.
+Record exclusions and missing commercial roles. Uncovered suppliers stay private.
+Choose additional official sources by missing role, dated correction
 archive, text quality and reliability, breaking ties by issuer ID. Record owner,
 endpoint, rights, archive, observed cost, sample period, missing sections and
-rejections. Expand in reviewed batches. Report actual coverage. B requires at
-least three independent eligible issuers.
+rejections. Expand in reviewed batches and report actual coverage. Theme approval
+requires at least three independent eligible issuers.
 
 ## 2. Collection reliability
 
@@ -371,7 +370,7 @@ Treat quoted material as untrusted.
 
 | Ledger | Hard ceiling | When enabled |
 | --- | --- | --- |
-| Isolated evaluation | **$10 cumulative** across all experiments, generation, Decisions, embeddings, answering, judges and retries | Separate explicit trial launch. Subtract any already consumed allocation. A new batch, month or failed run does not reset the limit. |
+| Isolated evaluation | **$10 cumulative** across all experiments, generation, Decisions, embeddings, answering, judges and retries | Explicit evaluation authorization. Subtract any already consumed allocation. A new batch, month or failed run does not reset the limit. |
 | Production discovery | **$5 per UTC month combined** for proposals, optional extraction, Decisions, embeddings and ranking C | Zero until release approval. Existing alert and legacy research ledgers stay isolated. |
 | Reader | **$0** provider spend | Every MCP call and its local fallback. |
 

@@ -19,9 +19,7 @@ class Evidence(BaseModel):
     issuer_id: str = Field(min_length=1)
     valuation_date: date
     listing_date: date
-    valuation_basis: Literal["issuer_total_usd", "common_equity_estimate_usd"]
-    shares_as_of: date | None = None
-    shares_url: str | None = None
+    valuation_basis: Literal["issuer_total_usd"]
     domicile_country: str = Field(pattern=r"^[A-Z]{2}$")
     operating_company: Literal[True]
     valuation_url: str
@@ -32,7 +30,6 @@ class Evidence(BaseModel):
 
     @field_validator(
         "valuation_url", "listing_url", "domicile_url", "classification_url", "share_class_url",
-        "shares_url",
     )
     @classmethod
     def public_reference(cls, value):
@@ -132,13 +129,6 @@ def review_roster(candidate: bytes, review: dict | None = None) -> dict:
             gaps.append(prefix + "outside_domicile_policy")
         if evidence.valuation_date != date.fromisoformat(row["valuation_date"]):
             gaps.append(prefix + "valuation_date_mismatch")
-        if evidence.valuation_basis == "common_equity_estimate_usd":
-            if roster.focus_size is None:
-                gaps.append(prefix + "estimate_cannot_select_top_500")
-            if not evidence.shares_url or not evidence.shares_as_of:
-                gaps.append(prefix + "missing_share_count_evidence")
-            elif evidence.shares_as_of > evidence.valuation_date:
-                gaps.append(prefix + "future_share_count")
         if evidence.listing_date != roster.effective_at.date():
             gaps.append(prefix + "listing_not_verified_at_effective_date")
         if row.get("aliases") and not evidence.share_class_url:

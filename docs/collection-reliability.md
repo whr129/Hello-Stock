@@ -113,7 +113,8 @@ performance after release. Both CFTC sources remain retired.
 
 Keep PostgreSQL for evidence and delivery state. Start with coverage and timing
 before adding infrastructure. Use the [baseline audit](../reports/eval/data-infrastructure-20261225.md)
-and run the following comparisons over 20 trading days.
+and run the following comparisons on fresh observations. Record the available
+sample size and uncertainty without a fixed trial duration.
 
 | Priority | Change to test | Decision metric |
 | --- | --- | --- |

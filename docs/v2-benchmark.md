@@ -10,13 +10,13 @@ Run `PYTHONPATH=src python tests/evaluation/selection_probe.py` to check which
 unscored releases get displayed. Run `PYTHONPATH=src python -m news_agent.evaluation.ranking_proxy`
 to recheck the archived synthetic decisions. The [results and limitations](../reports/eval/selection-20261225.md)
 separate selection behavior from alert-label proxies. Use the
-[scheduled audit](v2-replay.md#prospective-audit) for actual reader feedback.
+[dated audit](v2-replay.md#prospective-audit) for actual reader feedback.
 
 ## Historical study design
 
 Freeze these decisions before opening the price join.
 
-1. Take the six pilot issuers, their dated 2024–2026 releases and an earnings versus other tag assigned without prices. Keep the selection rule, source links, retrieval date and input hashes. Today's roster introduces survivorship bias. The model may know historical facts.
+1. Reproduce the archived six-issuer study with its dated 2024–2026 releases and an earnings versus other tag assigned without prices. Keep the selection rule, source links, retrieval date and input hashes. Today's roster introduces survivorship bias. The model may know historical facts.
 2. Evaluate each release once with the production research payload. Only supplied evidence may enter the request. A date without a time becomes 23:59 New York time, with a separate exact-time sensitivity check. Add 15 minutes of processing delay. Never backfill these scores as historical live decisions.
 3. Use the first regular open strictly after that cutoff. One issuer and start session get one vote. Take the maximum score per issuer and start session for each variant. Calculate the one- and five-session adjusted open-to-close return less QQQ over the same interval. Use SOXX as a sensitivity check. Drop unavailable windows with explicit counts. Keep the training window entirely before 2026 and evaluate 2026 separately.
 4. Primary outcome is the magnitude of the one-session relative move. Compare Spearman rank correlations for expected level, probability of level 2 or 3, and a binary earnings tag. Also report absolute five-session moves. Compare the top quarter with the remainder using average ranks for ties. Signed returns are diagnostic only.
@@ -25,10 +25,10 @@ Freeze these decisions before opening the price join.
 
 ## Prospective review
 
-- Freeze a daily cutoff before reading future outcomes. Save expected sessions, coverage and missing days separately. Keep the 100-company discovery list out of the six-company test denominator.
-- After 20 real sessions, export recorded runs using the [replay procedure](v2-replay.md). A 15-minute scheduler can exceed 500 cutoffs. Export bounded windows and select one cutoff per session before ranking. Preserve the same roster and assessment timing across methods.
+- Freeze a daily cutoff before reading future outcomes. Save expected sessions, coverage and missing days separately. State the evaluated issuer and coverage denominator explicitly.
+- Evaluate ongoing research on fresh dates using the [discovery scorecard](discovery-evaluation.md). For archived V2 results, export bounded windows with the [replay procedure](v2-replay.md) and select cutoffs before inspecting outcomes. Preserve the same roster and assessment timing across methods. No fixed session count or scheduled snapshot is required.
 - Collect blinded usefulness and critical-miss labels independently of outcomes. Inspect alerts that never reached a snapshot, duplicates, abstentions, costs and missing evidence. A skipped day stays missing.
-- Compare four weeks of paired rankings and seven consecutive reviewed delivery cycles. Require explicit review of missed critical events and authorization, source attribution and cost before promotion. Synthetic runs and historical reconstruction cannot satisfy these gates.
+- Compare paired rankings and reviewed delivery previews on independent observations. Review missed critical events, authorization, source attribution and cost before promotion. Record insufficient samples as inconclusive. New delivery still requires explicit opt-in.
 
 ## Reproduce the tests
 
@@ -52,7 +52,7 @@ python -m news_agent.evaluation.v2_replies --output "$OUT/replies.json"
 | `sessions.csv` | `date,open_utc,close_utc` with exchange holidays and early closes. Order by regular trading date |
 | `prices.csv` | `ticker,date,open,close` for each issuer and benchmark. Adjust both prices on one basis. Validate all expected dates and positive quotes before analysis |
 
-Use up to 500 unique releases per batch. The score command previews the reservation by default. Only append `--live-output "$OUT/assessed.jsonl"` to run a new paid trial after reviewing the budget. The batch ceiling is $2. This command bypasses scheduled source and delivery filters for offline research. Verify the input digests against the frozen releases. Do not mix model versions, overwrite outputs or treat rescoring as replication of a live forecast.
+Use up to 500 unique releases per batch. The score command previews the reservation by default. Only append `--live-output "$OUT/assessed.jsonl"` to run a new paid evaluation after reviewing the budget. The batch ceiling is $2. This command bypasses scheduled source and delivery filters for offline research. Verify the input digests against the frozen releases. Do not mix model versions, overwrite outputs or treat rescoring as replication of a live forecast.
 
 The report contains file hashes, matched and collapsed counts, per-company results, rank correlations, quartile summaries, exploratory thresholds and a paired 95% interval with 1,000 calendar-week draws using seed 42. The QQQ one-day comparison is primary. Keep breakdowns by type, sector benchmark and timestamp precision separate. Require a new period for any hypothesis suggested by the holdout.
 
@@ -78,7 +78,7 @@ Test spend and scheduled budgets are separate. Track cumulative reservations and
 
 | Question | Measure and decision |
 | --- | --- |
-| Was anything missed? | Compare all six issuer archives with captured eligible releases each day. Record poll gaps, delayed observations, revisions and missed critical events. An empty day needs a coverage check |
+| Was anything missed? | Compare every issuer archive in the frozen evaluation sample with captured eligible releases each day. Record poll gaps, delayed observations, revisions and missed critical events. An empty day needs a coverage check |
 | Did rankings help? | Show reviewers randomized, blinded lists. Compare first and second company slots per industry, rank-sensitive gain, duplicates, unsupported claims and cost per useful item. Record the actual denominator and abstentions |
 | Did prices corroborate importance? | Compare expected level, upper-level probability and the simple earnings baseline on the same dated observations. Require a stable one-day paired improvement, inspect within-type results and keep five-day outcomes separate |
 | Can delivery resume? | Require zero unresolved critical misses, unauthorized disclosures, unsupported citations or ambiguous sends in the reviewed cycles. Confirm the roster, feed coverage and budget. Keep policy changes manual |

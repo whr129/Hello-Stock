@@ -150,7 +150,7 @@ async def test_pending_and_unresolved_runtime_arrivals_cannot_certify_an_empty_d
         registered = await session.scalar(select(db.generations.c.known_at).join(db.rosters))
         inventory = manifest(
             source=FEED,
-            roster="pilot",
+            roster="reviewed",
             archive_url="https://ir.amd.com/independent-archive/",
             start=registered,
             end=now,
@@ -175,7 +175,7 @@ async def test_disabling_bound_source_revokes_previously_certified_coverage(
         registered = await session.scalar(select(db.generations.c.known_at).join(db.rosters))
         inventory = manifest(
             source=FEED,
-            roster="pilot",
+            roster="reviewed",
             archive_url="https://ir.amd.com/independent-archive/",
             start=registered,
             end=now,

@@ -29,8 +29,8 @@ from news_agent.discovery.mcp_server import build_app
 from news_agent.discovery.reads import read
 from news_agent.discovery.writer import fingerprint
 from news_agent.settings import Settings
+from news_agent.v2.feed_catalog import ISSUER_FEEDS
 from news_agent.v2.issuer_feeds import _capture_release, issuer_source
-from news_agent.v2.pilot_sources import ISSUER_FEEDS
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
 START = datetime(2026, 5, 10, tzinfo=UTC)

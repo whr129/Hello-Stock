@@ -32,7 +32,7 @@ from news_agent.research.reporting import format_source_health
 from news_agent.settings import Settings
 from news_agent.storage.repositories import SourceRepository
 from news_agent.v2.client import read_discovery
-from news_agent.v2.pilot_sources import ISSUER_FEEDS
+from news_agent.v2.feed_catalog import ISSUER_FEEDS
 
 logger = logging.getLogger(__name__)
 EXPLICIT_SYMBOL = re.compile(r"\$[a-zA-Z]{1,5}(?:[.-][a-zA-Z])?|[A-Z]{1,5}(?:[.-][A-Z])?")
@@ -48,8 +48,8 @@ MENU = {
     "weekly": "Weekly research review",
     "company": "Company milestones and supporting events",
     "themes": "Approved themes and linked companies",
-    "changes": "Latest completed V2 research",
-    "timeline": "Completed V2 company timeline",
+    "changes": "Archived V2 research",
+    "timeline": "Archived V2 company timeline",
     "skills": "Research, sources, memory and administration",
 }
 HELP = """Hello Stock · Private research

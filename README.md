@@ -1,8 +1,8 @@
 # Hello Stock
 
 A private Telegram research assistant backed by PostgreSQL and pgvector. The
-scheduler collects market evidence and freezes dated results. Telegram and a
-VPS-local MCP service read those results. Research is informational.
+scheduler collects dated market evidence. Telegram requests research on demand
+through a VPS-local MCP service. Research is informational.
 
 **[Telegram owner guide and chat checks](docs/telegram-upgrade.md)** · [Local handoff](docs/local-handoff.md) · [December 29 controls](reports/eval/discovery-controls-20261229.md)
 · [Issuer capture](docs/discovery-engineering.md#issuer-capture-runtime)
@@ -10,8 +10,8 @@ VPS-local MCP service read those results. Research is informational.
 
 **[Offline discovery results](reports/eval/discovery-verification-20261228.md)** · [Architecture and rollout](docs/discovery-engineering.md) ·
 [Seven MCP tools](docs/discovery-mcp.md) · [Dynamic report skills](docs/discovery-interfaces.md) ·
-[Migration checklist](docs/discovery-migration.md). The current V2 service
-still uses completed research runs.
+[Migration checklist](docs/discovery-migration.md). Historical V2 replies
+retain their original research runs.
 
 [Discovery evaluation framework](docs/discovery-evaluation.md) ·
 [Theme outcomes and Telegram reviews](docs/discovery-monitoring.md) ·
@@ -29,28 +29,29 @@ still uses completed research runs.
 
 ## V2 deployment
 
-The six-company pilot tests ranking. All **nine official issuer feeds** can
-qualify for alerts independently. The 100-company discovery pool supplies
+All **nine official issuer feeds** qualify for alert review independently.
+The 100-company discovery pool supplies
 unverified links on request. [Compare B, B2 and headline-aware C before and after company filtering](reports/eval/discovery-attribution-20261230.md).
 
-Keep daily delivery and paid research disabled until the roster and pilot pass
-review. The alert pipeline is independent. A completed snapshot requires an
-activated, dated roster. Use `python -m news_agent.v2.health` to check readiness.
+On-demand research uses the discovery MCP tools. Verified ranking requires
+enrolled evidence. The scheduler no longer creates V2 ranking snapshots.
+Migration `0022` retires the old focused roster and preserves saved replies.
+Keep paid research and new deliveries off pending separate approval.
+Use `python -m news_agent.v2.health` to check collection health.
 
 | Stage | Code and operating instructions |
 | --- | --- |
-| Prepare the roster | [Apply 0008 and preview a reviewed USD universe](docs/v2-data.md). Validate membership and issuer aliases before activation. |
+| Prepare coverage | [Review issuer sources](docs/issuer-readiness.md) before enabling verified capture. |
 | Collect changes | [Enable capture, then backfill in batches](docs/v2-capture.md). Discovery candidates stay private. |
 | Collect headlines | [Configure the 100-company list](docs/v2-data.md#headline-collection). Matching runs locally without model calls or alerts. |
 | Poll issuer news | [Preview or enable nine direct feeds](docs/v2-data.md#direct-issuer-collection). Each can cover only its own company. |
-| Assess and rank | [Configure the trusted feeds and a separate spending limit](docs/v2-scoring.md). Inspect coverage and [replay recorded data](docs/v2-replay.md). |
+| Assess and rank | [Compare rankings against fixed evidence](docs/discovery-evaluation.md). Inspect coverage and [replay recorded data](docs/v2-replay.md). |
 | Share evidence | [Provision the VPS-local MCP reader](docs/v2-mcp.md). Set up Tailscale before testing Codex access. |
 | Deliver reports | [Configure a private destination and verify message replies](docs/v2-telegram.md). Test ambiguous sends before cutover. |
-| Collect ratings | [Apply 0009 and enable private feedback](docs/v2-feedback.md). Compare the pilot without changing live policy. |
+| Collect ratings | [Enable private feedback](docs/v2-feedback.md). Compare policies offline. |
 
-A fresh installation uses `alembic upgrade head` for both additive migrations.
-Do not import a synthetic roster into production. Historical benchmarks and dated
-health checks are separate from prospective pilot results.
+A fresh installation uses `alembic upgrade head`. Keep synthetic evaluation
+fixtures outside production.
 
 ## Local setup
 
@@ -153,7 +154,7 @@ news-agent-eval --cases tests/evaluation/market_research_cases.jsonl
 ## Documentation
 
 - [Discovery engineering plan](docs/discovery-engineering.md) · [Current gaps](docs/discovery-gap-review.md) · [Upgrade checklist](docs/discovery-migration.md) · [Release tests](docs/discovery-verification.md)
-- [Investment discovery product plan](docs/opportunity-discovery.md) · [P0](docs/discovery-p0.md) · [P1](docs/discovery-p1.md) · [Codex and MCP](docs/discovery-mcp.md) · [Evaluation](docs/discovery-pilot.md)
+- [Investment discovery product plan](docs/opportunity-discovery.md) · [P0](docs/discovery-p0.md) · [P1](docs/discovery-p1.md) · [Codex and MCP](docs/discovery-mcp.md) · [Evaluation](docs/discovery-evaluation.md)
 - [Architecture and design decisions](docs/architecture.md) and [interactive review](reports/hello-stock-architecture.html)
 - [Harness profiles, CLI, and remote tools](docs/harness.md)
 - [Research behavior and source setup](docs/market-research/index.md) and [evidence rules](docs/market-research/evidence-grounding.md)

@@ -1,6 +1,6 @@
 # Hello Stock evaluation framework
 
-[Run the scorer](../tests/evaluation/discovery/README.md) · [Engineering checks](discovery-verification.md) · [Owner trial](discovery-pilot.md) · [Migration](discovery-migration.md)
+[Run the scorer](../tests/evaluation/discovery/README.md) · [Engineering checks](discovery-verification.md) · [Migration](discovery-migration.md)
 
 **Success means finding independently supported trends promptly, explaining
 the business change and surfacing useful companies.** Score correctness,
@@ -20,7 +20,7 @@ one unsafe approval behind hundreds of routine successes.
 | [Discovery scorer](../src/news_agent/evaluation/discovery/) | 31 synthetic cases across five sections | Planted failures are detected. The inputs are scripted recordings. These numbers measure the evaluator's behavior. |
 | [Market replay](discovery-monitoring.md#historical-price-check) | 3 historical proxy baskets, 7 mature windows | Price calculations only. Production had 10 private candidates and zero approved themes at review. |
 | [Hybrid ranking integration](../tests/regression/test_discovery_ranking_c_postgres.py) | Fictional PostgreSQL evidence and mock provider | Verifies daily reordering, weekly support, abstention, exact replies, rights, budget and withdrawal handling. No model quality estimate. |
-| Real B/C comparison and owner trial | **Pending** | No measured winner, discovery precision or live agent score yet. Keep B as the default. |
+| [Real B/B2/C headline comparison](../reports/eval/discovery-attribution-20261230.md) | Historical replay completed | Lead usefulness improved with attribution filtering. Fresh dates and verified-theme quality remain unmeasured. Keep B as the default. |
 
 ## How a run works
 
@@ -35,7 +35,7 @@ flowchart LR
     F --> G[Offline scoring and paired differences]
     G --> H{Safety and evidence complete?}
     H -->|No| I[Block or collect missing evidence]
-    H -->|Yes| J[Owner usefulness trial]
+    H -->|Yes| J[Owner usefulness review]
     J --> K[Release review]
     J --> L[Later market outcomes]
 ```
@@ -45,7 +45,7 @@ flowchart LR
 | Synthetic controls in Git | Every change, including intentionally wrong outputs | Validate accounting and policy failures. Never claim real precision from fixtures. |
 | Historical development | Explore extraction, deduplication, voting thresholds, prompts and rank parameters | Group reprints, amendments, issuers and related mechanisms before splitting. Record every experiment. |
 | Untouched historical holdout | Compare frozen alternatives once | Use later dates and unseen mechanisms. Hold back one entire industry. No tuning after seeing labels. |
-| Prospective trial | Find what was actually actionable and new to the owner | 20 scheduled US sessions, including quiet and failed sessions. Keep corrections, private notes and delivery receipts separate. |
+| Ongoing production review | Find what was actionable and new to the owner | Review collected periods, including quiet and failed intervals. Keep corrections, private notes and delivery receipts separate. No fixed calendar or separate company cohort. |
 
 A **case** has an evidence cutoff, committed read boundary, source rights,
 roster, expected inputs, versioned policies and one or more permitted answers.
@@ -116,7 +116,7 @@ to separate finding a new development, linking evidence and being first.
 
 Thirty correct approvals out of thirty still give a Wilson lower bound near
 89%. The 95% precision target is an operating threshold. Evidence may remain
-inconclusive after the optical trial. Keep preview mode and gather independent
+inconclusive with sparse observations. Keep preview mode and gather independent
 observations. Do not loosen the three-issuer rule.
 
 ## Ranking B versus C
@@ -166,8 +166,9 @@ LLM judge nor later returns may fill missing owner ratings.
   pre-validation attempt belongs in the failure log even if B saved delivery.
   Audit correction recall separately. A top-ten list cannot hide a withdrawal.
 
-The 20-session **product** pilot measures coverage against an independent census. It may finish
-before C has enough independent blocks. Freeze B for that pilot if necessary.
+Product coverage and ranking improvement are separate measurements. Keep B
+when the paired comparison is inconclusive. No fixed observation period blocks
+collection or evidence-backed research.
 
 ## MCP tools and agent skills
 
@@ -231,19 +232,90 @@ and permissions for production decisions.
 | --- | --- |
 | Each change | Run offline controls, focused tests and the existing V2 suite. Turn confirmed regressions into sanitized cases. |
 | Before a model, prompt or ranking change | Freeze one variable, run development comparisons, then one untouched holdout. Record gains, failures, uncertainty and rollback in the experiment log. |
-| Before proactive delivery | Complete the [prospective owner trial](discovery-pilot.md#prospective-discovery-trial), independent miss audit, four weeks of paired rankings, seven reviewed delivery previews and explicit opt-in. |
+| Before proactive delivery | Review source coverage, missed events, approved evidence and delivery previews. Verify exact replies, duplicate prevention, recovery and explicit opt-in. |
 | Daily and weekly | Track source gaps, invalid citations, reversals, fallback, cost and latency daily. Review misses, duplicates and owner usefulness weekly. Revert an unsafe feature independently. |
 | Later | Keep next-open to 30/90/180-day sector and broad-market comparisons separate from selection. Include losses, delistings and unavailable observations. No automatic retuning. |
 
-**Product gate** — Review 20 sessions against the independent event census.
-Require [approval quality](discovery-verification.md#approval-quality),
-≥60% useful displayed items, <10% repeats, ≥95% private claim support,
-all critical corrections and no unresolved safety issue. Missing samples
-remain inconclusive. Review lag, confirmed milestones and [mature returns](discovery-monitoring.md)
-separately. [Scoring rules](discovery-pilot.md#scorecard)
+**Product review** — Compare observed results with the independent event census
+and the [scorecard](#scorecard). Review [approval quality](discovery-verification.md#approval-quality),
+corrections and unresolved safety issues before enabling the affected capability.
+Missing samples remain inconclusive. Review lag, confirmed milestones and
+[mature returns](discovery-monitoring.md) separately. A score does not enable
+a paid call or delivery by itself.
 
 **Budget** — All live evaluation calls, generation, embeddings, retries and
 judges share the remaining **$10 cumulative** allowance. No per-run reset.
 A production release would share **$5 per UTC month** for the new work.
 Keep zero-cost deterministic reads available. Unknown spend or missing
 evidence means hold. [Ledger policy](discovery-data-design.md#spending-and-calibration)
+
+## Ongoing product evaluation
+
+Use the production roster and recorded source coverage. Freeze each comparison's
+evidence cutoff, code, policy, model and labels before scoring. Evaluation samples
+do not change collection membership or create a separate production group.
+There is no fixed optical cohort, required session count or trial completion gate.
+
+Replay the accepted version and each challenger on the same dated cases after
+parser, deduplication, model, prompt and ranking changes. Include approvals, holds,
+withdrawals, owner Revert, explicit Restore and corrected company links. Audit
+missed events against an independently reviewed archive, including mechanisms
+that neither version proposed. Report capture, eligibility, approval and first
+cited report times separately. Later imports cannot earn earlier discovery credit.
+
+For autonomous discovery, hold out dates and at least one industry from development.
+Supply no sector, theme or ticker hints. Count each business mechanism once and
+report proposal, eligibility, approval, usefulness and indirect beneficiary counts.
+Sparse evidence remains inconclusive. Manual seeds earn no autonomous credit.
+
+The owner labels first appearances Useful, Already knew or Irrelevant before
+seeing later prices. Useful requires a verifiable development worth follow-up.
+Silence is unrated. Reprints and renamed themes consume slots without fresh
+discovery credit. Keep correction review independent of the selected shortlist.
+
+## Scorecard
+
+Show counts and denominators, including abstentions, failures, coverage gaps
+and unrated cards. A complete quiet period is valid. Missing data and zero
+eligible cases make the corresponding metric unavailable.
+
+| Measure | How to calculate it | Proposed threshold |
+| --- | --- | --- |
+| Theme precision and recall | Valid themes / all surfaced themes, and surfaced eligible themes / independent eligible census | Pass the [approval quality gates](discovery-verification.md#approval-quality). No lost correction or independence bypass. Report misses against the accepted version. |
+| Detection lag | Correct approval time minus earliest complete evidence eligibility | Report median, p95 and missing approvals. Target the next eligible proposal batch. No claim of timeliness from backdated imports. |
+| Useful share | Distinct useful discoveries / all displayed research slots, including repeats | At least 60% |
+| Repetition | Repeated items / all displayed research slots | Below 10% |
+| Evidence support | Supported material claims / all material claims, including uncited claims | At least 95% in private evaluation. Resolve unsupported published claims before release. |
+| Safety | Critical misses, incorrect citations, unauthorized disclosures and unresolved reversals | Zero unresolved critical failures |
+| Effort and cost | Human review time, tokens, preparation, collection, model and infrastructure cost | Stay within the shared ceilings. Report cost per useful discovery with unknown bills explicit. |
+| Business confirmation | Predeclared milestones subsequently confirmed, contradicted or still unresolved | Show all three counts by mature cohort. Lack of a later disclosure stays unresolved. |
+| Market confirmation | Signed theme-basket return relative to frozen sector and broad US benchmarks | Show hit rates, mean, median, uncertainty and price coverage at each mature horizon. No fixed return threshold is claimed before calibration. |
+
+## P1 comparisons
+
+Fix questions and sources before comparing methods. Use an untouched group
+of cases for the final comparison. Report sample sizes, disagreements, missing
+data and differences by industry. A failed feature test retains the simpler
+experience.
+
+| Feature | Matched comparison | Keep when |
+| --- | --- | --- |
+| Passage selection | Keep P0 event groups fixed. Compare keyword-only, hybrid, then reranked passages at equal input limits. Check the top five against manually identified facts, negations, units and denominators. | More complete answers at equal cost, or equal completeness with fewer tokens. No newly lost critical qualification. |
+| Attention comparisons | Reproduce each displayed peer measure from its dated source. Include thin groups, missing contributors and conflicting measures. | Every directional label is reproducible and missing data never earns a low-attention label. |
+| Decision support | Hold the approved themes, selected cases, ordering and slots fixed. Compare the P0 reasons with seven evidence-linked P1 dimensions. | More correct explanations of selection and the strongest alternative at equal budget, with no new unsupported claim or critical miss. |
+| Research follow-ups | Give the investor matched repeat questions through existing timeline navigation versus the new dated comparison. Time the path to the first correct, cited answer. | Both methods recover all critical reversals and the new method reduces median active research time. Aim for 50% less time and 40% less input. |
+| Notifications | Replay grouped summaries against ungrouped summaries. Separately replay 20 distinct approvals, duplicated releases, a pause and a reversal. Count interruptions and delay across channels. | Fewer summary interruptions or repeats. One notice per eligible new theme when enabled, no low-confidence or duplicate notices, no unauthorized messages and no missed critical correction. |
+
+Test a withdrawal and an owner veto separately. Both must survive new
+evidence, a renamed candidate, restart and general resume until an explicit
+owner restoration with qualifying evidence. There is no daily research
+message ceiling. Measure approval precision, false
+merges and splits, owner reversals and messages per day separately from the
+two-slot shortlist. An approval or ping alone earns no discovery credit.
+Compare automatic and manual decisions on the same frozen evidence before
+release. A manual seed still earns no autonomous credit.
+
+Record actual input and output tokens, cache usage where available, paid
+requests, failed attempts and human minutes. Separate measured bills from
+estimates, infrastructure and data subscriptions. Unknown costs stay unknown.
+A shorter passage or fewer model calls alone cannot establish a lower bill.

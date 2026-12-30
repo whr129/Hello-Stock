@@ -163,7 +163,7 @@ The December 29 audit observed 103 issuer arrivals, all historical or pre-enroll
 
 Test routing, citation parity, revisions, denials and owner controls deterministically. Use LLM-as-a-judge for usefulness and clarity against fixed evidence, with human review of failures. It cannot replace exact citation checks or establish market predictive value. Record latency from message receipt to reply, tool count, fallback rate, provider charges and owner ratings.
 
-Routing recognized commands and running B incur no provider charges. A free-form intent selection can use one ordinary chat model turn. New discovery generation, embeddings, Decisions and C share the documented $5 monthly production ceiling. Isolated evaluation shares the existing $10 ceiling. Check remaining durable allowance before trials. Existing alert spending remains separate. Do not silently charge new research to the general chat budget.
+Routing recognized commands and running B incur no provider charges. A free-form intent selection can use one ordinary chat model turn. New discovery generation, embeddings, Decisions and C share the documented $5 monthly production ceiling. Isolated evaluation shares the existing $10 ceiling. Check remaining durable allowance before evaluations. Existing alert spending remains separate. Do not silently charge new research to the general chat budget.
 
 ## Pending work retained
 
@@ -171,13 +171,13 @@ Routing recognized commands and running B incur no provider charges. A free-form
 | --- | --- |
 | Production owner controls and notices | Pending. Rehearse pause, resume, versioned revert and explicit restore before enabling notifications. |
 | [Automatic approval](discovery-data-design.md#prepared-automatic-approval) | Disabled. Activation pending verified source rights, complete issuer evidence, calibrated votes, reviewed pricing, a private writer and launch approval. |
-| Wider source coverage and approved optical roster | Pending in the data rollout. |
-| Independent event inventory and 20-trading-day pilot | Pending. Required to measure usefulness and omissions. |
+| Wider source coverage and verified issuer enrollment | Pending in the data rollout. |
+| Independent event inventory and ongoing evaluation | Pending. Required to measure usefulness and omissions. |
 | Ranking C activation and no-hint discovery evaluation | Implementation available. Paid evaluation and per-skill promotion pending. |
 | Daily report delivery and weekly/monthly evaluation notices | Pending separate rollout. |
 | 30/90/180-day market outcome tracking | Pending as observations mature. |
 | Tailscale and remote Codex access | Pending. |
 | Langfuse or another cost and observability platform | Pending. |
-| Dedup E, recursive improvement, discovery source pool and Go/Rust rewrite | Future improvements retained. |
+| Dedup E, recursive improvement and Go/Rust rewrite | Future improvements retained. |
 
 The [news worker](v2-capture.md#discovery-and-search) can collect private leads independently of this plan. It cannot approve a theme or trigger an alert.

@@ -2,7 +2,7 @@
 
 import pytest
 
-from news_agent.v2.pilot_sources import issuer_release_url, tesla_non_release
+from news_agent.v2.feed_catalog import issuer_release_url, tesla_non_release
 
 ROOT = "https://ir.tesla.com"
 SUMMARY = "Earnings date: October 21. Press release reference. Event reference. Shareholder letter."

@@ -83,14 +83,14 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <a href="#release"><span>08</span>Deployment</a>
 <a href="#decisions"><span>09</span>Tradeoffs</a>
 </nav>
-<small>V2 · System design<br>PostgreSQL schema 0009</small>
+<small>V2 · System design<br>PostgreSQL · pgvector</small>
 </aside>
 <main>
 <header>
 <div class="label">System design · V2</div>
 <h1>How Hello Stock works</h1>
-<p class="lead">Nine official issuer feeds can trigger urgent alerts. Six companies test the ranking method. The 100-company headline pool helps identify gaps in source coverage.</p>
-<div class="note"><strong>Release boundary.</strong> Daily reports are paused. Scheduled research spending is disabled. Alerts use a separate policy and budget. <a href="#evaluation">See the evaluation and remaining checks</a>.</div>
+<p class="lead">Nine official issuer feeds can trigger urgent alerts. A 100-company headline pool supplies private research leads. On-demand skills query evidence through MCP.</p>
+<div class="note"><strong>Release boundary.</strong> Daily reports are paused. Scheduled V2 scoring and snapshot publication are retired. Alerts use a separate policy and budget. <a href="#evaluation">See the evaluation and remaining checks</a>.</div>
 </header>
 <section id="architecture">
 <h2><span class="index">01</span>Architecture</h2>
@@ -100,20 +100,20 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <span class="arrow"></span>
 <div class="node core">Scheduler<small>Validate and store in PostgreSQL</small></div>
 <svg class="fork" viewBox="0 0 58 150" preserveAspectRatio="none" aria-hidden="true"><path d="M0 75H25V34H56M25 75V116H56M50 30L56 34L50 38M50 112L56 116L50 120" stroke="#718991" stroke-width="1.3" fill="none"/></svg>
-<div class="node read">Research path<small>Saved runs → MCP reads<br>Daily summary paused</small></div>
+<div class="node read">Research path<small>Evidence → MCP skills<br>Daily delivery paused</small></div>
 <div class="node read">Alert path<small>Group events → Assess urgency<br>Immediate only → Telegram</small></div>
 </div>
-<figcaption>Alerts and research run independently. Headline leads stop at storage. Reading a snapshot never triggers a model call or sends a message.</figcaption>
+<figcaption>Alerts and research run independently. Requested reports can include labeled headline leads. Archived report references remain readable.</figcaption>
 </figure>
 <p>The bot, scheduler and read-only MCP server run as separate containers. PostgreSQL stores evidence, issuer versions, decisions and delivery receipts. pgvector shares the same database.</p>
 <h3>Project layout</h3>
 <p>Application paths below are relative to <code>src/news_agent/</code>.</p>
 <table><thead><tr><th>Directory</th><th>Responsibility</th></tr></thead><tbody>
-<tr><td><code>scheduler/</code><br><code>graph/</code></td><td>Run timed jobs and bulk refreshes. With capture enabled, evaluate revisions and attempt publication every 15 minutes. Poll issuers every five minutes with alerts active, hourly otherwise. Theme discovery runs hourly when enabled.</td></tr>
+<tr><td><code>scheduler/</code><br><code>graph/</code></td><td>Run timed collection and bulk refreshes. Poll issuers every five minutes with alerts active and every 15 minutes otherwise. Theme discovery runs hourly when enabled. The retired scoring and snapshot job is no longer scheduled.</td></tr>
 <tr><td><code>ingestion/</code><br><code>markets/</code></td><td>Normalize public articles. Price sampling is opt-in for evaluation. Routine research and MCP need no prices.</td></tr>
-<tr><td><code>v2/</code></td><td>Validate membership, collect issuer releases, preserve evidence, assess events, publish snapshots and serve read-only tools. Replay uses historical cutoffs.</td></tr>
+<tr><td><code>v2/</code></td><td>Collect issuer releases, preserve evidence and serve read-only tools. Historical scoring and snapshot readers remain for exact replies and replay.</td></tr>
 <tr><td><code>alerts/</code></td><td>Run the fast collector, provider assessment, deduplication, budget checks and delivery queue separately.</td></tr>
-<tr><td><code>bot/</code> · <code>app/</code><br><code>agent/</code></td><td>Authorize Telegram requests, resolve replies and route open-ended questions to one main agent. Research commands read stored results.</td></tr>
+<tr><td><code>bot/</code> · <code>app/</code><br><code>agent/</code></td><td>Authorize Telegram requests, resolve replies and route open-ended questions to one main agent. Research skills query dated evidence through MCP.</td></tr>
 <tr><td><code>storage/</code> · <code>memory/</code><br><code>observability/</code></td><td>Manage database access, private memory, traces and delivery state. Private records stay outside research tools.</td></tr>
 <tr><td>Repository root</td><td><code>migrations/</code> owns schema history. <code>tests/</code> holds verification. <code>scripts/</code>, Compose and GitHub Actions handle backup and deployment.</td></tr>
 </tbody></table>
@@ -125,18 +125,18 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <div class="node">GDELT feed<small>About every 15 min</small></div><span class="arrow"></span>
 <div class="node core">100 companies<small>Match names and tickers</small></div><span class="arrow"></span>
 <div class="node read">Stored leads<small>Title, link and time</small></div>
-</div><figcaption>Future source improvement · Review leads for missing official feeds. A match cannot trigger article collection, scoring or alerts.</figcaption></figure>
+</div><figcaption>Owner requests can rank and display unverified leads. Review source gaps separately. A headline match cannot authorize paid assessment or an alert.</figcaption></figure>
 <figure><div class="flow">
 <div class="node">9 issuer feeds<small>5 min with alerts</small></div><span class="arrow"></span>
 <div class="node">Validate<small>Origin and time</small></div><span class="arrow"></span>
-<div class="node core">6 test companies<small>Match dated ownership</small></div><span class="arrow"></span>
-<div class="node">Snapshot<small>Events and gaps</small></div>
-</div><figcaption>All nine feed owners qualify for alert review. Only NVDA, AMD, INTC, KLAC, MCHP and TER enter the ranking pilot.</figcaption></figure>
+<div class="node core">Source owner<small>Match dated evidence</small></div><span class="arrow"></span>
+<div class="node">Evidence<small>Revisions and gaps</small></div>
+</div><figcaption>All nine feed owners qualify for alert review. There is no separate test-company runtime group.</figcaption></figure>
 <table><thead><tr><th>Record</th><th>Contract</th></tr></thead><tbody>
-<tr><td>Roster</td><td>Use distinct US-incorporated Nasdaq operating companies. The test groups semiconductors and equipment together. Dated common share estimates affect display order only.</td></tr>
+<tr><td>Roster</td><td>Use distinct issuer identities and reviewed company names. Track discovery-only and verified coverage separately. Evaluation samples do not change collection membership.</td></tr>
 <tr><td>Observation</td><td>Preserve the source, URL, excerpt, publication time and first observation time. Keep imported history and recovered dates out of breaking news.</td></tr>
 <tr><td>Event revision</td><td>Attach direct issuer evidence using membership known at capture. Corrections create a new revision. Repeated copies do not count as separate events.</td></tr>
-<tr><td>Snapshot</td><td>Freeze the cutoff, roster, scoring version, coverage and evidence IDs together. Withhold a snapshot if its supporting evidence loses public access.</td></tr>
+<tr><td>Research read</td><td>Pin the cutoff and evidence versions for each request. Preserve exact references and recheck current access. Earlier snapshots remain archived.</td></tr>
 </tbody></table>
 <div class="links"><a href="../docs/v2-data.md">Roster and schema</a><a href="../docs/v2-capture.md">Capture and recovery</a></div>
 </section>
@@ -155,13 +155,15 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 
 <section id="ranking">
 <h2><span class="index">04</span>Scoring</h2>
-<p>The research pilot accepts monetary policy statements from the Federal Reserve and CPI and employment releases from BLS. SEC collection is disabled. These three feeds cover the economy. Nine opt-in company feeds cover AMD, INTC, INTU, KLAC, MCHP, MRVL, NVDA, TER and TSLA. Each poll covers only its own issuer after activation. Publication and collection must agree on the owner. Older releases, calendar notices and broad headline matches cannot authorize paid work.</p>
+<p>Requested reports use deterministic ranking B. B2 is an optional local rule set. C can select within a bounded shortlist after separate evaluation and activation. Company attribution removes incidental mentions before ranking. Source permissions, dated evidence and budget controls govern any model use.</p>
 <figure><div class="flow">
-<div class="node">Eligibility<small>Source, event, dates</small></div><span class="arrow"></span>
-<div class="node">Budget<small>Reuse or reserve</small></div><span class="arrow"></span>
-<div class="node core">Decisions API<small>Validate probabilities</small></div><span class="arrow"></span>
-<div class="node">Snapshot<small>Industry → issuer → event</small></div>
-</div><figcaption>Missing evidence or unavailable budget leaves an event unassessed. An unknown charge keeps its reservation until reconciliation.</figcaption></figure>
+<div class="node">Evidence<small>Source, company, dates</small></div><span class="arrow"></span>
+<div class="node">Rank B<small>Deterministic shortlist</small></div><span class="arrow"></span>
+<div class="node core">Optional C<small>Validated selection</small></div><span class="arrow"></span>
+<div class="node">Report<small>Evidence and gaps</small></div>
+</div><figcaption>Discovery leads remain unverified. Missing verified coverage stays explicit. B remains the fallback for unavailable or invalid model selections.</figcaption></figure>
+<h3>Archived V2 formulas</h3>
+<p>These formulas describe earlier completed research. Scheduled scoring and publication are retired.</p>
 <table><thead><tr><th>Measure</th><th>Calculation</th></tr></thead><tbody>
 <tr><td>Event materiality</td><td>Expected level from 0 to 3. <code>P(1) + 2P(2) + 3P(3)</code>. Measures significance. It gives no price direction or expected return.</td></tr>
 <tr><td>Company priority</td><td>Highest active direct event score. Independent sources and recency break ties.</td></tr>
@@ -177,8 +179,8 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <div class="node">Read-only role<small>Check visibility</small></div><span class="arrow"></span>
 <div class="node read">Pinned result<small>Evidence and gaps</small></div>
 </div></figure>
-<p>MCP exposes market changes, company timelines, event evidence, signal history and reviewed themes. Private notes, chat IDs, budgets and administrative actions stay outside the tool interface.</p>
-<p>The host listener binds to VPS loopback. Telegram uses the internal network and falls back to the same local reads during an MCP outage. Codex access stays deferred until Tailscale is configured and reviewed.</p>
+<p>The discovery MCP catalog exposes ranking, events, themes, companies, evidence, timelines and changes. Five archive tools retain older run references. Private notes, chat IDs, budgets and administrative actions stay outside the tool interface.</p>
+<p>The host listener binds to VPS loopback. Telegram uses the internal network. Current discovery requests report an MCP outage explicitly. Archived V2 requests can use the same local reader. Codex access stays deferred until Tailscale is configured and reviewed.</p>
 <div class="links"><a href="../docs/v2-mcp.md">MCP contract</a></div>
 </section>
 
@@ -189,7 +191,7 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <tr><td>Check today</td><td>Use <code>/alerts</code> for recent activity, <code>/sourcehealth</code> for feed problems and <code>/runtime</code> for job status.</td></tr>
 <tr><td>Check evidence</td><td>Reply with “source?”, “what changed?” or “why” plus a ticker. Use the source link to read the original. A missing reference or unverified URL stays labeled.</td></tr>
 <tr><td>Give feedback</td><td>Tap <strong>Useful</strong>, <strong>Already knew</strong> or <strong>Irrelevant</strong> on a confirmed alert. The first rating is retained.</td></tr>
-<tr><td>Read a snapshot</td><td>After publication, <code>/changes</code> groups events by industry. <code>/timeline</code> accepts up to three symbols. An unavailable snapshot means coverage is missing.</td></tr>
+<tr><td>Request research</td><td>Use <code>/research</code>, <code>/weekly</code> or a company ticker. Missing verified coverage can show labeled public press and discovery leads. <code>/changes</code> and <code>/timeline</code> retain archived runs.</td></tr>
 <tr><td>Follow themes</td><td><code>/themes</code> shows published topics only. Observation mode keeps proposed themes private.</td></tr>
 <tr><td>Ask a new question</td><td>Send a normal message outside a reply for general research. This path can use a model and web search. <code>/memory</code> and <code>/forget</code> manage private memories.</td></tr>
 </tbody></table>
@@ -205,9 +207,10 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 </section>
 
 <section id="evaluation">
-<h2><span class="index">07</span>Evaluation · 24 December 2026</h2>
+<h2><span class="index">07</span>Evaluation</h2>
 <div class="links"><a href="eval/v2-evaluation-20261224.md">192-release study and functional tests</a><a href="eval/v2-tradeoffs-20261224.md">Score trials and decisions</a><a href="../docs/v2-benchmark.md">Repeat the benchmark</a><a href="../docs/v2-migration-report.md">Migration report</a></div>
-<p><strong>Choose 100 for collection and six for research.</strong> The smaller test has direct release feeds and enough companies for the five-member industry rule. A single industry cannot validate cross-industry rankings. Keep reports paused.</p>
+<p>Run regression checks, fresh-date ranking comparisons and market-outcome evaluation continuously. The fixed-session trial and separate test-company group are retired. The measurements below preserve the archived December 24 study.</p>
+<div class="links"><a href="eval/discovery-attribution-20261230.md">Latest B/B2/C and company attribution results</a><a href="../docs/discovery-evaluation.md">Current evaluation framework</a></div>
 <h3>How many companies to monitor?</h3>
 <figure class="coverage" aria-label="Distinct companies mentioned on a common scale from zero to 60">
 <div class="bar"><span>50 monitored</span><div class="track"><i style="width:61.667%"></i></div><b>37</b></div>
@@ -222,7 +225,7 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <p>23 December UTC · 281,542 rows from 95 of 96 one-minute samples spaced 15 minutes apart. Times cover matching and counting on parsed data. Restricting those samples to ten priority domains yielded just three matching links for two companies in each list. Several links can describe one story. Neither test measures accuracy or full-day coverage.</p>
 <h3>What the source tests found</h3>
 <table><thead><tr><th>Test</th><th>Measured result</th><th>Interpretation</th></tr></thead><tbody>
-<tr><td>Research group</td><td data-label="Measured">Six matching issuer IDs, public disclosures, Nasdaq listings and dated closes passed automated review.</td><td data-label="Limit">Two share counts were rounded. Estimated common equity cannot establish an issuer-wide ranking.</td></tr>
+<tr><td>Archived research sample</td><td data-label="Measured">Six matching issuer IDs, public disclosures, Nasdaq listings and dated closes passed automated review.</td><td data-label="Limit">Two share counts were rounded. Estimated common equity cannot establish an issuer-wide ranking.</td></tr>
 <tr><td>Issuer collection</td><td data-label="Measured">9 of 9 feeds yielded 26 dated releases. 25 were older than 72 hours.</td><td data-label="Limit">One recent item. The isolated PostgreSQL run stored zero legacy articles and zero embeddings. All test writes rolled back.</td></tr>
 <tr><td>Release wires</td><td data-label="Measured">5 of 6 feeds returned 96 dated entries in total. Two matched a candidate ticker.</td><td data-label="Limit">Only one matched the issuer as publisher. The other came from a law firm. Keep this path in discovery.</td></tr>
 </tbody></table>
@@ -246,12 +249,12 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <div class="links"><a href="eval/v2-decisions-20261224.md">Synthetic holdout</a><a href="../tests/regression/test_v2_delivery_rehearsal.py">Rehearsal test</a><a href="../docs/v2-data.md#direct-issuer-collection">Collection settings</a></div>
 <h3>Remaining release checks</h3>
 <ol>
-<li><strong>Verify coverage.</strong> Check freshness across all six issuer feeds. Review attribution and missed releases separately from headline volume.</li>
-<li><strong>Replay in time order.</strong> Build a 20-trading-day baseline. Freeze rankings before joining independent labels and one- and five-session benchmark-relative outcomes.</li>
-<li><strong>Compare for four weeks.</strong> Blind the rankings. Measure useful items in the top ten, critical misses, repetitions, latency and cost per useful item.</li>
-<li><strong>Review delivery.</strong> Check at least seven consecutive cycles, including corrections, missing vectors and outages. Check authorization and citations before judging prose.</li>
+<li><strong>Verify coverage.</strong> Check all nine issuer feeds. Review attribution and missed releases separately from headline volume.</li>
+<li><strong>Replay in time order.</strong> Freeze dated rankings before joining independent labels and later market outcomes. Record missing data and immature outcome windows.</li>
+<li><strong>Compare on fresh data.</strong> Blind the rankings. Measure useful items, critical misses, repetitions, latency and cost per useful item. Disclose sample uncertainty.</li>
+<li><strong>Review delivery.</strong> Rehearse corrections, missing vectors, outages and uncertain sends. Check authorization and citations. New notifications require separate opt-in.</li>
 </ol>
-<p>Operator diagnostics report source freshness, budgets, unresolved sends, scheduler failures and publication gaps. A consolidated cost-control dashboard is deferred. Threshold changes require separate review.</p>
+<p>Operator diagnostics report source freshness, budgets, unresolved sends, scheduler failures and evidence gaps. Archived projection age is no longer a readiness gate. A consolidated cost-control dashboard is deferred. Threshold changes require separate review.</p>
 <div class="links"><a href="../docs/v2-replay.md">Replay protocol</a><a href="../docs/market-research/evaluation.md">Evaluation gates</a></div>
 </section>
 
@@ -271,13 +274,13 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <h2><span class="index">09</span>Design tradeoffs</h2>
 <table><thead><tr><th>Decision</th><th>Benefit</th><th>Cost</th></tr></thead><tbody>
 <tr><td>One database</td><td data-label="Benefit">Evidence, vectors and receipts share transactions.</td><td data-label="Cost">Collection and reads compete for resources.</td></tr>
-<tr><td>100 monitored, six tested</td><td data-label="Benefit">Broader discovery without extra model calls.</td><td data-label="Cost">Only one industry is under test. Sampling can miss stories.</td></tr>
+<tr><td>100 monitored companies</td><td data-label="Benefit">Broad headline discovery without per-company model calls.</td><td data-label="Cost">Sampling can miss stories. Verified issuer coverage requires separate evidence.</td></tr>
 <tr><td>Approved feeds</td><td data-label="Benefit">Bounded model spend and attributable facts.</td><td data-label="Cost">Important stories can be missed.</td></tr>
-<tr><td>Frozen results</td><td data-label="Benefit">Reproducible replies without paid reads.</td><td data-label="Cost">New evidence waits for publication.</td></tr>
+<tr><td>Fixed read cutoffs</td><td data-label="Benefit">Reproducible replies and dynamic research.</td><td data-label="Cost">Each request must preserve revisions and current access checks.</td></tr>
 <tr><td>Human theme review</td><td data-label="Benefit">Similarity cannot silently assign exposure.</td><td data-label="Cost">Emerging topics take longer to appear.</td></tr>
 <tr><td>Private endpoint</td><td data-label="Benefit">No public research port.</td><td data-label="Cost">Remote clients require a private route.</td></tr>
 </tbody></table>
-<p><strong>Planned MCP search.</strong> Query public evidence by ticker or topic without waiting for a completed research run. Preserve exact revisions for replies. Retiring scheduled snapshots remains open. <a href="../docs/v2-mcp.md#planned-evidence-search">Read the tool design</a>.</p>
+<p><strong>Dynamic research.</strong> Query permitted evidence by ticker or topic without waiting for a completed research run. Preserve exact revisions for replies. Scheduled V2 snapshots are retired and earlier records remain archived. <a href="../docs/discovery-mcp.md">Read the tool design</a>.</p>
 </section>
 </main>
 </div>

@@ -12,6 +12,7 @@ from test_market_alert_flow_postgres import flow  # noqa: F401
 
 from news_agent.v2 import issuer_feeds
 from news_agent.v2.eligibility import review_eligibility
+from news_agent.v2.feed_catalog import ISSUER_FEEDS
 from news_agent.v2.models import (
     EventEvidence,
     EventIssuer,
@@ -19,7 +20,6 @@ from news_agent.v2.models import (
     MarketObservation,
     SourceCursor,
 )
-from news_agent.v2.pilot_sources import ISSUER_FEEDS
 from news_agent.v2.projection import covered_issuers
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
@@ -258,7 +258,7 @@ async def test_pre_roster_release_cannot_gain_attribution_after_activation(sessi
 
 
 @pytest.mark.parametrize("revocation", [None, "source", "correction", "rewrite_correction"])
-async def test_non_pilot_issuer_strict_decision_and_dispatch(
+async def test_issuer_alerts_work_without_roster_membership(
     flow, monkeypatch, revocation,  # noqa: F811
 ):
     """A verified INTU release reaches Telegram without any evaluation roster."""

@@ -23,8 +23,7 @@ from news_agent.storage.models import Article, Source
 from news_agent.storage.repositories import ArticleRepository
 from news_agent.v2.capture import _lock, capture_item, mark_captured, source_identity
 from news_agent.v2.eligibility import review_eligibility
-from news_agent.v2.models import MarketObservation
-from news_agent.v2.pilot_sources import (
+from news_agent.v2.feed_catalog import (
     ISSUER_FEEDS,
     ISSUER_FRESHNESS,
     PRESS_ROOMS,
@@ -35,6 +34,7 @@ from news_agent.v2.pilot_sources import (
     issuer_source_ticker,
     tesla_non_release,
 )
+from news_agent.v2.models import MarketObservation
 
 
 class _VisibleText(HTMLParser):

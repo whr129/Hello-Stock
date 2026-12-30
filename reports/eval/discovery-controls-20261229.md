@@ -112,8 +112,7 @@ export PYTHONPATH=src
 export PYTHONDONTWRITEBYTECODE=1
 .venv/bin/python -m news_agent.evaluation.discovery --json
 .venv/bin/python -m news_agent.evaluation.discovery.replay tests/evaluation/discovery/replay
-.venv/bin/python -m news_agent.evaluation.discovery.pilot tests/evaluation/discovery/pilot \
-  --manifest-sha256 3deb2c0312ea8a21b9e594b444c71dfc251a09c2f59e415b0d897f3779718706
+# Historical session scorer retired. See docs/discovery-evaluation.md.
 .venv/bin/python -m news_agent.evaluation.v2_replies
 .venv/bin/pytest -p no:cacheprovider -qs \
   tests/unit/test_discovery_derivation_benchmark.py \

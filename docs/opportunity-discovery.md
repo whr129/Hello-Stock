@@ -1,6 +1,6 @@
 # Hello Stock product plan
 
-**P0 and P1 requirements** · [P0 discovery](discovery-p0.md) · [P1 research and delivery](discovery-p1.md) · [Codex and MCP](discovery-mcp.md) · [Evaluation](discovery-pilot.md) · [Engineering plan](discovery-engineering.md)
+**P0 and P1 requirements** · [P0 discovery](discovery-p0.md) · [P1 research and delivery](discovery-p1.md) · [Codex and MCP](discovery-mcp.md) · [Evaluation](discovery-evaluation.md) · [Engineering plan](discovery-engineering.md)
 
 **Owner revision to PR #50.** Automatic approval requires three independent
 developments from three issuers plus a high-confidence OpenAI Decisions vote
@@ -26,12 +26,11 @@ Hello Stock follows events across time. Codex Finance examines the business,
 competitors, valuation and alternative explanations. The investor decides what
 to investigate and how to act. The product makes no trade recommendations.
 
-**First decision** — Run 20 trading sessions against an independently reviewed
-event and theme census. Measure precision, missed developments and delay from
-complete evidence to discovery. Require at least 60% useful selections, fewer
-than 10% repeats and the [approval, evidence, safety and budget checks](discovery-pilot.md#scorecard).
-Passing earns a second industry trial. Codex Finance remains an optional research
-client and is outside the evaluation comparison.
+**Evaluation** — Compare observed events and themes against an independently
+reviewed census. Measure precision, missed developments and delay from complete
+evidence to discovery. Use the [scorecard](discovery-evaluation.md#scorecard) for
+ongoing quality review. There is no separate pilot or fixed observation period.
+Codex remains an optional research client outside the evaluation comparison.
 
 Keep theme regression tests and chronological replays for every change. Check
 later company disclosures and 30/90/180-day market outcomes for the original
@@ -126,8 +125,8 @@ are proposals. This plan changes no production settings.
 ## Why start with coverage
 
 The earlier five-stock exercise found older earnings evidence after the themes
-and companies were known. None of the five belonged to the six-company ranking
-pilot. Historical search was promising. We still lack proof of earlier automatic
+and companies were known. The historical selection differed from the earlier
+ranking sample. Historical search was promising. We still lack proof of earlier automatic
 discovery, lower total cost or superior returns.
 
 The [current V2 setup](v2-data.md#coverage-policy) screens 100 names, collects
@@ -144,9 +143,8 @@ Use one dated company list. Each issuer has exactly one coverage status.
 | Verified coverage | 9 with direct feeds, subject to source review | Collect original disclosures, extract events and assess eligible changes. |
 | Discovery only | 91 remaining names | Screen headlines and flag missing sources. Keep bare leads private. |
 
-Screen headlines across both groups. The six-company benchmark and the
-optical trial are frozen evaluation selections. Neither determines production
-coverage. [Headline handling](discovery-data-design.md#headline-handling)
+Screen headlines across both groups. Evaluation samples do not determine
+production coverage. [Headline handling](discovery-data-design.md#headline-handling)
 explains how a lead can identify a new source. Across both groups, selected
 publisher articles can establish attributed developments when permitted.
 They cannot confer verified coverage or substitute for primary approval evidence.
@@ -156,19 +154,15 @@ They cannot confer verified coverage or substitute for primary approval evidence
 | Milestone | What to deliver | Decision before advancing |
 | --- | --- | --- |
 | A · Walkthrough | Demonstrate one full lifecycle in optical networking and test equipment. | Can a reviewer reproduce every claim and see a reversal without hindsight? |
-| B · Private P0 | Exercise all six P0 requirements in one field with buyers and suppliers across both exchanges. Include the [seven read-only MCP tools](discovery-mcp.md#p0-research-tasks). | Verify sources and history. Run the [20-session census pilot](discovery-pilot.md#prospective-discovery-trial), retain regression results and track mature outcomes. |
-| C · Broader discovery | Repeat in grid equipment, then energy infrastructure including LNG and nuclear fuel. Test all covered industries together, with an additional unseen industry. | Require useful discoveries with no supplied sector, theme or ticker. Expand toward 200–500 reviewed issuers in stages as source access and cost allow. |
-| D · P1 research | Compare passage retrieval, peer attention, decision explanations and dated changes individually against the frozen P0 experience. | Keep only improvements that pass their [individual tests](discovery-pilot.md#p1-comparisons). Do not tune on the final test period. |
-| E · Opt-in delivery | Preview the approved experience privately, including failures, corrections and quiet days. | Require the [release review](discovery-pilot.md#delivery-and-longer-term-outcomes) and explicit owner opt-in. |
+| B · Private P0 | Exercise all six P0 requirements in one field with buyers and suppliers across both exchanges. Include the [seven read-only MCP tools](discovery-mcp.md#p0-research-tasks). | Verify sources and history. Use [ongoing evaluation](discovery-evaluation.md#ongoing-product-evaluation), retain regression results and track mature outcomes. |
+| C · Broader discovery | Repeat in grid equipment, then energy infrastructure including LNG and nuclear fuel. Test all covered industries together, with an additional unseen industry. | Require useful discoveries with no supplied sector, theme or ticker. Expand reviewed source coverage within the current company limit. |
+| D · P1 research | Compare passage retrieval, peer attention, decision explanations and dated changes individually against the frozen P0 experience. | Keep only improvements that pass their [individual tests](discovery-evaluation.md#p1-comparisons). Do not tune on the final test period. |
+| E · Opt-in delivery | Preview the approved experience privately, including failures, corrections and quiet days. | Require the [release review](discovery-evaluation.md#release-and-monitoring) and explicit owner opt-in. |
 
-For the first trial select 12–20 optical issuers across the supply chain from
-the same list, reviewing additional sources as needed. Keep the
-combined live company count below 150 until an expansion passes review.
-The 200–500 range is a later conditional target, never a launch minimum.
-The first private release covers one field. P0 is complete once we also test
-discovery across industries in C. P1 research can proceed against frozen
-examples after B without changing an active comparison. Delivery depends on
-a successful broader test and a separate review. A failed experiment leaves
+Keep the combined live company count below 150. Choose additional sources by
+coverage gaps in the shared roster. P0 requires demonstrated discovery across
+industries. P1 research can proceed against frozen cases without changing an
+active comparison. Delivery requires evidence and safety review plus owner opt-in. A failed experiment leaves
 existing Telegram, alerts, research, administration and memory available.
 
 ### Dependencies and fallback decisions
@@ -198,7 +192,7 @@ No remote connection, production write, model spend or Telegram send is needed.
 
 1. Map the candidate buyers and suppliers to dated identities, exchanges,
    verified sources and missing history. Propose up to five additional feeds
-   based on the biggest coverage gaps. Keep the six-company benchmark offline.
+   based on the biggest coverage gaps.
 2. Preserve the May 6 lead, May 9 two-issuer hold and May 12 supplier withdrawal.
    Run a separate branch with C on May 10 and a fixture approval. Reopen both
    prior views and recover their permitted sources. A fixture is no proof of live quality.
@@ -206,14 +200,14 @@ No remote connection, production write, model spend or Telegram send is needed.
    copies, a late import, a lost source and an outage. Verify both positive
    results and abstentions against [P0 acceptance checks](discovery-p0.md).
 4. Hand back the coverage map, previews, cited Codex handoff, failures, cost
-   estimate and live pilot blockers. The engineering proposal should identify
+   estimate and production blockers. The engineering proposal should identify
    reusable capabilities and any necessary changes to the [current system](architecture.md).
 
 The product owner reviews source rights, the company set, approval policy,
 budget and launch decisions. Individual qualifying themes need no human vote.
 Engineering owns the implementation, tests,
 operational safeguards and rollback. The investor judges usefulness. In this
-single-user pilot the owner and investor may be the same person. Record any
+single-user application the owner and investor may be the same person. Record any
 prior exposure when judging novelty.
 
 ## Outside P0 and P1

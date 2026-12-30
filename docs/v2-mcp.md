@@ -1,4 +1,8 @@
-# Private completed-research reads
+# Archived completed-research reads
+
+Scheduled V2 scoring and snapshot creation are retired. These five tools retain
+access to earlier runs and saved reply references. Current owner requests use
+the [seven discovery tools](discovery-mcp.md) at a fixed read cutoff.
 
 The v2 read service is shared by the CLI, Telegram adapter and a genuine MCP 2.2
 Streamable HTTP server. It does not run models, refresh sources, fetch links, send
@@ -51,7 +55,9 @@ are not returned. Internal coverage reasons are reduced to categories. A run
 older than 26 hours, missing source success, or failed/stale required feeds is
 marked stale. Baseline absence remains an explicit independent gap.
 
-## Planned evidence search
+<a id="planned-evidence-search"></a>
+
+## Evidence search
 
 The [discovery catalog](discovery-mcp.md#p0-research-tasks) defines
 `search_evidence` for topic search and exact citation lookup. It reads
@@ -61,7 +67,8 @@ Never replace a missing exact citation with a fresh search.
 
 Keep both catalogs on separate routes during [migration](discovery-migration.md#retire-snapshot-dependencies).
 The grants below apply to V2. Discovery needs its own restricted views and
-must pass access, pagination and correction checks before exposure.
+retain access, pagination and correction checks. Archived projection freshness
+is no longer an operator readiness requirement.
 
 ## Opt-in discovery reader
 

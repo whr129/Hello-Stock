@@ -8,7 +8,7 @@ import pytest
 from news_agent.discovery.coverage import Policy
 from news_agent.discovery.runtime import _document
 from news_agent.discovery.writer import Document
-from news_agent.v2.pilot_sources import ISSUER_FEEDS
+from news_agent.v2.feed_catalog import ISSUER_FEEDS
 
 
 def admission(body: str, **metadata):

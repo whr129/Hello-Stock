@@ -19,18 +19,18 @@ flowchart LR
     A --> O[Observation and event revisions]
     H[100-name headline screen] --> L[Private leads]
     O --> D[Title pairs and manual review]
-    O --> P[Optional materiality and completed runs]
-    N[Six-company Nasdaq pilot] --> P
-    D --> P
-    P --> M[Five read-only MCP tools] --> T
-    P --> R[V2 scheduled summary reads runs directly] --> T
+    O --> R[Versioned evidence]
+    D --> R
+    R --> M[Seven discovery MCP reads] --> T
+    P[Archived completed runs] --> C[Historical replies] --> T
     P --> B[Offline replay]
     Q[Historical prices] --> B
 ```
 
-These counts describe the existing system. The [target roster](discovery-engineering.md#company-coverage)
-has two coverage statuses. Keep the six-company selection in the evaluation
-manifest, independent of collection and alert eligibility.
+The [production roster](discovery-engineering.md#company-coverage) has two
+coverage statuses. Collection and alert eligibility are independent of evaluation
+samples. The separate ranking roster and periodic projection job are retired.
+Historical runs remain available for saved references.
 
 ## What changes for dynamic reports
 
@@ -38,7 +38,7 @@ manifest, independent of collection and alert eligibility.
 | --- | --- |
 | [Daily V2 renderer](../src/news_agent/scheduler/reports.py) calls `read_query` directly for completed market changes. The other renderer invokes `research.report`. | Route both new triggers through a versioned [skill](discovery-interfaces.md#skill-catalog) and the restricted MCP adapter. Disable old senders only at cutover. |
 | [Harness MCP adapter](../src/news_agent/harness/mcp.py) supports allowlists. The [main tools](../src/news_agent/agent/tools.py) do not register these discovery skills. | Package the Markdown files in the image, validate their digests and register explicit read-only profiles. A document alone cannot execute a tool. |
-| [Scoring and publication](../src/news_agent/scheduler/jobs.py) run in one periodic job. | Split their controls. Retire publication only after current reads work without the archive. Keep independent capture and alerts. |
+| [Earlier scoring and publication](../src/news_agent/scheduler/jobs.py) used a separate periodic job. | Remove its schedule and stale-projection health gates. Keep historical reads, independent capture and alerts. |
 | [Legacy replies](../src/news_agent/v2/references.py) depend on run and revision IDs. | Preserve historical resolution and test old messages. New comparisons use dated records, with private delivery state outside MCP. |
 | [V2 ranking](../src/news_agent/v2/ranking.py) orders issuers inside each industry. | B ranks eligible cases globally. C can select from that list with checked reasons. Neither requires a saved report. |
 
@@ -50,7 +50,7 @@ turns these gaps into release checks.
 
 | Requirement | Existing implementation worth keeping | Missing result |
 | --- | --- | --- |
-| [P0.1 Coverage](discovery-p0.md#1-coverage-and-source-quality) | [Roster review](../src/news_agent/v2/roster_review.py), [fixed issuer sources](../src/news_agent/v2/pilot_sources.py), [poll health](../src/news_agent/ingestion/polling.py) | One two-exchange roster, rights by use, enrollment history, archive reconciliation and per-stage denominators. Success on an old item cannot close a gap. |
+| [P0.1 Coverage](discovery-p0.md#1-coverage-and-source-quality) | [Roster review](../src/news_agent/v2/roster_review.py), [fixed issuer sources](../src/news_agent/v2/feed_catalog.py), [poll health](../src/news_agent/ingestion/polling.py) | One two-exchange roster, rights by use, enrollment history, archive reconciliation and per-stage denominators. Success on an old item cannot close a gap. |
 | [P0.2 Events](discovery-p0.md#2-business-events) | [Capture](../src/news_agent/v2/capture.py) groups by accession, release ID or exact text. [Hybrid search](../src/news_agent/v2/discovery.py) can retrieve similar observations. | Use [Dedup D](discovery-data-design.md#deduplication) to find cross-publisher matches. Apply structured rules to cited fields, distinguish updates from separate deals and preserve corrections. |
 | [P0.3 Themes](discovery-p0.md#3-theme-discovery) | [Discovery](../src/news_agent/v2/discovery.py) scans 1,000 observations over 48 hours for title pairs. [Review](../src/news_agent/v2/theme_review.py) creates an active version. | Generate cited proposals from related events. Verify independent commitments before a separate Decisions vote. Derive momentum over 7/30/90 days. Preserve suspensions across aliases. |
 | [P0.4 Beneficiaries](discovery-p0.md#4-beneficiaries) | [ThemeCompany and ThemeEvent](../src/news_agent/v2/models.py) link an observation, issuer and theme version. | Prove each link and its uncertainty, require the supplier’s own disclosure, show alternatives and keep the theme if no company qualifies. |
@@ -62,13 +62,13 @@ turns these gaps into release checks.
 | [P1.4 Follow-ups](discovery-p1.md#4-research-follow-ups) | [Report service](../src/news_agent/scheduler/reports.py) uses a confirmed compatible delivery. | Distinguish a deliberate checkpoint, a generated answer and a confirmed delivery. Diff facts and assumptions across compatible periods. |
 | [P1.5 Delivery](discovery-p1.md#5-delivery-and-feedback) | [Replies](../src/news_agent/v2/references.py), [alert feedback](../src/news_agent/v2/feedback.py) and [Telegram reads](../src/news_agent/v2/telegram.py) already bind private actions. | Combine weekly and daily summaries, keep first-approval pings uncapped, reconcile unknown sends and identify the exact research item for rating or correction. |
 | [Seven read-only tools](discovery-mcp.md) | [Server](../src/news_agent/v2/mcp_server.py) and [reader](../src/news_agent/v2/reads.py) support five bounded calls. | Search before a run, traverse exposure, revisit a claim and compare dates. Limit both transport and fallback to authorized fields. |
-| [Trial and release](discovery-pilot.md) | [Replay export](../src/news_agent/v2/replay_export.py), [shadow comparison](../src/news_agent/v2/shadow.py) and [answer evaluation](../src/news_agent/evaluation/runner.py) provide harnesses. | Compare discoveries, omissions, time, cost and prior exposure prospectively. A historical ranking or a fluent answer cannot establish earlier discovery. |
+| [Evaluation and release](discovery-evaluation.md) | [Replay export](../src/news_agent/v2/replay_export.py), [shadow comparison](../src/news_agent/v2/shadow.py) and [answer evaluation](../src/news_agent/evaluation/runner.py) provide harnesses. | Compare discoveries, omissions, time, cost and prior exposure prospectively. A historical ranking or a fluent answer cannot establish earlier discovery. |
 
 ## Failure modes easy to miss in review
 
 1. [UniverseVersion](../src/news_agent/v2/models.py) permits **one active version**.
    [Import](../src/news_agent/v2/universe.py) assumes Nasdaq, fingerprints the input and
-   slices by cap. Activating a second cohort through this path would replace the control.
+   slices by cap. Use the discovery enrollment path for current coverage.
    [Capture](../src/news_agent/v2/capture.py) caches that membership per transaction.
 2. [The issuer job](../src/news_agent/scheduler/jobs.py) asks for **three** items per
    feed. [The fetcher](../src/news_agent/v2/issuer_feeds.py) can stop at that limit
@@ -81,9 +81,8 @@ turns these gaps into release checks.
    “award” and certain withdrawals. Reusing that as the collection filter would
    discard commercial contracts and reversals. A text match marked `direct` in
    generic capture also cannot establish issuer authorship.
-5. [The scheduler](../src/news_agent/scheduler/jobs.py) attempts projections every
-   15 minutes. At that cadence 128 runs cover roughly **32 hours** even though
-   the request can span a year. Projection history alone cannot meet the thesis requirement.
+5. [The scheduler](../src/news_agent/scheduler/jobs.py) no longer creates V2 projections.
+   Keep archived receipts available. Use dated event and theme revisions for thesis history.
 6. [The MCP client](../src/news_agent/v2/client.py) currently wraps failures in
    `RuntimeError`. [The bot](../src/news_agent/v2/telegram.py) can then read locally.
    New reads must distinguish a transport outage from a denial. A broader bot database

@@ -11,10 +11,10 @@ from news_agent.v2.eligibility import (
     approved_source,
     review_eligibility,
 )
+from news_agent.v2.feed_catalog import ISSUER_FEEDS, _fetch, _ReleasePage, issuer_release_url
 from news_agent.v2.health import feed_health
 from news_agent.v2.issuer_feeds import fetch_releases, release_entry
 from news_agent.v2.models import MarketObservation
-from news_agent.v2.pilot_sources import ISSUER_FEEDS, _fetch, _ReleasePage, issuer_release_url
 from news_agent.v2.projection import covered_issuers
 
 NOW = datetime(2026, 12, 24, 7, tzinfo=UTC)

@@ -73,7 +73,7 @@ from news_agent.settings import Settings
 from news_agent.storage.models import Article, Source
 from news_agent.storage.queries import distinct_on
 from news_agent.v2.eligibility import alert_article_eligibility, issuer_pages_current
-from news_agent.v2.pilot_sources import issuer_source_ticker
+from news_agent.v2.feed_catalog import issuer_source_ticker
 
 
 class AssessmentInput(BaseModel):

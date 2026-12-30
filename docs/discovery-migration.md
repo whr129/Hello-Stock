@@ -4,7 +4,8 @@
 
 This checklist starts from `0013_source_poll_health`. Verify the actual head
 before each release. The [offline checks](../tests/evaluation/discovery/README.md)
-can run now. Migrations 0014 through 0018 are present in the codebase.
+can run now. Migration 0021 introduced the inventory coverage check. Migration
+0022 closes the [former ranking roster](#remove-the-separate-evaluation-roster).
 [Verification](../reports/eval/discovery-verification-20261228.md) used
 disposable databases. The discovery runtime remains disabled. Upgrading to
 0018 retains the coverage view grants. An isolated downgrade from 0018
@@ -22,7 +23,7 @@ is needed to begin.
 | Existing asset | Migration treatment |
 | --- | --- |
 | Sources, articles, V2 observations and event revisions | Reference admitted immutable revisions. Never rewrite existing IDs, source ownership, timestamps or stored evidence. Restricted new inputs must pass rights checks before persistence. |
-| Six ranked companies, nine issuer feeds, 100 headline names | Join by stable issuer ID into one roster. Review the nine direct sources for verified status. Start the other 91 as discovery only. Keep the six-company selection as a frozen evaluation manifest. Preserve existing alert eligibility separately. |
+| Nine issuer feeds and 100 headline names | Join by stable issuer ID into one roster. Review each direct source for verified status. Headline membership alone stays discovery only. Retire the separate ranking roster and its periodic scoring and projections. Preserve historical replies and independent alert eligibility. |
 | V2 candidates, approved themes and company links | Import as provenance or comparison fixtures only. Require new independence, issuer and vote checks before discovery publication. Mark manual seeds. Never send a backfill notification. |
 | Projection runs, saved replies and older scores | Keep V2 run keys and the five tools intact. Discovery reads use a separate namespace. Link versions by references where verifiable. Do not synthesize historical scores, receipts or checkpoints. |
 | Existing alerts, daily reports, feedback, chat and memory | Preserve routes and settings. Keep paid research and daily delivery paused where already paused. Only one scheduled summary writer per owner and date. Disjoint research feedback keys. |
@@ -61,9 +62,9 @@ The “off” action is the first response to a bad rollout.
 | R2 · Capture | Add revisions, passages, cited event fields, links and checkpoints. Start with one approved shadow source. | Bounded retry, archive reconciliation and no duplicate polling. | Pause the new collector. Keep checkpoints. |
 | R3 · Derive | Add hybrid indexes and cost ledger. [Switch theme writers](#switch-theme-writers) before live derivation. Replay fixture vectors, proposals and Decisions votes. Build versioned links, committed read boundaries and suspension locks. | Dedup rules, late arrivals, permission changes, withdrawal safety and budget concurrency pass offline. | Stop derivation and paid work. Keep vetoes, history and liabilities. |
 | R4 · Read | Harden authentication and fallback. Add restricted views, the [discovery catalog](discovery-mcp.md), CLI and export. Package [five skills](discovery-interfaces.md#skill-catalog), register read-only profiles and preview B on both triggers. | [A packet](discovery-verification.md#walkthrough-a) from an empty run archive, exact citation parity and denied requests blocked. | Hide the new route, remove added grants and keep V2 serving. |
-| R5 · Private trial | Benchmark Dedup D. Calibrate proposals and approval. Compare ranking C with B on the same pins. Rehearse failure, owner controls and simulated receipts. Freeze the eligible policy before the 20-session optical trial. | [Dedup checks](discovery-verification.md#p0-deduplication-benchmark), [ranking comparison](discovery-verification.md#ranking-b-and-c), coverage audit and gate B. No real sends. | Switch C off first. Stop proposals or publication independently. Retain costs and misses. |
-| R6 · Broaden | Version roster changes. Test unseen industries. Compare P1 passage ranking, dated peers, explanations, private checkpoints and change attribution separately. | Gate C for expansion, independent gate D decisions and new baselines where versions differ. | Disable failed features without backdating the roster. |
-| R7 · Cut over | Move authorized reads first. Rehearse both report triggers, controls, ratings and delivery ledger. Drain old sends before enabling any new schedule. | [Gate E](discovery-verification.md#release-decisions), explicit opt-in per channel, no competing sender and verified rollback. | Pause proactive research, reconcile unknown sends and keep safe reads available. |
+| R5 · Component evaluation | Benchmark Dedup D. Calibrate proposals and approval. Compare ranking C with B on the same pins. Rehearse failure, owner controls and simulated receipts. Freeze each comparison and retain its denominators and missing evidence. | [Dedup checks](discovery-verification.md#p0-deduplication-benchmark), [ranking comparison](discovery-verification.md#ranking-b-and-c), coverage audit and independent usefulness review. No real sends. | Switch C off first. Stop proposals or publication independently. Retain costs and misses. |
+| R6 · Broaden | Version roster changes. Test unseen industries. Compare P1 passage ranking, dated peers, explanations, private checkpoints and change attribution separately. | Reviewed source coverage, independent P1 comparisons and new baselines where versions differ. | Disable failed features without backdating the roster. |
+| R7 · Cut over | Move authorized reads first. Rehearse both report triggers, controls, ratings and delivery ledger. Drain old sends before enabling any new schedule. | [Delivery checks](discovery-verification.md#release-decisions), explicit opt-in per channel, no competing sender and verified rollback. | Pause proactive research, reconcile unknown sends and keep safe reads available. |
 | R8 · Retire | Complete the [snapshot retirement checks](#retire-snapshot-dependencies) after cutover. Preserve historical references. | Zero current consumers of projections and no regression in scoring, history, coverage or alerts. | Keep the compatible reader and writer available until recovery is proven. |
 
 **Proposed controls.** Default all new workers and reads off. Allow
@@ -78,7 +79,7 @@ turns on production money or sends by implication.
 **Hybrid fallback.** Record the matching version and vector availability on
 each run. If vectors fail, keep exact and full-text checks with the same
 structured rules. Preserve unresolved pairs for replay without extra support
-credit. Never silently mix fallback results into a credited hybrid trial.
+credit. Never silently mix fallback results into a credited hybrid comparison.
 No rollback changes earlier event revisions or replays a first notice.
 
 Before release approval, only the isolated evaluation environment can reserve
@@ -122,7 +123,7 @@ records and isolated rehearsal data. Never infer historical receipts.
 
 | Before use | Durable identity and restart rule |
 | --- | --- |
-| R5 · `cohorts`, `prices` | Freeze first approval per trial and stable mechanism, including basket, direction, milestones, policy and benchmark versions. Append prices by instrument, session and source revision. |
+| R5 · `cohorts`, `prices` | Freeze first approval per evaluation cohort and stable mechanism, including basket, direction, milestones, policy and benchmark versions. Append prices by instrument, session and source revision. |
 | R5 · `outcomes`, `adjudications` | Key by cohort, horizon, measure and input revision. Append corrections with evidence and time. Unmatured or missing inputs remain explicit. |
 | R5 rehearsal, R7 live · `outbox`, `receipts`, `review_periods` | Unique first notice per owner and mechanism. One summary per owner, schedule and period. Bind each monthly section once per owner and closed month to its weekly intent. Store policy version and attempt IDs. A changed policy cannot create a second send. |
 
@@ -140,55 +141,54 @@ before any retry. The sending process records the receipt for its own channel.
   including after a missed week or a restart. Keep delivery disabled until
   owner opt-in. Disabling price imports must leave discovery and reports usable.
 
-## Retire the live test roster
+## Remove the separate evaluation roster
 
-- [ ] At R1 export the six benchmark IDs, version and results for evaluation.
-  Keep their production coverage under the same rules as every other issuer.
-  Reconcile all 100 distinct IDs. A missing approval stays discovery only.
-- [ ] At R2 derive the headline matcher from the entire roster and direct
-  collection from authorized sources. Preserve one poll per source. A new
-  verified source never opts itself into the existing urgent alert policy.
-- [ ] At R4 compare verified membership, exact references and coverage against
-  the five legacy tools, commands and reports. Account for expected differences
-  in eligibility and ranking. Keep the V2 projection writer running during shadowing.
-- [ ] Prove that removing the offline test manifest leaves production polling,
-  scoring eligibility, search and delivery unchanged. The optical study also
-  consumes a frozen selection without a production membership flag.
+Migration `0022_retire_focused_roster` records a retirement time and clears
+the active flag on the former V2 subset. The old importer explicitly required
+a focused selection for 1–499 members. Full legacy versions, historical
+membership, evidence, completed runs and saved references stay intact.
+The discovery roster and headline scope use separate tables and have no
+500-company minimum.
+
+After a verified backup and promotion, confirm that the old subset is inactive,
+no new `research_projection` tasks start, and an existing receipt still resolves
+to its original revision. Confirm headline collection and all nine official feeds
+separately. A schema downgrade restores the old active flag only if no replacement
+is active. Keep the writers drained during rollback.
+
+- [ ] Keep one production roster under 150 names. Preserve all existing issuer
+  identities and historical evidence. Membership in an old evaluation sample
+  grants no collection, scoring or alert privilege.
+- [ ] Derive headline matching from the full roster and direct collection from
+  authorized sources. Preserve one poll per source and independent alert rules.
+- [x] Remove the periodic V2 scoring and projection job. Check that collection,
+  correction handling, discovery and urgent alerts continue without it.
+- [x] Remove health failures for an absent test roster or stale research projection.
+  Report current source coverage and evidence readiness instead.
+- [x] Delete the fixed-session scorer and its synthetic schedule fixtures.
+  Retain component regression tests, historical results and continuous evaluation.
 
 ## Retire snapshot dependencies
 
-- [ ] **R0 · Map reads and writes.** Trace [scheduler jobs](../src/news_agent/scheduler/jobs.py),
+The periodic snapshot writer is retired. Existing rows remain readable for
+saved references and evaluation. This cleanup requires no historical data deletion.
+
+- [ ] Trace [scheduler jobs](../src/news_agent/scheduler/jobs.py),
   [daily rendering](../src/news_agent/scheduler/reports.py), [V2 reads](../src/news_agent/v2/reads.py),
-  Telegram commands and [saved references](../src/news_agent/v2/references.py),
-  CLI, exports, replay, health checks, promotion scripts and retention. Classify
-  each as current research, pinned history or offline comparison.
-- [ ] **R4 · Prove independence.** Keep the current five tools at `/mcp` and the
-  seven new tools at `/discovery/mcp`. Give discovery no grants to projection
-  tables. Test empty and populated archives against identical evidence. Compare
-  all seven reads, both report triggers and a historical request with no prior
-  report. Inject a late approval between calls. The pin must exclude it.
-- [ ] **R5 · Split the writer.** The existing `research_projection` job runs
-  `ResearchScoringService.process_once` and `publish_projection` together.
-  Separate their enablement before turning either off. With publication
-  disabled in rehearsal, verify capture, eligible scoring, corrections, alert
-  cadence and cost accounting continue. Respect disabled scoring settings.
-- [ ] **R7 · Switch readers.** Move active commands, exports, bot and scheduler
-  to discovery. Drain in-flight work. Keep one sender and unique delivery keys.
-  Use the last compatible confirmed receipt or start a labelled baseline.
-  Old Telegram message IDs still resolve through `runtime_runs` and their
-  `v2_context` to the original run and revision. Never substitute live data.
-- [ ] **R8 · Stop publication.** Require a full scheduled cycle in shadow
-  with no current projection reads, a historical reply test and a rollback
-  drill. Verify each legacy client has migrated or is explicitly pinned.
-  Disable unpinned V2 latest reads with a clear migration error before
-  stopping the writer. Replace freshness checks with committed evidence lag,
-  source coverage, scoring progress and last confirmed delivery when enabled.
-  Retain `ProjectionRun`, `RunItem` and `ThemeSnapshot` under existing
+  Telegram commands, [saved references](../src/news_agent/v2/references.py),
+  exports, health checks and retention. Mark retained V2 reads as archived data.
+- [ ] Keep the five historical tools at `/mcp` and the seven current tools at
+  `/discovery/mcp`. Discovery has no projection-table grants. Test the same
+  evidence against empty and populated archives. A late approval cannot enter
+  an already pinned request.
+- [ ] Keep daily delivery paused. New scheduled and requested reports use the
+  discovery skills. Preserve unique delivery keys and confirmed receipts.
+  Old Telegram message IDs resolve to their original run and revision.
+- [ ] Retain `ProjectionRun`, `RunItem` and `ThemeSnapshot` under existing
   permissions and retention for old references and replay. No table drops.
-- [ ] **Recover.** For a model failure use B. For a cutover failure pause
-  new sends and reconcile receipts. If returning to V2, restart its writer
-  and verify a fresh complete run before re-enabling current reads or sends.
-  Never serve an old run as current. Keep owner locks and withdrawals in force.
+- [ ] On model failure use B. On a deployment failure use the reviewed rollback
+  procedure and reconcile costs and deliveries. Preserve owner locks, corrections
+  and historical timestamps. Never present an archived run as current research.
 
 ## Restartable history transfer
 
@@ -258,8 +258,7 @@ revalidating permissions, policy and owner state.
    discovery disabled, then one release stage at a time.
 5. **Prove.** Check the next complete issuer and fast poll, pending corrections,
    unresolved payments and receipts, legacy replies on permitted fixtures, owner
-   authentication, source-level failures and committed evidence lag. Check the
-   projection watermark only while V2 still publishes. A successful
+   authentication, source-level failures and committed evidence lag. A successful
    process restart or a partial poll does not satisfy a coverage check.
 6. **Recover.** Before schema change, resume the prior release only after checking
    the drain state. After migration, turn off new paths first. The controller permits
@@ -271,7 +270,7 @@ revalidating permissions, policy and owner state.
 ## Monitoring and stop conditions
 
 These are proposed engineering thresholds to validate at R0 and freeze before
-the trial. They do not lower the product evidence gates.
+each measured comparison. They do not lower the product evidence gates.
 
 | Signal | Initial check and response |
 | --- | --- |
