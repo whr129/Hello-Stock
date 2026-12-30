@@ -41,7 +41,9 @@ flowchart TD
     Digest -.-> Chat
     Price[Historical prices] --> Replay[Offline evaluation]
     Runs --> Replay
-    Leads[GDELT · 100 companies] --> Discovery[(Source discovery only)]
+    Leads[GDELT · 100 companies] --> Discovery[(Observed links)]
+    Discovery --> Filter[Screen and deduplicate leads locally]
+    Filter -->|Owner request · unverified section| Chat
 ```
 
 | Component | Job | Boundary |

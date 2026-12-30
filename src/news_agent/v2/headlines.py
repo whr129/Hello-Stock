@@ -40,6 +40,11 @@ class Scope(BaseModel):
     model_config = ConfigDict(extra="forbid")
     members: list[Member] = Field(min_length=1, max_length=149)
 
+    def manifest(self) -> dict:
+        members = sorted((m.model_dump() for m in self.members), key=lambda m: m["issuer_id"])
+        digest = hashlib.sha256(json.dumps(members, sort_keys=True).encode()).hexdigest()
+        return {"members": members, "scope_id": digest}
+
     @model_validator(mode="after")
     def identities(self):
         issuers, symbols, names = set(), set(), {}
@@ -71,9 +76,7 @@ def valid_source(source: Source) -> bool:
 
 
 async def configure_scope(session, raw: dict) -> dict:
-    scope = Scope.model_validate(raw)
-    members = sorted((m.model_dump() for m in scope.members), key=lambda m: m["issuer_id"])
-    digest = hashlib.sha256(json.dumps(members, sort_keys=True).encode()).hexdigest()
+    manifest = Scope.model_validate(raw).manifest()
     await _lock(session, IDENTITY)
     source = await session.scalar(select(Source).where(Source.url == GAL))
     if source is None:
@@ -94,9 +97,9 @@ async def configure_scope(session, raw: dict) -> dict:
     if cursor is None:
         cursor = SourceCursor(source_identity=IDENTITY, cursor={})
         session.add(cursor)
-    cursor.cursor = {**cursor.cursor, "members": members, "scope_id": digest}
+    cursor.cursor = {**cursor.cursor, **manifest}
     await session.flush()
-    return {"configured_members": len(members), "scope_id": digest}
+    return {"configured_members": len(manifest["members"]), "scope_id": manifest["scope_id"]}
 
 
 def fetch_headlines():
@@ -150,9 +153,14 @@ async def collect_headlines(factory, *, now: datetime | None = None) -> dict:
             source.last_error = code
             minimum = {"http_401": 1440, "http_403": 1440, "http_429": 60}.get(code, 15)
             record_poll(
-                source, "discovery", observed, duration_ms=int((perf_counter() - started) * 1000),
-                error=code, retry_at=max(
-                    observed + timedelta(minutes=minimum), retry_after(exc, observed) or observed,
+                source,
+                "discovery",
+                observed,
+                duration_ms=int((perf_counter() - started) * 1000),
+                error=code,
+                retry_at=max(
+                    observed + timedelta(minutes=minimum),
+                    retry_after(exc, observed) or observed,
                 ),
             )
             state["next_poll_at"] = source.poll_health["retry_at"]

@@ -68,6 +68,18 @@ possible tickers, roster fingerprint and observation and feed times. Feed time
 cannot establish publication. Unchanged repeats are skipped. Changed matches
 create revisions. No article fetch, embedding, event, model call or alert follows.
 
+**Owner reads.** [The pool reader](../src/news_agent/bot/pool_evidence.py) checks
+the enabled collector, current scope and latest revision on every request.
+It samples the newest 40 matches per UTC hour after applying the requested
+window and ticker. [Local screening](../src/news_agent/v2/pool.py) keeps
+business cues, suppresses obvious consumer and investment commentary, and
+orders leads with B's event comparator. A figure or correction earns priority
+2, other business cues 1. Tentative language subtracts 1. More recent
+observations win ties before stable IDs. Prefer different ticker hints and
+remove repeated URLs and normalized titles. These temporary priorities never
+populate the verified event, theme or issuer tables. A ticker hint can be wrong.
+See [Telegram limits and exact replies](telegram-upgrade.md#five-minute-check).
+
 **Target.** Screen both coverage groups locally. Include NYSE aliases and
 product or industry terms so a lead can lack a ticker. Keep bare headlines
 private. An unclear identity never creates a company link.

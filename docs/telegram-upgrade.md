@@ -12,6 +12,7 @@ their own configuration.
 | `/status` | Image digest prefix, news poll time, source health, fresh issuer feeds, configured ranking skills, discovery spending and pending notices. |
 | `/sourcehealth` | Source diagnostics. An unpolled feed says “not yet checked”. An empty successful poll can be healthy. |
 | `/discovery` | Latest sweep, observations, exact copies, verified rewrites and new private leads. A successful sweep can find none. |
+| `/leads` or `/leads NVDA` | Up to ten business leads observed in the past seven days. Each shows a possible ticker match, host, observation time and direct link. |
 | `/evidence_today` or `Show today's market headlines` | Up to three unverified market headlines since local midnight, grouped by distinct company or topic matches. Open exact articles by replying to the list. |
 | `/evidence NVDA` | Up to three unverified public headlines from the last seven days, with dates, attribution and direct links. A copy on Nasdaq can carry another publisher's byline. |
 | Reply to that result with `evidence 1` | Reopen exactly the first article. An inaccessible or revised article produces a gap. |
@@ -32,7 +33,15 @@ separate **Public press · unverified headlines** view. It uses opted-in sources
 prefers different publishers and labels unattributed Nasdaq copies. A headline
 match supplies a link to investigate. It carries no score or independent vote.
 Theme requests, historical cutoffs, corrections, denials, service failures and
-missing receipts cannot trigger this view. Use `/discovery` for private leads.
+missing receipts cannot trigger this view.
+
+In that same empty-roster view, a separate **Discovery pool** section can
+follow the dated press. Daily and company requests add up to two leads,
+weekly requests up to five. The bot uses observation time because the pool
+lacks publication dates. It keeps dated press first and skips duplicate
+links and titles. Reply to the message with `evidence 2` to reopen item 2 on
+that page. A superseded link or changed collection scope blocks the lookup.
+Use `/leads` to browse the pool independently. No paid call or alert follows.
 
 Company reports show each revision once. A withdrawal and its superseded
 order remain separate, numbered items. Reply to a suspension with `evidence 1`

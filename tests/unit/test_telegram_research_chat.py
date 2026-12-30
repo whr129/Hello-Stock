@@ -55,6 +55,7 @@ def bot(monkeypatch):
 
     monkeypatch.setattr(chat, "read_discovery", AsyncMock(side_effect=lookup))
     monkeypatch.setattr(chat, "remember_report", AsyncMock())
+    monkeypatch.setattr(chat, "pool_evidence", AsyncMock(return_value=[]))
     return data, send
 
 
@@ -93,6 +94,7 @@ async def test_five_skills_share_pins_and_save_only_after_send(bot, monkeypatch)
         assert [call.args[1] for call in calls] == tools
         assert "read_pin" not in calls[0].args[2] and calls[1].args[2]["read_pin"] == PIN
         assert chat.remember_report.await_args.args[1:3] == (7, 31)
+    chat.pool_evidence.assert_not_called()
     req = chat.remember_report.await_args.args[3].model_copy(
         update={"skill": "research-followup", "references": ("order-0@1.qty",), "subject": None}
     )
@@ -332,6 +334,7 @@ async def test_no_public_substitution_for_other_gaps_or_past_dates(bot, monkeypa
         chat.read_discovery.return_value = {"status": "partial", "gaps": ["no_roster"], **extra}
         await send("/research")
     public.assert_not_called()
+    chat.pool_evidence.assert_not_called()
     data["chat_graph"].ainvoke.assert_not_called()
 
 
@@ -404,7 +407,8 @@ async def test_weekly_theme_question_uses_existing_skill(bot):
     for prompt in ("What are the strongest themes this week?", "Show me top themes this week"):
         assert "Weekly review" in await send(prompt)
         assert [c.args[1] for c in chat.read_discovery.await_args_list[-2:]] == [
-            "get_changes", "rank_research"
+            "get_changes",
+            "rank_research",
         ]
     data["chat_graph"].ainvoke.assert_not_called()
 
@@ -418,3 +422,134 @@ async def test_trade_request_preserves_company_with_safe_research_alternative(bo
         assert f"/company {ticker}" in answer and "dated evidence" in answer
     chat.read_discovery.assert_not_called()
     data["chat_graph"].ainvoke.assert_not_called()
+
+
+def pool_row(n):
+    return dict(
+        card(n),
+        id=str(n),
+        title=f"Pool lead {n}",
+        pool=True,
+        refs=[f"news:{n}"],
+        publisher="lead.invalid",
+        source=f"lead.invalid · observed 2026-12-29 12:00 UTC\nhttps://lead.invalid/{n}",
+    )
+
+
+async def test_leads_owner_only_and_discovery_link(bot, monkeypatch):
+    _, send = bot
+    chat.pool_evidence.return_value = [pool_row(21)]
+    monkeypatch.setattr(chat, "research_status", AsyncMock(return_value="Discovery status"))
+    assert not await send("/leads", user=8)
+    assert not await send("/leads", kind="group")
+    chat.pool_evidence.assert_not_called()
+    assert "/leads [ticker]" in await send("/discovery")
+    answer = await send("/leads nvda")
+    assert answer.count("Discovery pool · unverified leads") == 1
+    assert "1. Pool lead 21" in answer
+    assert "Observed last seven days" in answer
+    assert "Observed time, not publication time" in answer
+    assert "No independent confirmation" in answer
+    assert "https://lead.invalid/21" in answer
+    assert chat.pool_evidence.await_args.kwargs["query"] == "NVDA"
+    assert "Use /leads" in await send("/leads NVDA AMD")
+
+
+@pytest.mark.parametrize("prompt,limit", [("What changed today?", 2), ("/weekly", 5), ("NVDA", 2)])
+async def test_pool_appended_without_displacing_press(bot, monkeypatch, prompt, limit):
+    _, send = bot
+    public = AsyncMock(return_value=[dict(card(1), id="1", refs=["news:1"])])
+    monkeypatch.setattr(chat, "public_evidence", public)
+    chat.pool_evidence.return_value = [pool_row(n) for n in range(21, 27)]
+    chat.read_discovery.side_effect = None
+    chat.read_discovery.return_value = {"status": "partial", "gaps": ["no_roster"]}
+    answer = await send(prompt)
+    assert "1. Order 1" in answer
+    assert answer.count("Discovery pool · unverified leads") == 1
+    assert "2. Pool lead 21" in answer
+    assert answer.index("Order 1") < answer.index("Pool lead 21")
+    assert "No ranking was produced" in answer
+    req, report = chat.remember_report.await_args.args[3:]
+    assert req.skill == "public-news" and len(report.items) == limit + 1
+    assert report.items[0]["id"] == "1"
+    assert chat.pool_evidence.await_args.kwargs["query"] == ("NVDA" if prompt == "NVDA" else "")
+    assert "energy supply" not in answer and "reflection" not in answer
+
+
+async def test_pool_failure_keeps_existing_press(bot, monkeypatch):
+    _, send = bot
+    monkeypatch.setattr(chat, "public_evidence", AsyncMock(return_value=[card(1)]))
+    chat.pool_evidence.side_effect = TimeoutError()
+    chat.read_discovery.side_effect = None
+    chat.read_discovery.return_value = {"status": "partial", "gaps": ["no_roster"]}
+    assert "Order 1" in await send("What changed today?")
+    assert "temporarily unavailable" in await send("/leads")
+
+
+async def test_pool_receipts_reopen_exact_row_without_reader_substitution(bot, monkeypatch):
+    data, send = bot
+    public = AsyncMock(return_value=[])
+    monkeypatch.setattr(chat, "public_evidence", public)
+    chat.pool_evidence.return_value = [pool_row(21)]
+    await send("/leads")
+    req, report = chat.remember_report.await_args.args[3:]
+    # Exercise actual receipt persistence and resolution, including its provenance flag.
+    from news_agent.bot.research_replies import remember_report
+
+    session = AsyncMock()
+    session.add = MagicMock()
+    session.scalar.return_value = None
+    data["session_factory"].begin.return_value.__aenter__ = AsyncMock(return_value=session)
+    await remember_report(data["session_factory"], 7, 31, req, report)
+    saved = session.add.call_args.args[0]
+    assert saved.run_metadata["items"] == [{"id": "21", "refs": ["news:21"], "pool": True}]
+    session.scalar.return_value = saved
+    data["session_factory"].return_value.__aenter__ = AsyncMock(return_value=session)
+    reply = SimpleNamespace(message_id=31)
+    assert "Pool lead 21" in await send("evidence 1", reply=reply)
+    assert chat.pool_evidence.await_args.kwargs["observation_id"] == 21
+    public.assert_not_called()
+    # Disabled, removed or reclassified pool records cannot become another press item.
+    chat.pool_evidence.return_value = []
+    assert "No replacement" in await send("evidence 1", reply=reply)
+    public.assert_not_called()
+    # Legacy public receipts retain their reader even if that exact public row vanishes.
+    saved.run_metadata["items"] = [{"id": "22", "refs": ["news:22"]}]
+    chat.pool_evidence.reset_mock()
+    assert "No replacement" in await send("evidence 1", reply=reply)
+    assert public.await_args.kwargs["observation_id"] == 22
+    chat.pool_evidence.assert_not_called()
+
+
+async def test_combined_pool_suppresses_duplicates_and_keeps_receipt_numbers(bot, monkeypatch):
+    data, send = bot
+    public = [dict(card(1), id="1", refs=["news:1"], source="Press\nhttps://lead.invalid/21")]
+    monkeypatch.setattr(chat, "public_evidence", AsyncMock(return_value=public))
+    chat.pool_evidence.return_value = [
+        pool_row(21),
+        dict(pool_row(22), title="  ORDER   1 "),
+        pool_row(23),
+    ]
+    chat.read_discovery.side_effect = None
+    chat.read_discovery.return_value = {"status": "partial", "gaps": ["no_roster"]}
+    answer = await send("What changed today?")
+    assert "Pool lead 21" not in answer and "ORDER" not in answer
+    assert "2. Pool lead 23" in answer
+    req, report = chat.remember_report.await_args.args[3:]
+    assert [row["id"] for row in report.items] == ["1", "23"]
+    session = AsyncMock()
+    session.scalar.return_value = SimpleNamespace(
+        run_metadata=dict(
+            version=1,
+            public_news=True,
+            items=report.items,
+            start=req.start,
+            end=req.end,
+            as_of=req.end,
+        )
+    )
+    data["session_factory"].return_value.__aenter__ = AsyncMock(return_value=session)
+    chat.pool_evidence.return_value = [pool_row(23)]
+    answer = await send("evidence 2", reply=SimpleNamespace(message_id=31))
+    assert "Pool lead 23" in answer
+    assert chat.pool_evidence.await_args.kwargs["observation_id"] == 23

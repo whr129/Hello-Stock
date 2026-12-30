@@ -30,8 +30,8 @@ still uses completed research runs.
 ## V2 deployment
 
 The six-company pilot tests ranking. All **nine official issuer feeds** can
-qualify for alerts independently. The 100-company discovery pool stores leads
-for future source review. [See coverage and tradeoffs](reports/hello-stock-architecture.html#evaluation).
+qualify for alerts independently. The 100-company discovery pool supplies
+unverified links on request. [See the real-data B/C comparison](reports/eval/discovery-pool-20261230.md).
 
 Keep daily delivery and paid research disabled until the roster and pilot pass
 review. The alert pipeline is independent. A completed snapshot requires an
@@ -98,7 +98,7 @@ This command can check links over the network and save their status.
 
 | Area | Commands |
 | --- | --- |
-| [Owner research skills](docs/telegram-upgrade.md) | `/status`, `/discovery`, `/evidence <topic>`, `/research`, `/weekly`, `/company <ticker>`, `/themes`, `/theme <name>` |
+| [Owner research skills](docs/telegram-upgrade.md) | `/status`, `/discovery`, `/leads [ticker]`, `/evidence <topic>`, `/research`, `/weekly`, `/company <ticker>`, `/themes`, `/theme <name>` |
 | V2 research | `/changes`, `/timeline <ticker>` |
 | Compatibility and source health | `/candidates`, `/signals <ticker>`, `/researchstatus`, `/sourcehealth` |
 | Sources | `/sources`, `/addsource <provider> <target>`, `/sourceconfig <id> <key> <value>`, `/sourcefields <id> <field> <value>`, `/sourcetest <id>`, `/sourcepack [category]`, `/removesource <id>` |

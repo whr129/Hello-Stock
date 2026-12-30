@@ -2,6 +2,7 @@
 
 import re
 from datetime import UTC, datetime
+from typing import NamedTuple
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -20,6 +21,10 @@ GENERAL_REPLY = re.compile(
     r"tell me more|more details)(?: (?:for (?:this|that|it)|please))?",
     re.I,
 )
+
+
+class PoolReference(NamedTuple):
+    observation_id: int
 
 
 def _receipt(owner: int, message_id: int):
@@ -53,7 +58,10 @@ async def remember_report(
             or any(not isinstance(ref, str) or not ref or len(ref) > 512 for ref in refs)
         ):
             raise ValueError("Invalid report references")
-        items.append({"id": row["id"], "refs": list(dict.fromkeys(refs))})
+        item = {"id": row["id"], "refs": list(dict.fromkeys(refs))}
+        if row.get("pool") is True:
+            item["pool"] = True
+        items.append(item)
     metadata = {
         "version": 1,
         "public_news": request.skill == "public-news",
@@ -91,7 +99,7 @@ async def resolve_reply(
     message_id: int,
     text: str,
     now: datetime,
-) -> ReportRequest | int | str | None:
+) -> ReportRequest | PoolReference | int | str | None:
     """Return a pinned exact lookup. MCP rechecks current rights and withdrawal warnings."""
     if owner <= 0 or message_id <= 0:
         return None
@@ -139,6 +147,8 @@ async def resolve_reply(
             key = items[index]["id"]
             if not re.fullmatch(r"[1-9]\d{0,9}", key) or refs != ["news:" + key]:
                 raise ValueError("Invalid news reference")
+            if items[index].get("pool") is True:
+                return PoolReference(int(key))
             return int(key)
         return ReportRequest(**{**request.model_dump(), "references": tuple(refs)})
     except (KeyError, TypeError, ValueError, OverflowError):

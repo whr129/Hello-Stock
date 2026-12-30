@@ -181,8 +181,9 @@ python -m news_agent.v2.health
 The scheduler samples one public GDELT feed about every 15 minutes. No company
 list leaves the host. Save at most 250 unique matching URLs per poll, with
 title, candidate tickers, observation time and a scope fingerprint. Ignore
-repeated windows and feeds over 30 minutes old. No article fetches, embeddings,
-events, paid decisions or Telegram sends originate from these leads.
+repeated windows and feeds over 30 minutes old. Collection triggers no article
+fetches, embeddings, events, paid decisions or notifications. The owner can
+[request unverified links](telegram-upgrade.md#five-minute-check) in Telegram.
 
 **Future source improvement.** Review frequent leads outside direct coverage
 to find missing issuer feeds. Check provenance, publication times and duplication
