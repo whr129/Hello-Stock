@@ -199,5 +199,8 @@ async def test_capture_skips_projection_and_requires_explicit_discovery_enrollme
     tasks = {call.args[0]: call.args[1:3] for call in periodic.await_args_list}
     assert {key: interval for key, (_, interval) in tasks.items()} == {
         "headline_discovery": 905,
-        **({"issuer_releases": 900, "discovery_capture": 300} if enrolled else {}),
+        **(
+            {"issuer_releases": 900, "issuer_collection": 900, "discovery_capture": 300}
+            if enrolled else {}
+        ),
     }

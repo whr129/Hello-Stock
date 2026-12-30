@@ -269,7 +269,7 @@ if [[ "$action" == promote ]]; then
     WHERE old.trigger = 'scheduler' AND old.status = 'running'
       AND old.started_at < now() - interval '24 hours' AND old.completed_at IS NULL
       AND old.workflow IN ('market_alert_assess', 'market_alert_deliver', 'market_alert_collect',
-                           'issuer_releases', 'research_projection', 'headline_discovery',
+                           'issuer_releases', 'issuer_collection', 'research_projection', 'headline_discovery',
                            'theme_discovery', 'discovery_capture')
       AND old.telegram_user_id IS NULL AND old.chat_id IS NULL
       AND old.metadata = '{}'::jsonb AND old.summary IS NULL

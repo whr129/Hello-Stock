@@ -30,7 +30,7 @@ is needed to begin.
 | Existing asset | Migration treatment |
 | --- | --- |
 | Sources, articles, V2 observations and event revisions | Reference admitted immutable revisions. Never rewrite existing IDs, source ownership, timestamps or stored evidence. Restricted new inputs must pass rights checks before persistence. |
-| Nine issuer feeds and 100 headline names | Join by stable issuer ID into one roster. Review each direct source for verified status. Headline membership alone stays discovery only. Retire the separate ranking roster and its periodic scoring and projections. Preserve historical replies and independent alert eligibility. |
+| 20 issuer feeds and 100 headline names | Join by stable issuer ID into one roster. Review each direct source for verified status. Headline membership alone stays discovery only. Retire the separate ranking roster and its periodic scoring and projections. Preserve historical replies and independent alert eligibility. |
 | V2 candidates, approved themes and company links | Import as provenance or comparison fixtures only. Require new independence, issuer and vote checks before discovery publication. Mark manual seeds. Never send a backfill notification. |
 | Projection runs, saved replies and older scores | Keep V2 run keys and the five tools intact. Discovery reads use a separate namespace. Link versions by references where verifiable. Do not synthesize historical scores, receipts or checkpoints. |
 | Existing alerts, daily reports, feedback, chat and memory | Preserve routes and settings. Keep paid research and daily delivery paused where already paused. Only one scheduled summary writer per owner and date. Disjoint research feedback keys. |
@@ -159,7 +159,7 @@ The discovery roster and headline scope use separate tables and have no
 
 After a verified backup and promotion, confirm that the old subset is inactive,
 no new `research_projection` tasks start, and an existing receipt still resolves
-to its original revision. Confirm headline collection and all nine official feeds
+to its original revision. Confirm headline collection and all 20 official feeds
 separately. A schema downgrade restores the old active flag only if no replacement
 is active. Keep the writers drained during rollback.
 

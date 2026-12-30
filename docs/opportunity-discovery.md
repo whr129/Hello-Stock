@@ -129,8 +129,8 @@ and companies were known. The historical selection differed from the earlier
 ranking sample. Historical search was promising. We still lack proof of earlier automatic
 discovery, lower total cost or superior returns.
 
-The [current V2 setup](v2-data.md#coverage-policy) screens 100 names, collects
-nine direct feeds and ranks six issuers. One [24-hour audit](../reports/eval/data-infrastructure-20261225.md#what-the-live-pipeline-delivered)
+The [V2 collection catalog](v2-data.md#coverage-policy) screens 100 names
+and covers 20 direct feeds. An earlier [24-hour audit](../reports/eval/data-infrastructure-20261225.md#what-the-live-pipeline-delivered)
 recorded 2,819 discovery leads and just one original issuer release. An investor
 needs to know which claims we can verify before a ranking is useful.
 
@@ -140,8 +140,8 @@ Use one dated company list. Each issuer has exactly one coverage status.
 
 | Status | Starting split from the V2 list | What the product does |
 | --- | ---: | --- |
-| Verified coverage | 9 with direct feeds, subject to source review | Collect original disclosures, extract events and assess eligible changes. |
-| Discovery only | 91 remaining names | Screen headlines and flag missing sources. Keep bare leads private. |
+| Verified coverage | Up to 20 after source review | Collect original disclosures, extract events and assess eligible changes. |
+| Discovery only | 80 without direct feeds plus any awaiting review | Screen headlines and flag missing sources. Keep bare leads private. |
 
 Screen headlines across both groups. Evaluation samples do not determine
 production coverage. [Headline handling](discovery-data-design.md#headline-handling)

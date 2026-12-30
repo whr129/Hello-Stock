@@ -1,4 +1,4 @@
-"""Collect nine dated company RSS feeds into evidence and the shared alert article store."""
+"""Collect dated company releases. Only the alert allowlist enters the alert article store."""
 
 import argparse
 import asyncio
@@ -24,14 +24,17 @@ from news_agent.storage.repositories import ArticleRepository
 from news_agent.v2.capture import _lock, capture_item, mark_captured, source_identity
 from news_agent.v2.eligibility import review_eligibility
 from news_agent.v2.feed_catalog import (
+    ALERT_ISSUERS,
     ISSUER_FEEDS,
     ISSUER_FRESHNESS,
-    PRESS_ROOMS,
+    PAGE_FEEDS,
     _fetch,
     _NoRedirect,
     _ReleasePage,
     issuer_release_url,
     issuer_source_ticker,
+    release_link,
+    release_text,
     tesla_non_release,
 )
 from news_agent.v2.models import MarketObservation
@@ -67,8 +70,8 @@ def clean_text(value: str) -> str:
 
 def release_entry(ticker: str, entry: dict, now: datetime) -> dict | None:
     """Reject unknown publication dates and any link outside the issuer's release paths."""
-    link = entry.get("link", "")
-    if not isinstance(link, str) or not issuer_release_url(ticker, link):
+    link = release_link(ticker, entry)
+    if not issuer_release_url(ticker, link):
         return None
     title = clean_text(str(entry.get("title", "")))[:512]
     if not title:
@@ -85,7 +88,7 @@ def release_entry(ticker: str, entry: dict, now: datetime) -> dict | None:
         return None
     if published > now:
         return None
-    body = clean_text(str(entry.get("summary", "")))
+    body = clean_text(release_text(ticker, entry))
     if body == title:
         body = ""
     return {"url": link, "title": title, "text": body, "published_at": published}
@@ -144,7 +147,7 @@ def fetch_releases(
     blocked = False
     last_page_url = last_unseen_url = None
     for item in candidates:
-        if len(item["text"]) < 30 and ticker in PRESS_ROOMS:
+        if len(item["text"]) < 30 and ticker in PAGE_FEEDS:
             # A changed title, date or teaser invalidates a previous check of the same URL.
             key = hashlib.sha256(json.dumps(item, default=str, sort_keys=True).encode()).hexdigest()
             if sampled_pages >= limit or blocked:
@@ -256,7 +259,7 @@ async def _capture_release(
         session, source, **item, observed_at=observed,
         archive_before=observed - ISSUER_FRESHNESS, metadata=metadata,
     )
-    if observation is None or observation.article_id is not None:
+    if ticker not in ALERT_ISSUERS or observation is None or observation.article_id is not None:
         return
 
     if not review_eligibility(

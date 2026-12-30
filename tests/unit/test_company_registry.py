@@ -6,7 +6,7 @@ from news_agent.v2.feed_catalog import ISSUER_FEEDS
 from news_agent.v2.registry import DEFAULT_REGISTRY, Company, Registry
 
 
-def test_starter_registry_preserves_headline_references_and_resolves_all_nine_feeds():
+def test_starter_registry_preserves_headline_references_and_resolves_every_official_feed():
     registry = Registry.model_validate_json(DEFAULT_REGISTRY.read_bytes())
     assert len(registry.members) == 100
     assert registry.manifest()["scope_id"] == (
@@ -19,7 +19,8 @@ def test_starter_registry_preserves_headline_references_and_resolves_all_nine_fe
     assert registry.find("Nvidia") == registry.find("$nvda")
     assert "HBM" in registry.find("mu").keywords
     assert registry.find("HBM") is None
-    assert registry.find("MU").official_feed is None
+    assert registry.find("MSFT").official_feed == ISSUER_FEEDS["MSFT"][0]
+    assert registry.find("AAPL").official_feed is None
 
 
 def test_reassigned_tickers_and_conflicting_names_never_identify_an_official_source():

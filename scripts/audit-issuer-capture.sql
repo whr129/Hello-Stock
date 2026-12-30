@@ -15,8 +15,19 @@ WITH roster(ticker, issuer, feed) AS (
         ('MCHP','sec-cik-0000827054','https://ir.microchip.com/news-events/press-releases/rss'),
         ('MRVL','sec-cik-0001835632','https://investor.marvell.com/news-events/press-releases/rss'),
         ('TER','sec-cik-0000097210','https://investors.teradyne.com/news-events/press-releases/rss'),
+        ('EQIX','sec-cik-0001101239','https://investor.equinix.com/news-events/press-releases/rss'),
+        ('IDXX','sec-cik-0000874716','https://ir.idexx.com/news-events/press-releases/rss'),
+        ('ODFL','sec-cik-0000878927','https://ir.odfl.com/news-events/press-releases/rss'),
+        ('PAYX','sec-cik-0000723531','https://investor.paychex.com/news-events/press-releases/rss'),
         ('NVDA','sec-cik-0001045810','https://nvidianews.nvidia.com/cats/press_release.xml'),
-        ('TSLA','sec-cik-0001318605','https://ir.tesla.com/rss.xml')
+        ('TSLA','sec-cik-0001318605','https://ir.tesla.com/rss.xml'),
+        ('AXON','sec-cik-0001069183','https://investor.axon.com/press-releases?pagetemplate=rss'),
+        ('CSCO','sec-cik-0000858877','https://newsroom.cisco.com/c/services/i/servlets/newsroom/rssfeed.json?feed=press-releases'),
+        ('CSX','sec-cik-0000277948','https://csx.com/media/press-releases.rss'),
+        ('INSM','sec-cik-0001104506','https://investor.insmed.com/releases?pagetemplate=rss'),
+        ('MSFT','sec-cik-0000789019','https://news.microsoft.com/source/tag/press-releases/feed/'),
+        ('SNPS','sec-cik-0000883241','https://news.synopsys.com/home?pagetemplate=rss'),
+        ('WDAY','sec-cik-0001327811','https://newsroom.workday.com/press-releases?pagetemplate=rss')
 ), scoped AS (
     SELECT r.ticker, s.id AS source_id, s.last_success_at, s.created_at AS enrolled_at,
            o.id AS obs_id, o.revision,
@@ -32,6 +43,13 @@ WITH roster(ticker, issuer, feed) AS (
              AND substr(o.url, length('https://' || o.origin) + 1) COLLATE "C" ~ CASE r.ticker
                    WHEN 'NVDA' THEN '^/news/[a-zA-Z0-9-]+/?$'
                    WHEN 'TSLA' THEN '^/press-release/[a-zA-Z0-9-]+/?$'
+                   WHEN 'MSFT' THEN '^/source/20[0-9]{2}/[0-9]{2}/[0-9]{2}/[a-z0-9-]+/$'
+                   WHEN 'CSCO' THEN '^/c/r/newsroom/en/us/a/y20[0-9]{2}/m(0[1-9]|1[0-2])/[a-z0-9-]+[.]html$'
+                   WHEN 'CSX' THEN '^/media/press-releases/[a-z0-9-]+$'
+                   WHEN 'AXON' THEN '^/20[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-zA-Z0-9,-]+$'
+                   WHEN 'INSM' THEN '^/20[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-zA-Z0-9,-]+$'
+                   WHEN 'SNPS' THEN '^/20[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-zA-Z0-9,-]+$'
+                   WHEN 'WDAY' THEN '^/20[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-zA-Z0-9,-]+$'
                    ELSE '^/news-events/press-releases/detail/[0-9]+/[a-zA-Z0-9-]+/?$'
                  END
              AND o.provider_key = o.url

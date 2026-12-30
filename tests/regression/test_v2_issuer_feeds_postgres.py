@@ -488,3 +488,38 @@ async def test_page_budget_progress_does_not_back_off_or_claim_unchecked_pages(
         assert result[ticker]["pending_pages"] == 7
         assert not covered_issuers([source], [owner], at, now)
         await session.rollback()
+
+
+async def test_collection_only_keeps_owner_evidence_out_of_alerts(sessions, monkeypatch):  # noqa: F811
+    from news_agent.storage.models import Article
+    from news_agent.v2.eligibility import alert_article_eligibility
+
+    now = datetime.now(UTC)
+    owner = SimpleNamespace(ticker="MSFT", aliases=[], issuer_id=ISSUER_FEEDS["MSFT"][2])
+    url = f"https://news.microsoft.com/source/2026/12/01/{uuid4().hex}/"
+    item = {
+        "url": url, "title": "Microsoft announces earnings alongside $NVDA",
+        "text": "Revenue increased by ten percent this quarter.", "published_at": now,
+    }
+    monkeypatch.setattr(
+        issuer_feeds, "fetch_releases",
+        lambda *args, **kw: {"items": [item], "sampled_pages": 1, "page_errors": 0},
+    )
+
+    async def members(session, cutoff):
+        return [owner]
+
+    monkeypatch.setattr("news_agent.v2.registry.capture_members", members)
+    async with sessions() as session:
+        for _ in range(2):
+            await issuer_feeds.collect_issuer_feeds(session, tickers=["MSFT"], now=now)
+        row = (await session.scalars(
+            select(MarketObservation).where(MarketObservation.url == url)
+        )).one()
+        assert row.article_id is None
+        assert (await session.scalars(
+            select(EventIssuer.issuer_id).where(EventIssuer.observation_id == row.id)
+        )).one() == owner.issuer_id
+        assert await session.scalar(select(Article.id).where(Article.url == url)) is None
+        source = await issuer_feeds.issuer_source(session, "MSFT")
+        assert alert_article_eligibility(source, row, now).reason == "outside_alert_coverage"

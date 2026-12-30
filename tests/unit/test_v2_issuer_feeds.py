@@ -85,7 +85,7 @@ def test_release_rejects_unknown_dates_and_untrusted_links(change):
 
 
 def test_fixed_feed_set_and_bounded_text():
-    assert len(ISSUER_FEEDS) == 9 and "AAPL" not in ISSUER_FEEDS
+    assert 20 <= len(ISSUER_FEEDS) <= 30 and "AAPL" not in ISSUER_FEEDS
     assert issuer_release_url("TSLA", "https://ir.tesla.com/press-release/results-quarter")
     assert not issuer_release_url("TSLA", "https://ir.tesla.com/events")
     result = release_entry(
@@ -219,7 +219,7 @@ def test_issuer_review_requires_exact_direct_owner_and_active_membership():
     assert approved_source(forged) is None
 
 
-@pytest.mark.parametrize("ticker", sorted(ISSUER_FEEDS))
+@pytest.mark.parametrize("ticker", "AMD INTC INTU KLAC MCHP MRVL NVDA TER TSLA".split())
 def test_alert_issuer_coverage_uses_verified_owner_without_evaluation_roster(ticker):
     from news_agent.alerts.service import MarketAlertService
     from news_agent.settings import Settings
@@ -384,3 +384,46 @@ def test_deferred_page_needs_recheck_after_edit_or_failed_fetch(monkeypatch):
     monkeypatch.setattr(issuer_feeds, "_fetch", fail_page)
     failed = fetch_releases("AMD", limit=1, now=NOW, known_urls=known, page_checks=checks)
     assert failed["page_errors"] == 1 and not failed["page_checks"]
+
+
+def test_cisco_normalizes_only_its_own_tracking_label_and_strips_feed_footer():
+    link = "https://newsroom.cisco.com/c/r/newsroom/en/us/a/y2026/m11/earnings.html"
+    row = entry() | {
+        "link": link + "?source=rss",
+        "summary": "Quarterly results announced.<br /><b>More RSS Feeds: </b>Other links",
+    }
+    result = release_entry("CSCO", row, NOW)
+    assert result["url"] == link and result["text"] == "Quarterly results announced."
+    assert not issuer_release_url("CSCO", row["link"])
+    for bad in (link + "?bad&source=rss", link.replace("com/", "com.evil/"),
+                link.replace("m11", "m13"), link.replace("earnings", "../report")):
+        assert release_entry("CSCO", row | {"link": bad}, NOW) is None
+
+
+def test_microsoft_uses_original_html_or_reports_missing_text():
+    link = "https://news.microsoft.com/source/2026/12/02/quarterly-results/"
+    row = entry() | {"link": link, "summary": "The post results appeared first on Source."}
+    for content in (None, [], [{}], [{"value": "stub", "type": "text/plain"}]):
+        assert release_entry("MSFT", row | {"content": content}, NOW)["text"] == ""
+    row["content"] = [{"type": "text/html", "value": "<p>Company results</p><script>spam</script>"}]
+    assert release_entry("MSFT", row, NOW)["text"] == "Company results"
+    assert not issuer_release_url("MSFT", link.replace("2026/12/02/", "tag/"))
+
+
+def test_cisco_title_only_entry_reads_announcement_without_navigation(monkeypatch):
+    from news_agent.v2 import issuer_feeds
+
+    link = "https://newsroom.cisco.com/c/r/newsroom/en/us/a/y2026/m11/meeting.html"
+    row = entry() | {"title": "Meeting", "link": link + "?source=rss",
+                     "summary": "Meeting<br /><b>More RSS Feeds: </b>Extra links"}
+    monkeypatch.setattr(issuer_feeds.feedparser, "parse", lambda _: SimpleNamespace(
+        entries=[row], bozo=False, version="rss20"
+    ))
+    page = (
+        b"<p>Site navigation</p><article class='container newsroom-article-body'>"
+        b"<p>Management will meet with shareholders next week.</p></article>"
+    )
+    monkeypatch.setattr(issuer_feeds, "_fetch", lambda _, url, limit: page if url == link else b"")
+    result = fetch_releases("CSCO", limit=1, now=NOW)
+    assert result["sampled_pages"] == 1
+    assert result["items"][0]["text"] == "Management will meet with shareholders next week."

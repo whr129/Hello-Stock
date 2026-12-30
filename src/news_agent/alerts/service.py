@@ -73,7 +73,7 @@ from news_agent.settings import Settings
 from news_agent.storage.models import Article, Source
 from news_agent.storage.queries import distinct_on
 from news_agent.v2.eligibility import alert_article_eligibility, issuer_pages_current
-from news_agent.v2.feed_catalog import issuer_source_ticker
+from news_agent.v2.feed_catalog import ALERT_ISSUERS, issuer_source_ticker
 
 
 class AssessmentInput(BaseModel):
@@ -269,6 +269,8 @@ class MarketAlertService:
         ):
             return None
         issuer_ticker = issuer_source_ticker(source)
+        if source.provider == "issuer_rss" and issuer_ticker not in ALERT_ISSUERS:
+            return None
         if issuer_ticker:
             tickers = [issuer_ticker]
         else:

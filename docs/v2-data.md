@@ -7,15 +7,16 @@
 | Scope | Companies | Purpose |
 | --- | ---: | --- |
 | Headline collection | 100 | Screen Nasdaq company names and marked tickers locally. Record leads only. |
-| Direct releases | 9 of the 100 | Verify company announcements and assess fresh releases for urgency. |
+| Direct releases | 20 of the 100 | Collect announcements from the publishing company. |
+| Urgent alert review | 9 of the 20 | Assess eligible releases under the existing budget. |
 
 The custom list uses US incorporation, operating status, normal Nasdaq listings
-and distinct issuer IDs. It includes all nine feed owners and MU. It is neither
+and distinct issuer IDs. It includes all 20 feed owners. It is neither
 the Nasdaq-100 index nor a market-cap ranking. Reviewed issuer coverage is tracked separately from headline matches. Evaluation
 samples do not create a production membership group.
 
 Use the issuer's release for what the company announced. Keep separate reporting
-for context, verification and leads outside the nine direct feeds. A discovery
+for context, verification and leads outside direct coverage. A discovery
 headline cannot stand in for a missing official release or mark a company covered.
 
 ## Company registry
@@ -178,9 +179,7 @@ No requests send roster data to providers.
 | [Apple](https://www.apple.com/newsroom/rss-feed.rss) | Distinguish update from publication time | Date-only records cannot support intraday replay. |
 | [GDELT Article List](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) | Add `--headlines` with a candidate. Count distinct HTTPS links per issuer from a rolling feed. | Time can mean first observation. Mentions are discovery leads only. |
 
-The candidate JSON contains `members` with `issuer_id`, `ticker`, optional symbol
-`aliases`, legal `name` and optional reviewed `news_names`. Keep the last field in a
-separate probe file. The import schema rejects it. The scan accepts explicit cashtags,
+Use the [company registry](#company-registry) JSON as the probe input. The scan accepts explicit cashtags,
 Nasdaq-prefixed symbols and unique name phrases. It never opens links from GDELT.
 Review the feed timestamp and avoid adding counts across overlapping windows.
 
@@ -226,9 +225,16 @@ and several links can repeat one story. [Benchmark](../reports/hello-stock-archi
 Preview the fixed URLs with `python -m news_agent.v2.issuer_feeds`. For one
 manual poll use `--apply --limit 3`. Repeat `--ticker` to select specific feeds.
 The scheduler requires both `CHANGE_CAPTURE_ENABLED=true` and
-`ISSUER_FEEDS_ENABLED=true`. It polls nine feeds every five minutes when alerts
-are enabled and every 15 minutes otherwise. Each poll examines up to 200 RSS
-entries and fetches at most three detail pages per feed. A successful poll can
+`ISSUER_FEEDS_ENABLED=true`. It runs two independent collection jobs. Each poll
+examines up to 200 RSS entries and fetches up to three detail pages per feed.
+
+| Job | Companies | Interval |
+| --- | --- | --- |
+| `issuer_releases` | AMD, INTC, INTU, KLAC, MCHP, MRVL, NVDA, TER, TSLA | 5 minutes with alerts enabled, otherwise 15 |
+| `issuer_collection` | AXON, CSCO, CSX, EQIX, IDXX, INSM, MSFT, ODFL, PAYX, SNPS, WDAY | 15 minutes |
+
+The [feed checks](#free-official-feed-checks) list the original sources.
+No separate database or API key is required. A successful poll can
 return old releases. See [rolling coverage](collection-reliability.md#bounded-issuer-catch-up).
 
 | Check | Result |
@@ -238,12 +244,49 @@ return old releases. See [rolling coverage](collection-reliability.md#bounded-is
 | Issuer ID and ticker or alias match the roster at publication and collection | Link the event only to the source owner. Later activation cannot backdate a match. |
 | Missing date, missing excerpt or partial page fetch | Skip invalid items. Inspect errors and processed counts in the scheduler trace. |
 
-Eligible releases also enter the verified article store. The separate alert
-service checks urgency for all nine owners. Its default 30-minute window is
+Only eligible releases from the original nine enter the alert article store.
+The other 11 write dated evidence and corrections without triggering alert
+assessment. The alert service checks urgency separately. Its default 30-minute window is
 shorter than the 72-hour research window. The collector cannot send a message.
 Dedicated sources stay outside manual refresh and fast RSS polling. Turning the issuer
 switch off stops scheduled collection and preserves public evidence. Apple stays
 outside this set because update times alone do not establish publication.
+
+## Free official feed checks
+
+On 30 December 2026, we screened candidate public endpoints for the 91 companies
+without feeds and rechecked the original nine. The VPS could read dated RSS
+entries from all 20 selected hosts without a subscription or API key.
+The 11 additions also passed 14 sampled release-page checks from that network.
+The table counts entries parsed from one public sample per added feed, including
+archived releases. It measures availability at the time of the check.
+
+| Issuer | Entries | Text source |
+| --- | ---: | --- |
+| [Axon](https://investor.axon.com/press-releases) | 5 | Release description |
+| [Cisco](https://newsroom.cisco.com/c/r/newsroom/en/us/rss-feeds.html) | 20 | RSS summary or opening paragraph for title-only entries |
+| [CSX](https://www.csx.com/media/press-releases) | 10 | RSS summary |
+| [Equinix](https://investor.equinix.com/news-events/press-releases) | 6 | Release page |
+| [IDEXX](https://ir.idexx.com/news-events/press-releases) | 10 | Release page |
+| [Insmed](https://investor.insmed.com/releases) | 5 | Release description |
+| [Microsoft](https://news.microsoft.com/source/tag/press-releases/) | 10 | Embedded release HTML |
+| [Old Dominion](https://ir.odfl.com/news-events/press-releases) | 10 | Release page |
+| [Paychex](https://investor.paychex.com/news-events/press-releases) | 10 | Release page |
+| [Synopsys](https://news.synopsys.com/home) | 10 | Release description |
+| [Workday](https://newsroom.workday.com/press-releases) | 5 | Release description |
+
+Six isolated PostgreSQL sweeps over the same sample stored 101 observations,
+cleared pending pages by sweep five and produced zero alert articles. All 101
+predated the test enrollment. Ongoing completeness and time to first capture
+need observation after deployment.
+
+**Pending.** [Micron](https://investors.micron.com/news/default.aspx),
+[Qualcomm](https://investor.qualcomm.com/news-events/press-releases/default.aspx),
+[Costco](https://investor.costco.com/news/default.aspx), Meta and Airbnb returned
+public feeds locally. Q4-hosted requests repeatedly hit HTTP 429 from the VPS.
+Keep these out of the schedule until access is reliable. Apple supplied only
+update times. A failed probe leaves coverage unknown. Model use and delivery
+still require separate approval.
 
 ## Free valuation checks
 

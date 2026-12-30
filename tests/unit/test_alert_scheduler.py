@@ -23,6 +23,7 @@ async def test_issuer_polling_fits_alert_window(monkeypatch, enabled, interval):
     await jobs.scheduler_loop(settings)
     intervals = {call.args[0]: call.args[2] for call in periodic.await_args_list}
     assert intervals["issuer_releases"] == interval
+    assert intervals["issuer_collection"] == 900
     assert ("market_alert_assess" in intervals) is enabled
 
 

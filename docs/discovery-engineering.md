@@ -41,8 +41,8 @@ of a theme never authorizes a new source, payment or delivery channel.
 ## Company coverage
 
 Maintain one roster with [two mutually exclusive statuses](opportunity-discovery.md#two-production-groups).
-Start from the 100 screened names. The nine direct-feed owners are candidates
-for verified coverage. The remaining 91 start in discovery only. Reconcile source
+Start from the 100 screened names. The 20 direct-feed owners are candidates
+for verified coverage. The other 80 start in discovery only. Reconcile source
 permissions before cutover. Apply the same verification checks to every issuer.
 Evaluation samples confer no collection, ranking priority or alert eligibility.
 
@@ -226,7 +226,7 @@ a read barrier. No feeds are enrolled at upgrade. There is no second HTTP loop.
    version before resuming. A new roster cannot restore a suspended theme.
    To pause, clear the roster pin and restart the scheduler. Preserve receipts.
 
-The first adapter covers only the nine fixed issuer feeds. Add reviewed sources
+The adapter checks the [fixed issuer catalog](v2-data.md#direct-issuer-collection). Add reviewed sources
 according to gaps in the shared production roster.
 
 ### Independent coverage

@@ -89,7 +89,7 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <header>
 <div class="label">System design · V2</div>
 <h1>How Hello Stock works</h1>
-<p class="lead">Nine official issuer feeds can trigger urgent alerts. A 100-company headline pool supplies private research leads. On-demand skills query evidence through MCP.</p>
+<p class="lead">Twenty official feeds supply evidence. Nine can trigger urgent alerts. A 100-company headline pool supplies private research leads. On-demand skills query evidence through MCP.</p>
 <div class="note"><strong>Release boundary.</strong> Daily reports are paused. Scheduled V2 scoring and snapshot publication are retired. Alerts use a separate policy and budget. <a href="#evaluation">See the evaluation and remaining checks</a>.</div>
 </header>
 <section id="architecture">
@@ -127,11 +127,11 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <div class="node read">Stored leads<small>Title, link and time</small></div>
 </div><figcaption>Owner requests can rank and display unverified leads. Review source gaps separately. A headline match cannot authorize paid assessment or an alert.</figcaption></figure>
 <figure><div class="flow">
-<div class="node">9 issuer feeds<small>5 min with alerts</small></div><span class="arrow"></span>
+<div class="node">20 issuer feeds<small>5–15 min</small></div><span class="arrow"></span>
 <div class="node">Validate<small>Origin and time</small></div><span class="arrow"></span>
 <div class="node core">Source owner<small>Match dated evidence</small></div><span class="arrow"></span>
 <div class="node">Evidence<small>Revisions and gaps</small></div>
-</div><figcaption>The same registry matches all nine feed owners by issuer ID and ticker. Alert eligibility stays independent.</figcaption></figure>
+</div><figcaption>The registry matches 20 owners by issuer ID and ticker. The 11 additions collect evidence only.</figcaption></figure>
 <table><thead><tr><th>Record</th><th>Contract</th></tr></thead><tbody>
 <tr><td>Company registry</td><td>One dated list for headlines, events and Telegram. Use <code>/registry</code> for coverage and <code>/registry HBM</code> for keyword hints. Verified research still requires source review.</td></tr>
 <tr><td>Observation</td><td>Preserve the source, URL, excerpt, publication time and first observation time. Keep imported history and recovered dates out of breaking news.</td></tr>
@@ -249,7 +249,7 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <div class="links"><a href="eval/v2-decisions-20261224.md">Synthetic holdout</a><a href="../tests/regression/test_v2_delivery_rehearsal.py">Rehearsal test</a><a href="../docs/v2-data.md#direct-issuer-collection">Collection settings</a></div>
 <h3>Remaining release checks</h3>
 <ol>
-<li><strong>Verify coverage.</strong> Check all nine issuer feeds. Review attribution and missed releases separately from headline volume.</li>
+<li><strong>Verify coverage.</strong> Check all 20 issuer feeds. Review attribution and missed releases separately from headline volume.</li>
 <li><strong>Replay in time order.</strong> Freeze dated rankings before joining independent labels and later market outcomes. Record missing data and immature outcome windows.</li>
 <li><strong>Compare on fresh data.</strong> Blind the rankings. Measure useful items, critical misses, repetitions, latency and cost per useful item. Disclose sample uncertainty.</li>
 <li><strong>Review delivery.</strong> Rehearse corrections, missing vectors, outages and uncertain sends. Check authorization and citations. New notifications require separate opt-in.</li>

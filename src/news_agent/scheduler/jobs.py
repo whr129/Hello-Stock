@@ -83,11 +83,20 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
                 if settings.issuer_feeds_enabled:
                     tasks.create_task(
                         _market_periodic(
-                            "issuer_releases", lambda: _collect_issuers(factory),
+                            "issuer_releases", lambda: _collect_issuers(factory, stop=stop),
                             # Hourly polls cannot cover ten pages in a two-hour window.
                             300 if alert_settings.market_alerts_enabled else 900, trace, stop,
                         ),
                         name="issuer-releases",
+                    )
+                    # A slow press room must not delay the alert feeds.
+                    tasks.create_task(
+                        _market_periodic(
+                            "issuer_collection",
+                            lambda: _collect_issuers(factory, collection_only=True, stop=stop),
+                            900, trace, stop,
+                        ),
+                        name="issuer-collection",
                     )
                     if settings.discovery_capture_roster:
                         from news_agent.discovery.runtime import capture_cycle
@@ -148,17 +157,24 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
             )
 
 
-async def _collect_issuers(factory: async_sessionmaker) -> dict[str, int]:
-    from news_agent.v2.issuer_feeds import ISSUER_FEEDS, collect_issuer_feeds
+async def _collect_issuers(
+    factory: async_sessionmaker, *, collection_only: bool = False,
+    stop: asyncio.Event | None = None,
+) -> dict[str, int]:
+    from news_agent.v2.issuer_feeds import ALERT_ISSUERS, ISSUER_FEEDS, collect_issuer_feeds
 
-    processed = failed = waiting = pending = deferred = non_releases = 0
+    processed = failed = attempted = pending = deferred = non_releases = 0
     for ticker in ISSUER_FEEDS:
+        if stop is not None and stop.is_set():
+            break
+        if (ticker in ALERT_ISSUERS) == collection_only:
+            continue
         async with factory.begin() as session:
             result = await collect_issuer_feeds(session, tickers=[ticker], limit=3)
         counts = result[ticker]
         if counts.get("waiting"):
-            waiting += 1
             continue
+        attempted += 1
         processed += counts.get("observations_processed", 0)
         pending += counts.get("pending_pages", 0)
         deferred += counts.get("deferred_pages", 0)
@@ -170,7 +186,7 @@ async def _collect_issuers(factory: async_sessionmaker) -> dict[str, int]:
         ):
             failed += 1
     return {
-        "sources": len(ISSUER_FEEDS) - waiting,
+        "sources": attempted,
         "pending_pages": pending,
         "deferred_pages": deferred,
         "non_releases": non_releases,
