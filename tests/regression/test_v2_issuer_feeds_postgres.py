@@ -38,7 +38,7 @@ async def test_issuer_correction_after_freshness_window(
     async def members(session, cutoff):
         return [owner]
 
-    monkeypatch.setattr("news_agent.v2.universe.members_as_of", members)
+    monkeypatch.setattr("news_agent.v2.registry.capture_members", members)
     original = "Revenue increased by eleven percent."
     item = {
         "url": "https://ir.amd.com/news-events/press-releases/detail/111/" + uuid4().hex,
@@ -156,7 +156,7 @@ async def test_issuer_collection_idempotency_owner_history_and_source_health(ses
     async def members(session, cutoff):
         return [owner, other]
 
-    monkeypatch.setattr("news_agent.v2.universe.members_as_of", members)
+    monkeypatch.setattr("news_agent.v2.registry.capture_members", members)
     title = "AMD reports revenue alongside Other Company $OTHER " + uuid4().hex
     item = {
         "url": "https://ir.amd.com/news-events/press-releases/detail/111/" + uuid4().hex,
@@ -232,7 +232,7 @@ async def test_pre_roster_release_cannot_gain_attribution_after_activation(sessi
     async def members(session, cutoff):
         return [owner] if cutoff >= active_at else []
 
-    monkeypatch.setattr("news_agent.v2.universe.members_as_of", members)
+    monkeypatch.setattr("news_agent.v2.registry.capture_members", members)
     item = {
         "url": "https://ir.amd.com/news-events/press-releases/detail/111/" + uuid4().hex,
         "title": "AMD results " + uuid4().hex,
@@ -270,7 +270,7 @@ async def test_issuer_alerts_work_without_roster_membership(
     async def no_members(session, cutoff):
         return []
 
-    monkeypatch.setattr("news_agent.v2.universe.members_as_of", no_members)
+    monkeypatch.setattr("news_agent.v2.registry.capture_members", no_members)
     feed, path, issuer_id = ISSUER_FEEDS["INTU"]
     item = {
         "url": "/".join(feed.split("/")[:3]) + path + "111/" + uuid4().hex,

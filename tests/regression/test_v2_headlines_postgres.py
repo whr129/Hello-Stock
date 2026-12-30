@@ -5,6 +5,7 @@ from urllib.error import HTTPError
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 from sqlalchemy import delete, func, select
 from test_alert_storage_postgres import URL, sessions  # noqa: F401
 
@@ -12,9 +13,25 @@ from news_agent.settings import Settings
 from news_agent.storage.models import Source
 from news_agent.v2 import headlines
 from news_agent.v2.health import health_report
-from news_agent.v2.models import EventEvidence, MarketObservation, SourceCursor
+from news_agent.v2.models import EventEvidence, MarketObservation, RegistryVersion, SourceCursor
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def restore_registry(sessions):  # noqa: F811
+    # These tests commit changes to the shared company list across separate connections.
+    async with sessions() as session:
+        latest = await session.scalar(select(func.max(RegistryVersion.id))) or 0
+        prior = await session.get(SourceCursor, headlines.IDENTITY)
+    yield
+    async with sessions.begin() as session:
+        await session.execute(delete(RegistryVersion).where(RegistryVersion.id > latest))
+        await session.execute(
+            delete(SourceCursor).where(SourceCursor.source_identity == headlines.IDENTITY)
+        )
+        if prior is not None:
+            await session.merge(prior)
 
 
 async def test_discovery_capture_retries_and_ownership(sessions, monkeypatch):  # noqa: F811

@@ -123,7 +123,7 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <h2><span class="index">02</span>Data and coverage</h2>
 <figure><div class="flow">
 <div class="node">GDELT feed<small>About every 15 min</small></div><span class="arrow"></span>
-<div class="node core">100 companies<small>Match names and tickers</small></div><span class="arrow"></span>
+<div class="node core">Company registry<small>100 companies · names and tickers</small></div><span class="arrow"></span>
 <div class="node read">Stored leads<small>Title, link and time</small></div>
 </div><figcaption>Owner requests can rank and display unverified leads. Review source gaps separately. A headline match cannot authorize paid assessment or an alert.</figcaption></figure>
 <figure><div class="flow">
@@ -131,9 +131,9 @@ ol,ul{padding-left:23px;margin-bottom:0}li{margin:8px 0}li::marker{color:var(--t
 <div class="node">Validate<small>Origin and time</small></div><span class="arrow"></span>
 <div class="node core">Source owner<small>Match dated evidence</small></div><span class="arrow"></span>
 <div class="node">Evidence<small>Revisions and gaps</small></div>
-</div><figcaption>All nine feed owners qualify for alert review. There is no separate test-company runtime group.</figcaption></figure>
+</div><figcaption>The same registry matches all nine feed owners by issuer ID and ticker. Alert eligibility stays independent.</figcaption></figure>
 <table><thead><tr><th>Record</th><th>Contract</th></tr></thead><tbody>
-<tr><td>Roster</td><td>Use distinct issuer identities and reviewed company names. Track discovery-only and verified coverage separately. Evaluation samples do not change collection membership.</td></tr>
+<tr><td>Company registry</td><td>One dated list for headlines, events and Telegram. Use <code>/registry</code> for coverage and <code>/registry HBM</code> for keyword hints. Verified research still requires source review.</td></tr>
 <tr><td>Observation</td><td>Preserve the source, URL, excerpt, publication time and first observation time. Keep imported history and recovered dates out of breaking news.</td></tr>
 <tr><td>Event revision</td><td>Attach direct issuer evidence using membership known at capture. Corrections create a new revision. Repeated copies do not count as separate events.</td></tr>
 <tr><td>Research read</td><td>Pin the cutoff and evidence versions for each request. Preserve exact references and recheck current access. Earlier snapshots remain archived.</td></tr>

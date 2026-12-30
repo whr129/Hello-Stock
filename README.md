@@ -29,6 +29,10 @@ retain their original research runs.
 
 ## V2 deployment
 
+The [company registry](docs/v2-data.md#company-registry) connects headline matching,
+event attribution and private Telegram lookup. Use `/registry`, `/registry NVDA`
+or `/registry HBM`. Migration `0023` adopts the existing list automatically.
+
 All **nine official issuer feeds** qualify for alert review independently.
 The 100-company discovery pool supplies
 unverified links on request. [Compare B, B2 and headline-aware C before and after company filtering](reports/eval/discovery-attribution-20261230.md).

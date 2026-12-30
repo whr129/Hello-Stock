@@ -13,6 +13,7 @@ from telegram.ext import ContextTypes
 
 from news_agent.agent.router import NON_TICKER_WORDS, skills_response
 from news_agent.bot.access import private_reader
+from news_agent.bot.company_registry import registry_response
 from news_agent.bot.handlers import split_telegram_message
 from news_agent.bot.pool_evidence import pool_evidence
 from news_agent.bot.public_evidence import public_evidence
@@ -40,6 +41,7 @@ EXPLICIT_SYMBOL = re.compile(r"\$[a-zA-Z]{1,5}(?:[.-][a-zA-Z])?|[A-Z]{1,5}(?:[.-
 MENU = {
     "help": "How to test the research bot",
     "status": "Feed health, collection times and discovery budget",
+    "registry": "Company list, official feeds and discovery keywords",
     "discovery": "Private leads and latest deduplication counts",
     "leads": "Unverified discovery pool links observed in seven days",
     "evidence": "Find public press links by company or topic",
@@ -55,6 +57,7 @@ MENU = {
 HELP = """Hello Stock · Private research
 
 /status — Check collection and coverage
+/registry [company or keyword] — Inspect the company list and official feeds
 /discovery — Inspect private leads and copies
 /leads [ticker] — Unverified discovery links observed in seven days
 /evidence NVDA — Search seven days of public headlines
@@ -297,6 +300,8 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
         if command == "/discovery":
             status += "\n/leads [ticker] — Unverified discovery links observed in seven days."
         return status
+    if command == "/registry":
+        return await registry_response(factory, parts[1] if len(parts) > 1 else "")
     if command == "/leads":
         query = parts[1].strip().lstrip("$").upper() if len(parts) > 1 else ""
         if query and not re.fullmatch(r"[A-Z]{1,5}(?:[.-][A-Z])?", query):

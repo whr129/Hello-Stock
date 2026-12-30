@@ -16,6 +16,11 @@ New Telegram notifications are pending. See the [owner guide](telegram-upgrade.m
 
 ```mermaid
 flowchart TD
+    Registry[(Company registry · 100 issuers)] -->|Issuer ID and ticker| Verify
+    Registry -->|Dated aliases| Attribution[Event attribution]
+    Store --> Attribution
+    Registry -->|Names and symbols| Leads
+    Registry -->|Private lookup| Chat
     Issuers[9 issuer feeds] --> Verify[Check owner, URL, publication time and text]
     Public[Public news and macro feeds] --> Store[(PostgreSQL · articles and evidence revisions)]
     Verify --> Store
@@ -37,13 +42,14 @@ flowchart TD
     Bot --> Chat
     Price[Historical prices] --> Replay[Offline evaluation]
     Runs --> Replay
-    Leads[GDELT · 100 companies] --> Discovery[(Observed links)]
+    Leads[GDELT headline matching] --> Discovery[(Observed links)]
     Discovery --> Filter[Local ranking B or B2 and deduplication]
     Filter -->|Owner request · unverified section| Chat
 ```
 
 | Component | Job | Boundary |
 | --- | --- | --- |
+| [Company registry](v2-data.md#company-registry) | Share one dated list across collection and Telegram. | Industry and keyword hints never confer source rights or verified coverage. |
 | [Collection](v2-data.md) | Preserve dated source evidence and corrections. Check issuer ownership against nine fixed feeds. | A headline match alone proves nothing about an issuer. |
 | [Alerts](market-research/alerts.md) | Decide whether a new event warrants an interruption. | Independent of roster membership, price data and report schedule. |
 | [Historical research](v2-scoring.md) | Preserve completed research runs and their references. | No scheduled scoring or snapshot generation. |

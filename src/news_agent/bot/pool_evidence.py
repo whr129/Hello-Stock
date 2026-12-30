@@ -12,9 +12,10 @@ from sqlalchemy.orm import aliased
 from news_agent.bot.public_evidence import display_evidence
 from news_agent.storage.models import Source
 from news_agent.v2.capture import source_identity
-from news_agent.v2.headlines import GAL, IDENTITY, Scope, valid_source
+from news_agent.v2.headlines import GAL, IDENTITY, valid_source
 from news_agent.v2.models import MarketObservation, SourceCursor
 from news_agent.v2.pool import attributed_leads, rank_leads, rank_leads_b2
+from news_agent.v2.registry import load_registry
 
 
 async def pool_evidence(
@@ -47,23 +48,17 @@ async def pool_evidence(
             return []
         state = cursor.cursor
         try:
-            scope = Scope.model_validate({"members": state.get("members")})
+            scope = await load_registry(session)
         except ValidationError:
             return []
-        if state.get("scope_id") != scope.manifest()["scope_id"]:
+        if scope is None or state.get("scope_id") != scope.manifest()["scope_id"]:
             return []
         target = None
         if query and observation_id is None:
-            term = " ".join(query.split()).removeprefix("$").casefold()
-            matches = {
-                m.ticker
-                for m in scope.members
-                for name in (m.ticker, m.name, *m.aliases, *m.news_names)
-                if name.casefold() == term
-            }
-            if len(matches) != 1:
+            company = scope.find(" ".join(query.split()))
+            if company is None:
                 return []
-            target = matches.pop()
+            target = company.ticker
         active = {member.ticker for member in scope.members}
         newer = aliased(MarketObservation)
         base = select(

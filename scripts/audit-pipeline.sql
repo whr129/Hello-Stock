@@ -33,7 +33,9 @@ FROM public_sources s LEFT JOIN market_observations o
 GROUP BY s.kind ORDER BY s.kind;
 
 WITH scope AS (
-    SELECT cursor->>'scope_id' AS id, jsonb_array_length(cursor->'members') AS companies
+    SELECT cursor->>'scope_id' AS id,
+           (SELECT jsonb_array_length(members) FROM company_registry ORDER BY id DESC LIMIT 1)
+               AS companies
     FROM source_cursors WHERE source_identity = 'gdelt:discovery'
 ), leads AS (
     SELECT o.id, o.origin, lower(trim(o.title)) AS headline, o.metadata_json->'tickers' AS tickers,

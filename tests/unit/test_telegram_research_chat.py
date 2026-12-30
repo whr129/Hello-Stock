@@ -79,6 +79,67 @@ async def test_menu_owner_and_general_agent_boundary(bot, monkeypatch):
     chat.remember_report.assert_not_called()
 
 
+async def test_registry_owner_summary_company_and_discovery_hints(bot, monkeypatch):
+    from news_agent.bot import company_registry
+
+    data, send = bot
+    company = SimpleNamespace(
+        issuer_id="issuer-synthetic", ticker="SYN", name="Synthetic Memory",
+        aliases=["SYNA"], news_names=["Synthetic"], industry="Memory",
+        keywords=["DRAM", "HBM"], official_feed="https://issuer.invalid/rss",
+    )
+    other = SimpleNamespace(
+        issuer_id="issuer-other", ticker="OTH", name="Other Company",
+        aliases=[], news_names=[], industry=None, keywords=[], official_feed=None,
+    )
+    registry = SimpleNamespace(
+        members=[company, other],
+        find=lambda query: company if query.casefold() in {"syn", "syna", "synthetic"} else None,
+    )
+    lookup = AsyncMock(return_value=registry)
+    monkeypatch.setattr(company_registry, "load_registry", lookup)
+    assert not await send("/registry", user=8)
+    assert not await send("/registry", kind="group")
+    lookup.assert_not_awaited()
+    assert "registry" in chat.MENU and "/registry" in await send("/help")
+    summary = await send("/registry")
+    assert "2 companies" in summary and "Official feeds associated · 1" in summary
+    assert "Other companies · 1" in summary and "Official feed tickers · SYN" in summary
+    for query in ("$SYN", "syna", "Synthetic"):
+        detail = await send("/registry " + query)
+        assert "SYN · Synthetic Memory" in detail and "https://issuer.invalid/rss" in detail
+        assert "Issuer ID · issuer-synthetic" in detail and "Industry · Memory" in detail
+        assert "Discovery hints · DRAM, HBM" in detail
+    hints = await send("/registry memory")
+    assert "Discovery hints · memory · 1 match" in hints and "SYN · Synthetic" in hints
+    assert "requires article evidence" in hints
+    assert "No registry match" in await send("/registry RAM")
+    assert "No registry match" in await send("/registry unknown")
+    registry.members.extend(
+        SimpleNamespace(ticker=f"S{i:02}", name=f"Synthetic {i}", industry="Memory", keywords=[])
+        for i in range(10)
+    )
+    hints = await send("/registry memory")
+    assert "11 matches" in hints and "Showing the first 10" in hints
+    assert sum(" · Synthetic" in line for line in hints.splitlines()) == 10
+    chat.read_discovery.assert_not_awaited()
+    chat.remember_report.assert_not_awaited()
+    data["chat_graph"].ainvoke.assert_not_awaited()
+
+
+async def test_registry_unconfigured_and_invalid_query_are_explicit(bot, monkeypatch):
+    from news_agent.bot import company_registry
+
+    _, send = bot
+    lookup = AsyncMock(return_value=None)
+    monkeypatch.setattr(company_registry, "load_registry", lookup)
+    assert "not configured" in await send("/registry")
+    lookup.reset_mock()
+    assert "Use /registry" in await send("/registry " + "a" * 129)
+    assert "Use /registry" in await send("/registry <script>")
+    lookup.assert_not_awaited()
+
+
 async def test_five_skills_share_pins_and_save_only_after_send(bot, monkeypatch):
     data, send = bot
     for query, label, tools in (

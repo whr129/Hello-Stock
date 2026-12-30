@@ -18,6 +18,25 @@ Use the issuer's release for what the company announced. Keep separate reporting
 for context, verification and leads outside the nine direct feeds. A discovery
 headline cannot stand in for a missing official release or mark a company covered.
 
+## Company registry
+
+The latest `company_registry` row is the collection list. Each change adds one
+dated version of up to 149 identities. At this size, loading one validated list
+keeps an edit atomic and preserves earlier membership for dated lookups.
+The headline cursor holds only progress and a fingerprint. Industry or keyword
+edits preserve that fingerprint and existing lead links.
+
+A company has a stable issuer ID, ticker, legal name, ticker aliases, news
+names, industry and keyword hints. Only an issuer ID and matching symbol in
+the [official catalog](../src/news_agent/v2/feed_catalog.py) associate a feed.
+Collection still checks the actual feed, release URL and publication time.
+An official item can link only to its owner. An incidental name or keyword
+cannot grant verified coverage, approval or permission to send data to a model.
+
+Use `/registry` for counts, `/registry NVDA` for one record or `/registry HBM`
+for a keyword lookup. Industry and keyword labels are editable editorial tags.
+The stored list remains independent of alert eligibility and paid research.
+
 ### Historical ranking importer
 
 The original top-500 importer remains available for archived research and offline
@@ -41,14 +60,15 @@ flowchart LR
     Review --> Check[Offline contract and consistency checks]
     Check --> Import[Transactional import]
     Import --> Active[One active dated version]
-    Active --> Capture[Issuer attribution and report coverage]
+    Active --> Capture[Historical ranking replay]
 ```
 
 ## Storage
 
 | Responsibility | Tables |
 | --- | --- |
-| Current coverage | `discovery_rosters`, `discovery_roster_members`, `discovery_source_policies`, `discovery_coverage_intervals` |
+| Current company identities and historical list versions | `company_registry` |
+| Reviewed research coverage | `discovery_rosters`, `discovery_roster_members`, `discovery_source_policies`, `discovery_coverage_intervals` |
 | Historical V2 membership | `universe_versions`, `universe_members` |
 | Retained evidence and collection progress | `market_observations`, `source_cursors` |
 | Event identity and attribution | `event_revisions`, `event_evidence`, `event_issuers` |
@@ -170,14 +190,18 @@ headline matches authorize model scoring or establish complete issuer coverage.
 
 ## Headline collection
 
-Use a private JSON file with a `members` array. Each member has `issuer_id`,
-`ticker`, `name` and optional `aliases` and `news_names`. Duplicate owners,
-ambiguous names and lists of 150 or more companies are rejected. Configure
-the list on the scheduler host with capture enabled.
+Migration `0023` moves an already configured list into the registry. No
+reconfiguration is needed. On a fresh database, apply migrations and run
+`python -m news_agent.v2.headlines --configure-defaults` once if you want the
+[bundled 100 companies](../src/news_agent/v2/companies.json).
+
+For later edits, keep a complete JSON file with the same `members` format.
+`issuer_id`, `ticker` and `name` are required. `aliases`, `news_names`, `industry`
+and `keywords` are optional. Duplicate issuers and ambiguous identifiers fail
+validation. The command replaces the active list in one transaction.
 
 ```bash
 python -m news_agent.v2.headlines --configure collection.json
-python -m news_agent.v2.headlines --once
 python -m news_agent.v2.health
 ```
 

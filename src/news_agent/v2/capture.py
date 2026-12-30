@@ -266,7 +266,9 @@ async def capture_item(
                 )
             )
     # Dated membership prevents an alias added tomorrow from changing today's links.
-    from news_agent.v2.universe import members_as_of
+    from news_agent.v2.feed_catalog import ISSUER_FEEDS, issuer_release_url, issuer_source_ticker
+    from news_agent.v2.pool import headline_mentions
+    from news_agent.v2.registry import Company, capture_members
 
     linked = set()
     symbols = safe_metadata.get("tickers", [])
@@ -291,9 +293,8 @@ async def capture_item(
     if not historical:
         # A collection transaction resolves all of its articles against one dated roster.
         if "capture_members" not in session.info:
-            session.info["capture_members"] = await members_as_of(session, now)
+            session.info["capture_members"] = await capture_members(session, now)
         members = session.info["capture_members"]
-    from news_agent.v2.feed_catalog import ISSUER_FEEDS, issuer_source_ticker
 
     issuer_ticker = issuer_source_ticker(source)
     publication_identities = set()
@@ -301,18 +302,12 @@ async def capture_item(
         # Activation cannot retroactively attach a pre-roster release or its corrections.
         publication_identities = {
             (member.issuer_id, ticker)
-            for member in await members_as_of(session, published_at)
+            for member in await capture_members(session, published_at)
             for ticker in [member.ticker, *member.aliases]
         }
+    content = title + " " + text
     for member in members:
-        matched = len(member.name) > 2 and re.search(
-            r"(?<!\w)" + re.escape(member.name) + r"(?!\w)", title + " " + text, re.IGNORECASE
-        )
-        matched = matched or any(
-            re.search(r"(?<!\w)\$" + re.escape(ticker) + r"(?!\w)", title + " " + text)
-            or ticker in symbols
-            for ticker in [member.ticker, *member.aliases]
-        )
+        relationship = "direct"
         if source.provider == "issuer_rss":
             matched = bool(
                 issuer_ticker
@@ -321,14 +316,28 @@ async def capture_item(
                 and issuer_ticker in [member.ticker, *member.aliases]
                 and safe_metadata.get("issuer_id") == member.issuer_id
                 and safe_metadata.get("issuer_ticker") == issuer_ticker
+                and issuer_release_url(issuer_ticker, url)
             )
+        else:
+            matched = len(member.name) > 2 and re.search(
+                r"(?<!\w)" + re.escape(member.name) + r"(?!\w)", content, re.IGNORECASE
+            )
+            matched = matched or any(
+                re.search(r"(?<!\w)\$" + re.escape(ticker) + r"(?!\w)", content)
+                or ticker in symbols
+                for ticker in [member.ticker, *member.aliases]
+            )
+            if not matched and isinstance(member, Company):
+                # A brand in a headline is a search hint, never direct issuer evidence.
+                matched = headline_mentions(member, title)
+                relationship = "mention"
         if matched and member.issuer_id not in linked:
             session.add(
                 EventIssuer(
                     event_revision_id=event.id,
                     issuer_id=member.issuer_id,
                     observation_id=observation.id,
-                    relationship="direct",
+                    relationship=relationship,
                 )
             )
     await session.flush()

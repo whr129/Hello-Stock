@@ -69,6 +69,17 @@ class UniverseMember(Base):
     )
 
 
+class RegistryVersion(Base):
+    """One immutable list per change. Each edit takes effect prospectively."""
+
+    __tablename__ = "company_registry"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    registered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    members: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+
+
 class MarketObservation(Base):
     __tablename__ = "market_observations"
     __table_args__ = (

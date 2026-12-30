@@ -9,6 +9,7 @@ their own configuration.
 | Send | What to check |
 | --- | --- |
 | `/help` and `/skills` | The private command menu and help show the research commands. Source, memory and runtime commands remain available. |
+| `/registry`, `/registry NVDA`, `/registry HBM` | Inspect the company list, look up one company and find companies by industry or keyword. Feed associations identify the issuer. Source permissions and verified research coverage are separate. |
 | `/status` | Image digest prefix, news poll time, source health, fresh issuer feeds, configured ranking skills, discovery spending and pending notices. |
 | `/sourcehealth` | Source diagnostics. An unpolled feed says “not yet checked”. An empty successful poll can be healthy. |
 | `/discovery` | Latest sweep, observations, exact copies, verified rewrites and new private leads. A successful sweep can find none. |

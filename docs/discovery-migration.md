@@ -6,6 +6,13 @@ This checklist starts from `0013_source_poll_health`. Verify the actual head
 before each release. The [offline checks](../tests/evaluation/discovery/README.md)
 can run now. Migration 0021 introduced the inventory coverage check. Migration
 0022 closes the [former ranking roster](#remove-the-separate-evaluation-roster).
+0023 moves the existing headline list into the [company registry](v2-data.md#company-registry).
+It keeps the same feed progress and matching fingerprint. The first registry
+version takes effect at migration. Existing event links stay unchanged.
+Verify the company count and official feed mappings with `/registry` and check
+an old lead receipt. A downgrade restores the latest matching fields to the
+cursor but discards registry version history and custom industry and keyword
+tags. Preserve the backup before any downgrade.
 [Verification](../reports/eval/discovery-verification-20261228.md) used
 disposable databases. The discovery runtime remains disabled. Upgrading to
 0018 retains the coverage view grants. An isolated downgrade from 0018

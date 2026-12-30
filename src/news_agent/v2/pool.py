@@ -4,13 +4,14 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import datetime, timedelta
+from functools import lru_cache
 from urllib.parse import urlsplit
 
 from news_agent.discovery.extraction import PROSPECTIVE, UNCERTAIN
 from news_agent.discovery.ranking import rank_research
 from news_agent.ingestion.dedupe import normalize_title
 from news_agent.v2.feed_catalog import ISSUER_FEEDS
-from news_agent.v2.headlines import Member
+from news_agent.v2.registry import Company
 
 # A category is a retrieval hint only. It cannot establish direction or attribution.
 _TOPICS = {
@@ -93,26 +94,33 @@ def _involved(title: str, names: re.Pattern, symbols: re.Pattern) -> bool:
     return False
 
 
+@lru_cache(maxsize=256)
+def _patterns(names: tuple[str, ...], tickers: tuple[str, ...]) -> tuple[re.Pattern, re.Pattern]:
+    names_pattern = "|".join(map(re.escape, sorted(set(names), key=len, reverse=True)))
+    symbols = "|".join(map(re.escape, tickers))
+    return (
+        re.compile(rf"(?<!\w)(?:{names_pattern})(?!\w)", re.I),
+        re.compile(rf"(?<!\w)(?:\$|NASDAQ:\s*)?(?:{symbols})(?!\w)"),
+    )
+
+
+def headline_mentions(company: Company, title: str) -> bool:
+    patterns = _patterns((company.name, *company.news_names), (company.ticker, *company.aliases))
+    return _involved(title, *patterns)
+
+
 def attributed_leads(
-    rows: Sequence[dict], members: Sequence[Member], *, target: str | None = None
+    rows: Sequence[dict], members: Sequence[Company], *, target: str | None = None
 ) -> list[dict]:
     """Remove incidental ticker hints before either ranker, never add a new issuer."""
-    patterns = {}
-    for member in members:
-        names = sorted({member.name, *member.news_names}, key=len, reverse=True)
-        names_pattern = "|".join(map(re.escape, names))
-        symbols = "|".join(map(re.escape, (member.ticker, *member.aliases)))
-        patterns[member.ticker] = (
-            re.compile(rf"(?<!\w)(?:{names_pattern})(?!\w)", re.I),
-            re.compile(rf"(?<!\w)(?:\$|NASDAQ:\s*)?(?:{symbols})(?!\w)"),
-        )
+    companies = {m.ticker: m for m in members}
     result = []
     for row in rows:
         title = row["title"]
         tickers = [
             ticker
             for ticker in row["tickers"]
-            if ticker in patterns and _involved(title, *patterns[ticker])
+            if ticker in companies and headline_mentions(companies[ticker], title)
         ]
         if tickers and (target is None or target in tickers):
             result.append(dict(row, tickers=tickers))

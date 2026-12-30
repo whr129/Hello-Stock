@@ -5,6 +5,7 @@ import pytest
 
 from news_agent.storage.models import Source
 from news_agent.v2 import headlines
+from news_agent.v2.registry import Registry
 
 
 def member(ticker="TEST", issuer="issuer-1"):
@@ -31,11 +32,11 @@ def member(ticker="TEST", issuer="issuer-1"):
 )
 def test_scope_rejects_ambiguous_or_unbounded_inputs(change):
     with pytest.raises(ValueError):
-        headlines.Scope.model_validate(change)
+        Registry.model_validate(change)
 
 
 def test_scope_and_source_require_explicit_ownership():
-    assert len(headlines.Scope.model_validate({"members": [member()]}).members) == 1
+    assert len(Registry.model_validate({"members": [member()]}).members) == 1
     source = Source(
         url=headlines.GAL,
         external_account=headlines.GAL,
