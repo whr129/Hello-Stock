@@ -220,6 +220,17 @@ counts and verified discovery coverage separately. An hour without
 a current discovery window raises a health warning. Sampling misses stories,
 and several links can repeat one story. [Benchmark](../reports/hello-stock-architecture.html#evaluation).
 
+### Financial news RSS
+
+Alongside CNBC and Nasdaq, the [source list](market-research/default-sources.json)
+includes Investor’s Business Daily, MarketWatch, [CBS MoneyWatch](https://www.cbsnews.com/rss/),
+TheStreet, [The Guardian](https://www.theguardian.com/help/feeds),
+[TechCrunch](https://techcrunch.com/rss-terms-of-use/) and Semiconductor Engineering.
+Every 30 minutes the collector checks up to 25 items per new feed from the past
+72 hours. It keeps the publisher and original link for discovery. Linked articles
+may require a subscription. These feeds cannot confirm an issuer announcement
+or trigger paid alert review.
+
 ## Direct issuer collection
 
 Preview the fixed URLs with `python -m news_agent.v2.issuer_feeds`. For one
