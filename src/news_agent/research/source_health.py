@@ -6,7 +6,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from news_agent.storage.models import Article, Source
-from news_agent.v2.pilot_sources import issuer_source_ticker
+from news_agent.v2.feed_catalog import issuer_source_ticker
 
 
 def is_primary_article(article: Article, source: Source) -> bool:

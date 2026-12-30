@@ -12,6 +12,7 @@ their own configuration.
 | `/status` | Image digest prefix, news poll time, source health, fresh issuer feeds, configured ranking skills, discovery spending and pending notices. |
 | `/sourcehealth` | Source diagnostics. An unpolled feed says “not yet checked”. An empty successful poll can be healthy. |
 | `/discovery` | Latest sweep, observations, exact copies, verified rewrites and new private leads. A successful sweep can find none. |
+| `/leads` or `/leads NVDA` | Up to ten business leads observed in the past seven days. Each shows a possible ticker match, host, observation time and direct link. |
 | `/evidence_today` or `Show today's market headlines` | Up to three unverified market headlines since local midnight, grouped by distinct company or topic matches. Open exact articles by replying to the list. |
 | `/evidence NVDA` | Up to three unverified public headlines from the last seven days, with dates, attribution and direct links. A copy on Nasdaq can carry another publisher's byline. |
 | Reply to that result with `evidence 1` | Reopen exactly the first article. An inaccessible or revised article produces a gap. |
@@ -32,7 +33,23 @@ separate **Public press · unverified headlines** view. It uses opted-in sources
 prefers different publishers and labels unattributed Nasdaq copies. A headline
 match supplies a link to investigate. It carries no score or independent vote.
 Theme requests, historical cutoffs, corrections, denials, service failures and
-missing receipts cannot trigger this view. Use `/discovery` for private leads.
+missing receipts cannot trigger this view.
+
+In that same empty-roster view, a separate **Discovery pool** section can
+follow the dated press. Daily and company requests add up to two leads,
+weekly requests up to five. The bot uses observation time because the pool
+lacks publication dates. It keeps dated press first and skips duplicate
+links and titles. Reply to the message with `evidence 2` to reopen item 2 on
+that page. A superseded link or changed collection scope blocks the lookup.
+Use `/leads` to browse the pool independently. No paid call or alert follows.
+The bot filters incidental company mentions before ranking. If an older
+receipt has lost its only ticker match, a reply still opens the original
+source with “No current company match” while the source and revision remain valid.
+
+The bot defaults to `DISCOVERY_POOL_RANKING=B`. Setting it to `B2` at bot
+startup changes only the order of discovery leads. Both use local rules.
+Switch back to `B` to undo the change. Exact replies ignore ranking switches.
+Headline-aware C is restricted to [isolated evaluation](../reports/eval/discovery-attribution-20261230.md).
 
 Company reports show each revision once. A withdrawal and its superseded
 order remain separate, numbered items. Reply to a suspension with `evidence 1`
@@ -146,7 +163,7 @@ The December 29 audit observed 103 issuer arrivals, all historical or pre-enroll
 
 Test routing, citation parity, revisions, denials and owner controls deterministically. Use LLM-as-a-judge for usefulness and clarity against fixed evidence, with human review of failures. It cannot replace exact citation checks or establish market predictive value. Record latency from message receipt to reply, tool count, fallback rate, provider charges and owner ratings.
 
-Routing recognized commands and running B incur no provider charges. A free-form intent selection can use one ordinary chat model turn. New discovery generation, embeddings, Decisions and C share the documented $5 monthly production ceiling. Isolated evaluation shares the existing $10 ceiling. Check remaining durable allowance before trials. Existing alert spending remains separate. Do not silently charge new research to the general chat budget.
+Routing recognized commands and running B incur no provider charges. A free-form intent selection can use one ordinary chat model turn. New discovery generation, embeddings, Decisions and C share the documented $5 monthly production ceiling. Isolated evaluation shares the existing $10 ceiling. Check remaining durable allowance before evaluations. Existing alert spending remains separate. Do not silently charge new research to the general chat budget.
 
 ## Pending work retained
 
@@ -154,13 +171,13 @@ Routing recognized commands and running B incur no provider charges. A free-form
 | --- | --- |
 | Production owner controls and notices | Pending. Rehearse pause, resume, versioned revert and explicit restore before enabling notifications. |
 | [Automatic approval](discovery-data-design.md#prepared-automatic-approval) | Disabled. Activation pending verified source rights, complete issuer evidence, calibrated votes, reviewed pricing, a private writer and launch approval. |
-| Wider source coverage and approved optical roster | Pending in the data rollout. |
-| Independent event inventory and 20-trading-day pilot | Pending. Required to measure usefulness and omissions. |
+| Wider source coverage and verified issuer enrollment | Pending in the data rollout. |
+| Independent event inventory and ongoing evaluation | Pending. Required to measure usefulness and omissions. |
 | Ranking C activation and no-hint discovery evaluation | Implementation available. Paid evaluation and per-skill promotion pending. |
 | Daily report delivery and weekly/monthly evaluation notices | Pending separate rollout. |
 | 30/90/180-day market outcome tracking | Pending as observations mature. |
 | Tailscale and remote Codex access | Pending. |
 | Langfuse or another cost and observability platform | Pending. |
-| Dedup E, recursive improvement, discovery source pool and Go/Rust rewrite | Future improvements retained. |
+| Dedup E, recursive improvement and Go/Rust rewrite | Future improvements retained. |
 
 The [news worker](v2-capture.md#discovery-and-search) can collect private leads independently of this plan. It cannot approve a theme or trigger an alert.

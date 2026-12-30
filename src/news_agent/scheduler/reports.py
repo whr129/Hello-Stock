@@ -174,6 +174,10 @@ class DailyResearchReportService:
             envelope = await read_query(session, "get_market_changes", {"limit": 100}, now=now)
             if not envelope.get("run_id"):
                 raise RuntimeError("No completed v2 research run is available")
+            cutoff = datetime.fromisoformat(envelope["as_of"])
+            local_day = cutoff.astimezone(ZoneInfo(metadata["timezone"])).date()
+            if cutoff > now or local_day.isoformat() != metadata["report_date"]:
+                raise RuntimeError("No completed v2 research run for this report date")
             previous = await session.scalar(
                 select(RuntimeRun)
                 .where(

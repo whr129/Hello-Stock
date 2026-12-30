@@ -177,8 +177,6 @@ def test_shadow_rules_and_verified_feedback_stay_private_and_do_not_promote():
         ],
         "deliveries": [delivery],
         "feedback": [feedback, feedback | {"chat_id": 30}],
-        "pilot_deliveries": [delivery],
-        "pilot_feedback": [],
     }
     result = compare_policies(data)
     assert not result["promotion_allowed"]
@@ -189,8 +187,10 @@ def test_shadow_rules_and_verified_feedback_stay_private_and_do_not_promote():
     assert result["policies"]["proposed"]["thin_industry_irrelevant"] == ["first"]
     assert result["post_launch"]["responded"] == 1
     assert result["post_launch"]["rejected_feedback"] == 1
-    assert result["pilot"]["useful_fraction_of_responses"] is None
-    assert result["pilot"]["response_rate"] == 0
+    data["feedback"] = []
+    unrated = compare_policies(data)["post_launch"]
+    assert unrated["useful_fraction_of_responses"] is None
+    assert unrated["response_rate"] == 0
 
 
 def test_withdrawn_revision_survives_replay():

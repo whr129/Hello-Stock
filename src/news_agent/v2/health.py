@@ -13,13 +13,12 @@ from news_agent.ingestion.polling import poll_interrupted, poll_paused, poll_tim
 from news_agent.settings import Settings, get_settings
 from news_agent.storage.database import create_session_factory
 from news_agent.storage.models import Source
-from news_agent.v2.eligibility import PILOT_FEEDS, approved_source
-from news_agent.v2.models import UniverseMember, UniverseVersion
-from news_agent.v2.projection import covered_issuers
+from news_agent.v2.eligibility import MACRO_FEEDS, approved_source
+from news_agent.v2.feed_catalog import ISSUER_FEEDS
 
 
 def feed_health(sources: list[Source], now: datetime) -> dict[str, dict[str, int]]:
-    result = {kind: {"approved": 0, "fresh": 0, "errors": 0} for kind in PILOT_FEEDS}
+    result = {kind: {"approved": 0, "fresh": 0, "errors": 0} for kind in MACRO_FEEDS}
     for source in sources:
         kind = approved_source(source)
         if kind == "issuer_release":
@@ -92,21 +91,6 @@ async def health_report(
         async def row(sql: str) -> dict:
             return dict((await session.execute(text(sql), params)).mappings().one())
 
-        active = await session.scalar(
-            select(UniverseVersion).where(
-                UniverseVersion.active,
-                UniverseVersion.effective_at <= now,
-                UniverseVersion.imported_at <= now,
-                UniverseVersion.activated_at <= now,
-            )
-        )
-        members = []
-        if active:
-            members = list(
-                await session.scalars(
-                    select(UniverseMember).where(UniverseMember.list_version == active.list_version)
-                )
-            )
         sources = list(
             await session.scalars(
                 select(Source).where(
@@ -115,12 +99,6 @@ async def health_report(
                 )
             )
         )
-        matched = covered_issuers(sources, members, now, active.activated_at) if active else set()
-        roster = {
-            "active_versions": int(active is not None),
-            "active_members": len(members),
-            "issuer_feeds_matched": len(matched),
-        }
         feeds = feed_health(sources, now)
         collection = source_collection_health(sources, now)
         discovery = await row("""
@@ -178,13 +156,6 @@ async def health_report(
               (SELECT count(*) FROM runtime_runs WHERE workflow='daily_research_report'
                AND metadata->>'delivery_status'='unknown') AS unknown_reports,
               (SELECT count(*) FROM alert_feedback) AS feedback_responses
-        """)
-        projections = await row("""
-            SELECT count(*) AS completed,
-              max(cutoff) AS latest_cutoff, max(completed_at) AS latest_completed_at
-            FROM projection_runs WHERE status='completed' AND cutoff<=:now AND completed_at<=:now
-              AND list_version IN (SELECT list_version FROM universe_versions
-                WHERE active AND activated_at<=:now AND effective_at<=:now AND imported_at<=:now)
         """)
         scheduler = await row("""
             SELECT count(*) AS runs,
@@ -277,10 +248,8 @@ async def health_report(
     issuer_feeds = feeds.get("issuer_release")
     if not issuer_feeds:
         gaps.append("company_feed_unavailable")
-    elif len(matched) < len(members):
+    elif issuer_feeds["approved"] < len(ISSUER_FEEDS):
         gaps.append("company_feed_partial")
-    if not members:
-        gaps.append("active_roster_missing")
     if discovery["companies"]:
         stamp = discovery["latest_feed_time"]
         if not stamp or datetime.fromisoformat(stamp) < now - timedelta(hours=1):
@@ -300,9 +269,6 @@ async def health_report(
         history_warnings.append("publication_time_missing_24h")
     if delivery["unknown_alerts"] or delivery["unknown_reports"]:
         gaps.append("unresolved_telegram_delivery")
-    latest = projections["latest_cutoff"]
-    if latest is None or latest < now - timedelta(hours=26):
-        gaps.append("completed_projection_missing_or_stale")
     if assessments["unknown"] or any(v["outstanding_reserved_usd"] for v in budgets.values()):
         gaps.append("assessment_reservations_require_review")
     if collection["current_errors"]:
@@ -324,14 +290,12 @@ async def health_report(
         "gaps": gaps,
         "history_warnings": history_warnings,
         "flags": flags,
-        "roster": roster,
         "headline_discovery": discovery,
         "feeds": feeds,
         "observations_24h": observations,
         "research_assessments_24h": assessments,
         "budgets": budgets,
         "delivery": delivery,
-        "projections": projections,
         "scheduler_24h": scheduler,
         "scheduler_current": scheduler_current,
         "scheduler_trace_diagnostics": scheduler_traces,

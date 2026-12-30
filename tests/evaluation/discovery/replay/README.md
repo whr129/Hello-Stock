@@ -27,7 +27,7 @@ test the accounting only.
 Use a new ignored folder such as `data/replay-dev/`. Keep the permitted text,
 source permissions and labels private. Do not copy the synthetic policy to a
 real source. Record the code revision, scope, review date, exclusions, source
-outages and independent reviewer in the trial log. Group related issuers,
+outages and independent reviewer in the evaluation log. Group related issuers,
 amendments and reprints before splitting development and later holdout periods.
 
 1. Create [manifest.json](manifest.json) with `dataset` set to `development`
@@ -100,7 +100,7 @@ corrections never rewrite earlier snapshots.
   missed reversals, issuer mismatches and coverage gaps before expanding. This
   diagnostic does not measure independent event support across publishers,
   product discovery, field-level or citation accuracy, theme approval, delivery,
-  or investment outcomes. Follow the [pilot](../../../../docs/discovery-pilot.md)
+  or investment outcomes. Follow the [scorecard](../../../../docs/discovery-evaluation.md#scorecard)
   for those separate checks.
 
 ## Check collection before replay
@@ -148,7 +148,7 @@ CLI or test suite at the tunnel.
 
 ## Use public V2 observations without writing a text export
 
-For the nine [fixed V2 issuer feeds](../../../../src/news_agent/v2/pilot_sources.py),
+For the nine [fixed V2 issuer feeds](../../../../src/news_agent/v2/feed_catalog.py),
 run the same comparison **inside an isolated local PostgreSQL snapshot**.
 Use only permission-reviewed public sources and their public observation rows.
 The snapshot needs the V2 `sources` and `market_observations` columns.

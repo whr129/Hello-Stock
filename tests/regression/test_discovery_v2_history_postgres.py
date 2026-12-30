@@ -13,8 +13,8 @@ from test_alert_storage_postgres import URL, safe_url
 
 from news_agent.evaluation.discovery import v2_history
 from news_agent.storage.models import Source
+from news_agent.v2.feed_catalog import ISSUER_FEEDS
 from news_agent.v2.models import MarketObservation
-from news_agent.v2.pilot_sources import ISSUER_FEEDS
 
 FEED, PREFIX, ISSUER = ISSUER_FEEDS["AMD"]
 RELEASE = "https://ir.amd.com" + PREFIX + "123/fictional"

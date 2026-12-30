@@ -30,6 +30,7 @@ from news_agent.v2.models import Theme, UniverseMember, UniverseVersion
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 Ticker = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9.\-]{0,15}$")]
+V2_UNIVERSE_SIZE = 500
 
 
 class IssuerInput(BaseModel):
@@ -60,8 +61,7 @@ class UniverseInput(BaseModel):
     effective_at: datetime
     source: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
     currency: str = Field(pattern="^USD$")
-    focus_size: int | None = Field(default=None, strict=True, ge=1, lt=500)
-    members: list[IssuerInput] = Field(min_length=1)
+    members: list[IssuerInput] = Field(min_length=V2_UNIVERSE_SIZE)
 
     @field_validator("effective_at")
     @classmethod
@@ -72,10 +72,6 @@ class UniverseInput(BaseModel):
 
     @model_validator(mode="after")
     def unique_identities(self):
-        if self.focus_size is None and len(self.members) < 500:
-            raise ValueError("A smaller roster requires an explicit focus_size")
-        if self.focus_size is not None and len(self.members) != self.focus_size:
-            raise ValueError("Focused membership must match focus_size exactly")
         identities, aliases = set(), set()
         for member in self.members:
             if member.issuer_id in identities:
@@ -88,7 +84,7 @@ class UniverseInput(BaseModel):
             if member.valuation_date > self.effective_at.date():
                 raise ValueError("valuation_date cannot follow the effective date")
         self.members.sort(key=lambda member: (-member.market_cap, member.issuer_id))
-        self.members = self.members[:500]
+        self.members = self.members[:V2_UNIVERSE_SIZE]
         return self
 
     def fingerprint(self) -> str:
@@ -199,11 +195,11 @@ async def import_universe(
     }
 
 
-async def members_as_of(session: AsyncSession, cutoff: datetime) -> list[UniverseMember]:
+async def universe_as_of(session: AsyncSession, cutoff: datetime) -> UniverseVersion | None:
     if cutoff.tzinfo is None or cutoff.utcoffset() is None:
         raise ValueError("cutoff must be timezone-aware")
     version = await session.scalar(
-        select(UniverseVersion.list_version)
+        select(UniverseVersion)
         .where(
             UniverseVersion.effective_at <= cutoff,
             UniverseVersion.imported_at <= cutoff,
@@ -216,12 +212,20 @@ async def members_as_of(session: AsyncSession, cutoff: datetime) -> list[Univers
         )
         .limit(1)
     )
+    # Check after ordering so retirement cannot reactivate an earlier roster.
+    if version and version.retired_at is not None and cutoff >= version.retired_at:
+        return None
+    return version
+
+
+async def members_as_of(session: AsyncSession, cutoff: datetime) -> list[UniverseMember]:
+    version = await universe_as_of(session, cutoff)
     if version is None:
         return []
     return list(
         await session.scalars(
             select(UniverseMember)
-            .where(UniverseMember.list_version == version)
+            .where(UniverseMember.list_version == version.list_version)
             .order_by(UniverseMember.rank)
         )
     )
@@ -288,7 +292,7 @@ async def _run(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("file", help="Dated USD roster with focus_size or 500+ eligible issuers")
+    parser.add_argument("file", help="Legacy V2 top-500 roster, independent of discovery")
     parser.add_argument("--review", help="Evidence manifest for the exact activation input")
     parser.add_argument("--previous", help="Previous JSON roster for an offline preview")
     parser.add_argument("--apply", action="store_true", help="Store the validated roster")

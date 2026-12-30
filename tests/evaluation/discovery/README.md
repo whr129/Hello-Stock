@@ -1,6 +1,6 @@
 # Run the discovery benchmark
 
-[Scorecard](../../../docs/discovery-evaluation.md) · [Scoring code](../../../src/news_agent/evaluation/discovery/) · [Trial](../../../docs/discovery-pilot.md)
+[Scorecard](../../../docs/discovery-evaluation.md) · [Scoring code](../../../src/news_agent/evaluation/discovery/)
 
 From the repository root with development dependencies installed, run the
 following commands. They need no database, models, credentials or internet.
@@ -25,7 +25,7 @@ and uses a different input format from the recordings below.
 
 1. Use one private folder under ignored `data/` for each system and split.
    Freeze the source manifest, cutoffs, rights, owner history, expected tasks,
-   thresholds, code revision, model, skill and prompt versions in the trial log.
+   thresholds, code revision, model, skill and prompt versions in the experiment log.
    Never feed labels to the system. Use pseudonymous IDs. Keep private texts,
    credentials and unredacted traces out of the pack.
 2. Produce one or more `*.labels.jsonl` files and matching `*.observations.jsonl`
@@ -42,13 +42,13 @@ and uses a different input format from the recordings below.
    Freeze the manifest independently of predictions. A digest detects changes
    against that manifest. It cannot establish the provenance of a label.
 4. Reuse the same sealed labels across arms. Keep demo and real rows separate.
-   Store the resulting Markdown and JSON reports privately alongside the trial
+   Store the resulting Markdown and JSON reports privately alongside the experiment
    log. Compare only identical benchmark versions and label hashes.
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m news_agent.evaluation.discovery --pack data/trial --label-digest
-PYTHONPATH=src .venv/bin/python -m news_agent.evaluation.discovery --pack data/trial
-PYTHONPATH=src .venv/bin/python -m news_agent.evaluation.discovery --pack data/trial --json
+PYTHONPATH=src .venv/bin/python -m news_agent.evaluation.discovery --pack data/comparison --label-digest
+PYTHONPATH=src .venv/bin/python -m news_agent.evaluation.discovery --pack data/comparison
+PYTHONPATH=src .venv/bin/python -m news_agent.evaluation.discovery --pack data/comparison --json
 ```
 
 ## Recording contract

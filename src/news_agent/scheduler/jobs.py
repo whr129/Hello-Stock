@@ -4,7 +4,7 @@ import signal
 import sys
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
-from datetime import UTC, datetime
+from datetime import datetime
 from time import monotonic
 from typing import Any
 
@@ -43,22 +43,6 @@ async def run_scheduler_once(
     return result
 
 
-async def _research_cycle(
-    factory: async_sessionmaker,
-    score: Callable[[], Awaitable[dict[str, int]]],
-    *,
-    publish: bool,
-) -> dict[str, int | None]:
-    """Allow scoring-only rehearsals. Live latest readers still require publication."""
-    result = await score()
-    if not publish:
-        return dict(result)
-    from news_agent.v2.projection import publish_projection
-
-    run_id = await publish_projection(factory, cutoff=datetime.now(UTC))
-    return {**result, "run_id": run_id}
-
-
 async def _legacy_theme_cycle(factory: async_sessionmaker, settings: Settings) -> dict:
     """Recheck local settings around writes. A live handoff still needs a database fence."""
     from news_agent.v2.discovery import discover_themes
@@ -88,19 +72,7 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
             tasks.create_task(_bulk_scheduler_loop(settings, factory, stop), name="bulk-research")
             if settings.change_capture_enabled:
                 from news_agent.v2.headlines import collect_headlines
-                from news_agent.v2.scoring import ResearchScoringService
 
-                scoring = ResearchScoringService(factory, settings)
-                stack.push_async_callback(scoring.aclose)
-
-                tasks.create_task(
-                    _market_periodic(
-                        "research_projection",
-                        lambda: _research_cycle(factory, scoring.process_once, publish=True),
-                        900, trace, stop,
-                    ),
-                    name="research-projection",
-                )
                 tasks.create_task(
                     _market_periodic(
                         # Allow for jitter around the persistent 15-minute poll limit.

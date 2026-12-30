@@ -16,8 +16,8 @@ import pandas as pd
 
 from news_agent.alerts.openai_decision import OpenAIDecisionClient
 from news_agent.settings import get_settings
+from news_agent.v2.feed_catalog import ISSUER_FEEDS, issuer_release_url
 from news_agent.v2.models import MarketObservation
-from news_agent.v2.pilot_sources import ISSUER_FEEDS, issuer_release_url
 from news_agent.v2.replay import MAX_FILE_BYTES, _validate, outcome, timestamp
 from news_agent.v2.scoring import (
     PROMPT_VERSION,

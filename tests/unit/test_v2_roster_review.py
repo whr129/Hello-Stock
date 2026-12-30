@@ -44,26 +44,14 @@ def test_review_requires_provenance_and_exact_input():
     assert "evidence_must_cover_every_input_issuer" in review_roster(candidate, review)["gaps"]
 
 
-def test_focused_review_requires_exact_size_and_dated_common_share_evidence():
+def test_retired_subset_and_estimated_cap_cannot_activate_a_v2_roster():
     candidate, review = inputs()
-    row = review["evidence"][0]
-    row.update(valuation_basis="common_equity_estimate_usd", shares_as_of="2026-11-01",
-               shares_url="https://example.com/issuer-report")
-    assert "issuer-0000:estimate_cannot_select_top_500" in review_roster(candidate, review)["gaps"]
     raw = json.loads(candidate)
     raw.update(focus_size=6, members=raw["members"][:6])
-    review["evidence"] = review["evidence"][:6]
-    candidate = json.dumps(raw).encode()
-    review["candidate_sha256"] = hashlib.sha256(candidate).hexdigest()
-    assert review_roster(candidate, review)["ready_for_import"]
-    for invalid in (5, 7, 0, True, None):
-        assert "invalid_universe_payload" in review_roster(
-            json.dumps(raw | {"focus_size": invalid}).encode()
-        )["gaps"]
-    row["shares_as_of"] = "2026-12-01"
-    assert "issuer-0000:future_share_count" in review_roster(candidate, review)["gaps"]
-    del row["shares_url"]
-    assert "issuer-0000:missing_share_count_evidence" in review_roster(candidate, review)["gaps"]
+    assert "invalid_universe_payload" in review_roster(json.dumps(raw).encode())["gaps"]
+    review["evidence"][0]["valuation_basis"] = "common_equity_estimate_usd"
+    with pytest.raises(ValueError, match="valuation_basis"):
+        review_roster(candidate, review)
 
 
 def test_review_does_not_promote_provisional_data():

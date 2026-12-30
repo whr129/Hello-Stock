@@ -1,6 +1,6 @@
 # Discovery verification and release decisions
 
-[Engineering plan](discovery-engineering.md) · [Product scorecard](discovery-pilot.md#scorecard) · [Upgrade runbook](discovery-migration.md)
+[Engineering plan](discovery-engineering.md) · [Product scorecard](discovery-evaluation.md#scorecard) · [Upgrade runbook](discovery-migration.md)
 
 See the [evaluation framework](discovery-evaluation.md) for current baseline
 results, measurement definitions and proposed thresholds. The [offline scorer](../tests/evaluation/discovery/README.md)
@@ -8,7 +8,7 @@ accepts frozen observations for themes, daily and weekly ranking, MCP and skills
 
 **Release protocol.** Freeze fixtures and the scorecard before implementation.
 A deterministic replay can prove state transitions and evidence handling.
-The prospective trial measures detection lag and usefulness. Keep the six-company
+Ongoing evaluation measures detection lag and usefulness. Keep historical
 ranking results separate from the [theme price study](discovery-monitoring.md).
 
 ## Walkthrough A
@@ -64,8 +64,8 @@ skips. Never aim destructive fixtures or the answer evaluator at production.
 
 ## P0 deduplication benchmark
 
-**Selected method · Dedup D.** Run this comparison before the prospective discovery
-trial. Method letters here identify duplicate matching strategies. Release
+**Selected method · Dedup D.** Run this comparison before activating the matching
+policy. Method letters here identify duplicate matching strategies. Release
 milestones use a separate sequence.
 
 | Method | Candidate retrieval | How to decide |
@@ -259,8 +259,8 @@ injection. Test values just above, at and below each [vote threshold](discovery-
 Use the [proposed minimum samples, effect size and uncertainty rule](discovery-evaluation.md#ranking-b-versus-c)
 for the first paired benchmark. Change them only before sealing the holdout.
 
-This comparison selects a report policy before the private trial. It is
-independent of the optical and broader product trials, also called B and C.
+This comparison selects a report policy independently of source expansion.
+B and C here identify ranking methods.
 Start offline with recorded model responses. Reserve live calls for an
 authorized evaluation within the [shared limit](discovery-data-design.md#spending-and-calibration).
 
@@ -298,7 +298,7 @@ passage references, dates, omissions and side effects** before scoring prose.
 | Scenario | Oracle |
 | --- | --- |
 | Discover → trace → verify → challenge → return | Carry one `read_pin` through the first four steps. Compare explicit boundaries for the fifth. Match permitted citations across MCP, restricted local reads and export. Verify no phantom contract. |
-| No snapshot or prior report | Remove projection grants. Exercise all seven tools and five skills with an empty archive, then with unrelated runs. Identical authorized evidence and B results. Find a verified release outside the pilot by topic. No refresh, write, charge or send by MCP. |
+| No snapshot or prior report | Remove projection grants. Exercise all seven tools and five skills with an empty archive, then with unrelated runs. Identical authorized evidence and B results. Find a verified release by topic without an evaluation-roster restriction. No refresh, write, charge or send by MCP. |
 | Time and private state | Insert a late approval and backfill between calls. Reject a changed or expired cursor. Keep the original pin stable. Verify DST, explicit dates, a first view, old V2 replies and on-demand reads between scheduled sends. Only a compatible confirmed delivery advances its baseline. |
 | Ranking and corrections | Verify deterministic ties, incomparable scale, missing scores, thinning coverage and negative momentum. Withdraw a delivered theme outside the ten. Show its correction first. Suppress ten repeats and recover rank eleven. A fifth call with work pending produces a partial result. |
 | Skill and policy boundaries | Check all five files, digests and read-only profiles in the built image. Match scheduled and requested B results at equal scope, baseline and cutoff. Deny unknown skills, altered digests, extra tools, injected instructions and over-budget calls. No read of chat or owner data through MCP. |
@@ -333,12 +333,12 @@ the owner’s novelty or usefulness rating.
 
 | Decision | Predeclare and run | Pass, hold or stop |
 | --- | --- | --- |
-| B · Optical | Pass the [deduplication benchmark](#p0-deduplication-benchmark). Run the [prospective protocol](discovery-pilot.md#prospective-discovery-trial) over 20 US trading sessions at 18:00 New York. Freeze calendar, roster, sources, code, model, prompts, time and budget. | Audit every eligible mechanism, including omissions. Require [approval quality](#approval-quality) and the common gates below. A pass earns one further industry trial. |
-| C · Broader | Repeat in grid and energy. Run a fresh 20-session no-hint period with an unseen industry. | Require B gates, no regression on the frozen case set, and one supported theme with an indirect beneficiary in the holdout. No eligible theme is inconclusive. |
-| D · P1 | Run [five matched comparisons](discovery-pilot.md#p1-comparisons) one at a time on frozen P0 with untouched cases. | Retain only passing additions. Never change a running B or C comparison. |
-| E · Telegram | Verify primary coverage, 20 baseline trading days, four weeks of paired rankings, seven consecutive reviewed delivery previews and independent miss review. Keep legacy and new studies separate. | Require C success, selected D features passing, named owner opt-in, budget and permissions, exact replies and zero unresolved critical misses, unsupported citations, privacy issues or ambiguous sends. |
+| P0 discovery | Pass the [deduplication benchmark](#p0-deduplication-benchmark). Evaluate dated inputs from the production roster. Freeze sources, code, model, prompts, cutoffs and budget for each comparison. | Audit eligible mechanisms, including omissions. Require [approval quality](#approval-quality) and the common checks below. No fixed session count or separate company cohort. |
+| Broader coverage | Test fresh dates and an unseen industry without sector or ticker hints. | Review source access, regression results and supported indirect beneficiaries. Missing eligible cases remain inconclusive. |
+| P1 | Run [matched comparisons](discovery-evaluation.md#p1-comparisons) one at a time on frozen P0 with untouched cases. | Retain only passing additions. Never change an active comparison. |
+| Telegram | Verify coverage, independent miss review, delivery previews, controls and recovery. | Require named owner opt-in, budget and permissions, exact replies and zero unresolved critical misses, unsupported citations, privacy issues or ambiguous sends. |
 
-**Common gates.** Limit daily briefs to two slots total. Review the independent
+**Common checks.** Limit daily briefs to two slots total. Review the independent
 inventory of events, eligible mechanisms, earliest qualification times and
 first correct approvals. Measure delay from eligibility to approval and to the
 first supported brief. Keep prior exposure and unreviewed cases visible.

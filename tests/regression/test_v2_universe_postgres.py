@@ -1,6 +1,6 @@
 """Run against the same explicit disposable database as the existing migration suite."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -14,8 +14,8 @@ pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL r
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("size", [500, 6])
-async def test_atomic_roster_import_and_idempotent_activation(sessions, size):  # noqa: F811
+async def test_atomic_roster_import_and_idempotent_activation(sessions):  # noqa: F811
+    size = 500
     payload = {
         "list_version": "placeholder",
         "effective_at": "2026-12-01T00:00:00Z",
@@ -35,8 +35,6 @@ async def test_atomic_roster_import_and_idempotent_activation(sessions, size):  
             for i in range(size)
         ],
     }
-    if size < 500:
-        payload["focus_size"] = size
     payload["list_version"] = "synthetic-" + uuid4().hex
     payload["effective_at"] = datetime.now(UTC).isoformat()
     roster = UniverseInput.model_validate(payload)
@@ -68,3 +66,37 @@ async def test_atomic_roster_import_and_idempotent_activation(sessions, size):  
     async with sessions.begin() as session:
         saved = await session.get(UniverseMember, (roster.list_version, "issuer-0000"))
         assert saved.name == "Company 0"
+
+
+async def test_old_roster_is_retained_but_cannot_supply_new_issuer_links(sessions):  # noqa: F811
+    now = datetime.now(UTC)
+    key = uuid4().hex
+    async with sessions() as session:
+        session.add(
+            UniverseVersion(
+                list_version=key,
+                effective_at=now,
+                imported_at=now,
+                activated_at=now,
+                retired_at=now + timedelta(seconds=1),
+                source="archived",
+                fingerprint=key,
+            )
+        )
+        await session.flush()
+        session.add(
+            UniverseMember(
+                list_version=key,
+                rank=1,
+                issuer_id=key,
+                ticker="OLD",
+                name="Historical",
+                industry="Test",
+                market_cap=100,
+                valuation_date=now.date(),
+            )
+        )
+        await session.flush()
+        assert [m.issuer_id for m in await members_as_of(session, now)] == [key]
+        assert await members_as_of(session, now + timedelta(seconds=1)) == []
+        assert (await session.get(UniverseMember, (key, key))).ticker == "OLD"

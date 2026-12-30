@@ -22,8 +22,8 @@ from news_agent.discovery.writer import Document, capture, fingerprint, register
 from news_agent.settings import Settings, get_settings
 from news_agent.storage.database import create_session_factory
 from news_agent.storage.models import Source
+from news_agent.v2.feed_catalog import ISSUER_FEEDS, issuer_release_url, issuer_source_ticker
 from news_agent.v2.models import MarketObservation
-from news_agent.v2.pilot_sources import ISSUER_FEEDS, issuer_release_url, issuer_source_ticker
 
 
 class Enrollment(Contract):

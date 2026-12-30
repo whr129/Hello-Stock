@@ -1,5 +1,6 @@
 """Private requested reads. No scheduler, approval, notification or delivery-baseline writes."""
 
+import asyncio
 import logging
 import re
 from dataclasses import replace
@@ -13,22 +14,25 @@ from telegram.ext import ContextTypes
 from news_agent.agent.router import NON_TICKER_WORDS, skills_response
 from news_agent.bot.access import private_reader
 from news_agent.bot.handlers import split_telegram_message
+from news_agent.bot.pool_evidence import pool_evidence
 from news_agent.bot.public_evidence import public_evidence
 from news_agent.bot.research_replies import (
     GENERAL_REPLY,
     ITEM_NUMBER,
+    PoolReference,
     remember_report,
     resolve_reply,
 )
 from news_agent.bot.research_status import research_status
 from news_agent.discovery.delivery import PrivateInbox
 from news_agent.discovery.reports import Report, ReportDateError, ReportRequest, _render, run_report
+from news_agent.ingestion.dedupe import normalize_title
 from news_agent.research.extraction import _alias_map_from_settings
 from news_agent.research.reporting import format_source_health
 from news_agent.settings import Settings
 from news_agent.storage.repositories import SourceRepository
 from news_agent.v2.client import read_discovery
-from news_agent.v2.pilot_sources import ISSUER_FEEDS
+from news_agent.v2.feed_catalog import ISSUER_FEEDS
 
 logger = logging.getLogger(__name__)
 EXPLICIT_SYMBOL = re.compile(r"\$[a-zA-Z]{1,5}(?:[.-][a-zA-Z])?|[A-Z]{1,5}(?:[.-][A-Z])?")
@@ -37,20 +41,22 @@ MENU = {
     "help": "How to test the research bot",
     "status": "Feed health, collection times and discovery budget",
     "discovery": "Private leads and latest deduplication counts",
+    "leads": "Unverified discovery pool links observed in seven days",
     "evidence": "Find public press links by company or topic",
     "evidence_today": "Today's public market headlines with links",
     "research": "Daily research or a named company",
     "weekly": "Weekly research review",
     "company": "Company milestones and supporting events",
     "themes": "Approved themes and linked companies",
-    "changes": "Latest completed V2 research",
-    "timeline": "Completed V2 company timeline",
+    "changes": "Archived V2 research",
+    "timeline": "Archived V2 company timeline",
     "skills": "Research, sources, memory and administration",
 }
 HELP = """Hello Stock · Private research
 
 /status — Check collection and coverage
 /discovery — Inspect private leads and copies
+/leads [ticker] — Unverified discovery links observed in seven days
 /evidence NVDA — Search seven days of public headlines
 /evidence_today — Today's public market headlines, unverified
 
@@ -61,7 +67,7 @@ HELP = """Hello Stock · Private research
 /theme memory — Investigate one theme
 
 Try “NVDA”, “What happened with NVDA?” or /research yesterday.
-Without a verified roster, current company and daily or weekly requests show unverified press.
+Without a verified roster, current reports show public press and unverified discovery leads.
 Use YYYY-MM-DD for a past date. Reply to a result with “evidence 1” for its exact source.
 
 /changes and /timeline NVDA open the earlier V2 views. /skills lists other commands.
@@ -189,19 +195,66 @@ def _research_text(text: str, settings: Settings) -> str:
     return text
 
 
-async def _press(factory, now, *, query="", since=None, observation_id=None, gap=False):
+async def _press(
+    factory,
+    now,
+    *,
+    query="",
+    since=None,
+    observation_id=None,
+    gap=False,
+    pool_limit=0,
+    pool_only=False,
+    pool_ranking="B",
+):
     if query and (len(query) > 128 or not re.fullmatch(r"\$?[\w .+-]+", query)):
         return CLARIFY
-    items = await public_evidence(factory, query, now, since=since, observation_id=observation_id)
+    items = (
+        []
+        if pool_only
+        else await public_evidence(factory, query, now, since=since, observation_id=observation_id)
+    )
+    if pool_only or pool_limit:
+        try:
+            async with asyncio.timeout(2):
+                leads = await pool_evidence(
+                    factory,
+                    now,
+                    query=query,
+                    since=since,
+                    observation_id=observation_id,
+                    ranking=pool_ranking,
+                )
+            titles = {normalize_title(row["title"]) for row in items}
+            urls = {row.get("source", "").split("\n")[-1] for row in items}
+            items = list(items)
+            max_items = len(items) + (pool_limit or 10)
+            for row in leads:
+                title = normalize_title(row["title"])
+                url = row.get("source", "").split("\n")[-1]
+                if title in titles or (url and url in urls):
+                    continue
+                items.append(row)
+                if len(items) == max_items:
+                    break
+                titles.add(title)
+                urls.add(url)
+        except Exception as exc:
+            logger.warning("Discovery pool read unavailable (%s)", type(exc).__name__)
+            if pool_only:
+                return "Discovery pool links are temporarily unavailable. Try /status."
     if observation_id is not None and not items:
         return "The original article is unavailable or superseded. No replacement was used."
     window = "Last seven days"
     if since is not None and now - since <= timedelta(hours=25):
         window = "Today"
+    if pool_only:
+        window = "Observed last seven days"
     label = f"{query} · {window}" if query else window
     reason = "No verified issuer roster at this cutoff. No ranking was produced." if gap else ""
     if not items:
-        return f"{reason}\n{label} · No matching public headlines available.".strip()
+        missing = "discovery pool links" if pool_only else "public headlines"
+        return f"{reason}\n{label} · No matching {missing} available.".strip()
     req = ReportRequest(
         skill="public-news",
         subject=None if observation_id else label[:128],
@@ -240,7 +293,17 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
             "\n\n" + skills_response(private_research=True) if command == "/skills" else ""
         )
     if command in {"/status", "/discovery", "/researchstatus"}:
-        return await research_status(factory, settings, discovery=command == "/discovery")
+        status = await research_status(factory, settings, discovery=command == "/discovery")
+        if command == "/discovery":
+            status += "\n/leads [ticker] — Unverified discovery links observed in seven days."
+        return status
+    if command == "/leads":
+        query = parts[1].strip().lstrip("$").upper() if len(parts) > 1 else ""
+        if query and not re.fullmatch(r"[A-Z]{1,5}(?:[.-][A-Z])?", query):
+            return "Use /leads or /leads NVDA for discovery links observed in seven days."
+        return await _press(
+            factory, now, query=query, pool_only=True, pool_ranking=settings.discovery_pool_ranking
+        )
     if command == "/sourcehealth":
         async with factory() as session:
             return format_source_health(await SourceRepository(session).list_all())
@@ -311,6 +374,10 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
             ):
                 return None
             return "No saved evidence for that message. Reply to the original result."
+        if isinstance(selected, PoolReference):
+            return await _press(
+                factory, now, observation_id=selected.observation_id, pool_only=True
+            )
         if isinstance(selected, int):
             return await _press(factory, now, observation_id=selected)
     if selected is None:
@@ -349,26 +416,52 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
             if re.search(r"\s(?:today|\d{4}-\d{2}-\d{2})\??$", text, re.I):
                 local = now.astimezone(ZoneInfo(settings.daily_research_report_timezone))
                 since = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
-            return await _press(factory, now, query=selected.subject, since=since, gap=True)
-        return await _press(factory, now, since=selected.start.astimezone(UTC), gap=True)
+            return await _press(
+                factory,
+                now,
+                query=selected.subject,
+                since=since,
+                gap=True,
+                pool_limit=2,
+                pool_ranking=settings.discovery_pool_ranking,
+            )
+        return await _press(
+            factory,
+            now,
+            since=selected.start.astimezone(UTC),
+            gap=True,
+            pool_limit=5 if selected.skill == "weekly-review" else 2,
+            pool_ranking=settings.discovery_pool_ranking,
+        )
     return selected, report
 
 
 def _pages(req: ReportRequest, report: Report):
     """Keep each page's numbering, warnings and saved references together."""
     label = LABELS[req.skill]
+    pool_only = report.items and all(row.get("pool") for row in report.items)
+    pool_title = "Discovery pool · unverified leads"
+    pool_note = (
+        "Observed time, not publication time. No independent confirmation.\n"
+        "Data via the GDELT Project · https://www.gdeltproject.org/"
+    )
+    if pool_only:
+        label = pool_title
     if req.subject:
         label += " · " + " ".join(req.subject.split())[:80]
     stamp = (req.as_of or req.end).astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
     heading = f"{label}\nAs of {stamp}"
+    if pool_only:
+        heading += "\n" + pool_note
     if report.ranking_note:
         heading += "\n" + report.ranking_note
     if report.selection_note:
         heading += "\n" + report.selection_note
     elif report.fallback:
         heading += "\nUsing the original ranking (B)."
-    if req.skill == "public-news" and len(report.items) > 1:
-        publishers = {item.get("publisher") for item in report.items}
+    press = [item for item in report.items if not item.get("pool")]
+    if req.skill == "public-news" and len(press) > 1:
+        publishers = {item.get("publisher") for item in press}
         if len(publishers) == 1 and None not in publishers:
             heading += "\nOne publisher. No independent confirmation here."
         else:
@@ -399,13 +492,18 @@ def _pages(req: ReportRequest, report: Report):
         card = _render([] if correction else [row], [row] if correction else [], "complete", False)
         if len(card) > 3500:
             card = "Full evidence exceeds the message limit. Request a narrower result."
-        if lines and len(heading + "\n\n".join(lines) + card + hint) > 3800:
+        section = ""
+        if row.get("pool") and not pool_only:
+            section = f"{pool_title}\n{pool_note}\n"
+        if lines and len(heading + "\n\n".join(lines) + section + card + hint) > 3800:
             yield (
                 heading + "\n\n" + "\n\n".join(lines) + hint,
                 replace(report, corrections=corrections, items=items),
             )
             lines, corrections, items = [], [], []
-        lines.append(f"{len(lines) + 1}. {card}")
+        if items and items[-1].get("pool"):
+            section = ""
+        lines.append(f"{section}{len(lines) + 1}. {card}")
         (corrections if correction else items).append(row)
     yield (
         heading + "\n\n" + "\n\n".join(lines) + hint,

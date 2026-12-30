@@ -18,8 +18,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from news_agent.discovery.coverage import Policy
 from news_agent.evaluation.discovery.replay import Expected, Manifest, Observation, evaluate
 from news_agent.storage.models import Source
+from news_agent.v2.feed_catalog import ISSUER_FEEDS, issuer_release_url, issuer_source_ticker
 from news_agent.v2.models import MarketObservation
-from news_agent.v2.pilot_sources import ISSUER_FEEDS, issuer_release_url, issuer_source_ticker
 
 CAP = 2000
 

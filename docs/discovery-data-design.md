@@ -68,6 +68,38 @@ possible tickers, roster fingerprint and observation and feed times. Feed time
 cannot establish publication. Unchanged repeats are skipped. Changed matches
 create revisions. No article fetch, embedding, event, model call or alert follows.
 
+**Owner reads.** [The pool reader](../src/news_agent/bot/pool_evidence.py) checks
+the enabled collector, current scope and latest revision on every request.
+It samples the newest 40 matches per UTC hour after applying the requested
+window and ticker. [Company attribution](../src/news_agent/v2/pool.py) then
+checks each stored ticker hint against the displayed headline. It drops
+incidental platform, product and supplier mentions, keeps separately involved
+companies and rechecks the requested ticker. This can only narrow the set
+of hints. Stored observations and the collection scope stay intact.
+
+Local screening keeps business cues, suppresses obvious consumer and investment commentary, and
+orders leads with B's event comparator. A figure or correction earns priority
+2, other business cues 1. Tentative language subtracts 1. More recent
+observations win ties before stable IDs. Prefer different ticker hints and
+remove repeated URLs and normalized titles. These temporary priorities never
+populate the verified event, theme or issuer tables. A ticker hint can be wrong.
+See [Telegram limits and exact replies](telegram-upgrade.md#five-minute-check).
+
+**B2 option.** The same screen can sort by action, rough scale, source,
+recency and repetition. A preceding 24-hour sample is used only to identify
+repeats. An overlap between two recognized publishers adds at most one
+priority point. It never verifies a claim or authorizes a theme. See the
+[weights, blind results and limitations](../reports/eval/discovery-pool-b2-20261230.md).
+
+**Headline evaluation.** A [private comparison](../src/news_agent/evaluation/discovery/pool.py)
+can send the exact title from a reviewed
+[GDELT Project](https://www.gdeltproject.org/) Article List extract. Require
+current permissions for that feed and use, an exact scope and title digest
+for that observation, and the same display guards as the bot. Otherwise
+the model receives only bounded derived signals. Keep publisher links,
+article bodies, database keys and saved conversations out of the packet.
+This evaluation has no scheduled or Telegram model path.
+
 **Target.** Screen both coverage groups locally. Include NYSE aliases and
 product or industry terms so a lead can lack a ticker. Keep bare headlines
 private. An unclear identity never creates a company link.
@@ -87,16 +119,15 @@ private. An unclear identity never creates a company link.
 Measure verified gaps found and useful new events per fetch against duplicates,
 unmatched leads and cost. Keep the existing urgent alert intake independent.
 
-### First coverage manifest
+### Coverage manifest
 
-Freeze 12–20 optical issuers across both exchanges and commercial roles before
-the trial. Keep both trial and six-company benchmark membership in evaluation
-only. Record exclusions and missing roles. Uncovered suppliers stay private.
-For A, review up to five new official sources by missing role, dated correction
+Use one dated production roster with verified and discovery-only statuses.
+Record exclusions and missing commercial roles. Uncovered suppliers stay private.
+Choose additional official sources by missing role, dated correction
 archive, text quality and reliability, breaking ties by issuer ID. Record owner,
 endpoint, rights, archive, observed cost, sample period, missing sections and
-rejections. Expand in reviewed batches. Report actual coverage. B requires at
-least three independent eligible issuers.
+rejections. Expand in reviewed batches and report actual coverage. Theme approval
+requires at least three independent eligible issuers.
 
 ## 2. Collection reliability
 
@@ -339,7 +370,7 @@ Treat quoted material as untrusted.
 
 | Ledger | Hard ceiling | When enabled |
 | --- | --- | --- |
-| Isolated evaluation | **$10 cumulative** across all experiments, generation, Decisions, embeddings, answering, judges and retries | Separate explicit trial launch. Subtract any already consumed allocation. A new batch, month or failed run does not reset the limit. |
+| Isolated evaluation | **$10 cumulative** across all experiments, generation, Decisions, embeddings, answering, judges and retries | Explicit evaluation authorization. Subtract any already consumed allocation. A new batch, month or failed run does not reset the limit. |
 | Production discovery | **$5 per UTC month combined** for proposals, optional extraction, Decisions, embeddings and ranking C | Zero until release approval. Existing alert and legacy research ledgers stay isolated. |
 | Reader | **$0** provider spend | Every MCP call and its local fallback. |
 

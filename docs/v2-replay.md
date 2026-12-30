@@ -94,8 +94,10 @@ scores, outcomes and labels. Keep the key hidden until review ends.
 ## Prospective audit
 
 Use a private directory with `umask 077`. Supply a frozen schedule as a JSON
-object containing a `cutoffs` array of timezone-aware timestamps. Choose exactly
-one scheduled snapshot per expected market session before inspecting outcomes.
+object containing a `cutoffs` array of timezone-aware timestamps. For an archived
+period, choose the expected snapshots before inspecting outcomes. New research
+evaluation uses the [discovery scorecard](discovery-evaluation.md), with no
+scheduled snapshot or fixed-session trial requirement.
 Missing timestamps stay visible. Do not round to the nearest successful snapshot.
 
 ~~~bash
@@ -142,25 +144,26 @@ cannot infer expected dates with no snapshot. Complete these audits from indepen
 reviewed records and explicit expected cutoffs before a release decision. The replay
 engine does not automatically turn `export_gaps` into a release gate.
 
-## Alert-policy trial
+## Alert-policy comparison
 
 ```bash
-python -m news_agent.v2.shadow private-trial.json private-trial-result.json
+python -m news_agent.v2.shadow private-policy.json private-policy-result.json
 ```
 
-The trial compares `policies.current` and `policies.proposed`, each with a materiality
+The evaluator compares `policies.current` and `policies.proposed`, each with a materiality
 threshold, cooldown and strict-source flag. Dated event records include decision and
 assessment times, revision, eligibility, issuer IDs and optional independent labels.
 It simulates source gating, thresholds, cooldown and deduplication. Production
 quiet-hours, every delivery rule and correction policy require separate checks.
 
-Optional confirmed-delivery and verified-feedback records support private cohort
-comparisons. Match delivery, user, chat and timestamps. No response remains unlabeled.
-Results always set `promotion_allowed=false`; no trial changes production settings.
+Optional `deliveries` and `feedback` records supply the `post_launch` feedback
+summary. Match delivery, user, chat and timestamps. No response remains unlabeled.
+Results always set `promotion_allowed=false`; the comparison cannot change production settings.
 
 ## Validation
 
 Offline tests cover current revocation, chronology, metadata gaps, price windows,
 blinded exports and authorized feedback. Real-data usefulness, judge calibration,
-critical misses and production delivery still require the planned pilot. No export,
-replay or policy trial issues model calls or sends Telegram messages.
+critical misses and production delivery require the [ongoing evaluation and release
+checks](discovery-evaluation.md). There is no fixed-session trial requirement.
+No export, replay or policy comparison issues model calls or sends Telegram messages.

@@ -54,6 +54,32 @@ def _publisher(
     return host, host
 
 
+def display_evidence(title: str, raw_url: str) -> tuple[str, str] | None:
+    """Apply the shared public headline and link display guards."""
+    if len(raw_url) > 2048 or re.search(r"[\s\x00-\x1f]", raw_url):
+        return None
+    try:
+        url = canonicalize_public_url(raw_url)
+    except ValueError:
+        return None
+    if not url.startswith("https://"):
+        return None
+    title = _plain_text(title, 220)
+    title = "".join(c for c in title if c.isprintable())
+    if (
+        not title
+        or contains_financial_advice_terms(title)
+        or re.search(
+            r"ignore (?:all |previous |prior )*(?:instructions|rules)|system prompt|"
+            r"developer message|api[_ -]?key|password|<\|",
+            title,
+            re.I,
+        )
+    ):
+        return None
+    return title, url
+
+
 async def public_evidence(
     factory: async_sessionmaker,
     query: str,
@@ -120,27 +146,11 @@ async def public_evidence(
         )
     candidates, urls, copies = [], set(), set()
     for row, author, metadata in rows:
-        raw_url = row.url or ""
-        if len(raw_url) > 2048 or re.search(r"[\s\x00-\x1f]", raw_url):
+        display = display_evidence(row.title, row.url or "")
+        if display is None:
             continue
-        try:
-            url = canonicalize_public_url(raw_url)
-        except ValueError:
-            continue
-        if not url.startswith("https://") or url in urls:
-            continue
-        title = _plain_text(row.title, 220)
-        title = "".join(c for c in title if c.isprintable())
-        if (
-            not title
-            or contains_financial_advice_terms(title)
-            or re.search(
-                r"ignore (?:all |previous |prior )*(?:instructions|rules)|system prompt|"
-                r"developer message|api[_ -]?key|password|<\|",
-                title,
-                re.I,
-            )
-        ):
+        title, url = display
+        if url in urls:
             continue
         copy = (
             row.metadata_json.get("copy_key")

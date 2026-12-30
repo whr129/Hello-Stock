@@ -1,6 +1,6 @@
 # Discovery verification · 28 December 2026
 
-[Product roadmap](../../docs/opportunity-discovery.md) · [Earlier cloud walkthrough](discovery-cloud-run.md) · [Trial protocol](../../docs/discovery-pilot.md)
+[Product roadmap](../../docs/opportunity-discovery.md) · [Earlier cloud walkthrough](discovery-cloud-run.md) · [Current evaluation](../../docs/discovery-evaluation.md)
 
 **Decision.** Keep V2 on duty. Use the new code to test the evidence behind a
 possible supplier benefit in private. A fresh observation, a repeatable
@@ -52,7 +52,7 @@ with end-to-end recall of 2/3.
 The final p95 is the slower of just two observations. A V2 recording lacking
 a processing clock reports unknown usability instead.
 
-**Synthetic pilot.** The [20-session control](../../tests/evaluation/discovery/pilot/README.md)
+**Synthetic pilot.** The archived 20-session control
 intentionally fails readiness. The scorer kept 17 complete sessions including
 13 verified quiet sessions. One session was missing, one failed and one was
 incomplete. A renamed repeat consumes a slot. Only an audited first appearance
@@ -102,15 +102,14 @@ database suite](../../tests/README.md) separately on disposable PostgreSQL.
 ```bash
 export PYTHONPATH=src
 .venv/bin/python -m news_agent.evaluation.discovery.replay tests/evaluation/discovery/replay
-.venv/bin/python -m news_agent.evaluation.discovery.pilot tests/evaluation/discovery/pilot \
-  --manifest-sha256 3deb2c0312ea8a21b9e594b444c71dfc251a09c2f59e415b0d897f3779718706
+# Historical session scorer retired. See docs/discovery-evaluation.md.
 .venv/bin/pytest -qs tests/unit/test_discovery_retrieval.py
 ```
 
 ## Next evidence required
 
 1. Reconcile the identity, permissions and original publication archive for
-   each pilot source. Use the [V2 adapter](../../tests/evaluation/discovery/replay/README.md#use-public-v2-observations-without-writing-a-text-export)
+   each reviewed source. Use the [V2 adapter](../../tests/evaluation/discovery/replay/README.md#use-public-v2-observations-without-writing-a-text-export)
    with public records inside an isolated snapshot. A V2 archive label outside
    the permitted URL path or dated before enrollment invalidates that pack.
    Do not substitute polling success for this independent inventory.
@@ -122,7 +121,7 @@ export PYTHONPATH=src
    providers. The proposal rehearsal groups existing product tags. Extra
    supporting events outside the three tracked witnesses cause a hold.
    Neither unguided discovery nor live model quality is established.
-4. Freeze 12–20 eligible optical companies and a fresh 20-session calendar
+4. Freeze the covered companies and a fresh evaluation window
    before prospective observation. Compare complete evidence time, approval
    time and first cited brief. Record independent misses and owner usefulness.
    Broader coverage, paid operation and Telegram delivery have separate gates.

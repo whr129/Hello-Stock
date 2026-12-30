@@ -10,7 +10,7 @@ from test_v2_telegram import update_context
 
 from news_agent.scheduler import jobs
 from news_agent.settings import Settings
-from news_agent.v2 import capture, discovery, projection, telegram, theme_review
+from news_agent.v2 import capture, discovery, telegram, theme_review
 from news_agent.v2.scoring import ResearchScoringService
 
 NOW = datetime(2026, 4, 30, tzinfo=UTC)
@@ -153,7 +153,7 @@ async def test_theme_reads_remain_private_and_dated(
     query.assert_not_awaited()
 
 
-async def test_scoring_only_rehearsal_preserves_budget_and_disabled_policy(monkeypatch):
+async def test_offline_scorer_preserves_budget_and_disabled_policy():
     settings = Settings(
         _env_file=None,
         research_decisions_enabled=True,
@@ -161,37 +161,30 @@ async def test_scoring_only_rehearsal_preserves_budget_and_disabled_policy(monke
     )
     factory = MagicMock()
     factory.return_value.__aenter__.return_value.scalars = AsyncMock(return_value=[1, 2])
-    publish = AsyncMock(return_value=71)
-    monkeypatch.setattr(projection, "publish_projection", publish)
     client = MagicMock()
     service = ResearchScoringService(factory, settings, client=client)
-    assert await jobs._research_cycle(factory, service.process_once, publish=False) == {
+    assert await service.process_once() == {
         "budget_exhausted": 1,
     }
     assert not client.mock_calls
-    publish.assert_not_awaited()
     settings.research_decisions_enabled = False
-    assert await jobs._research_cycle(factory, service.process_once, publish=False) == {
+    assert await service.process_once() == {
         "disabled": 1,
-    }
-    assert await jobs._research_cycle(factory, service.process_once, publish=True) == {
-        "disabled": 1,
-        "run_id": 71,
     }
     factory.assert_called_once()
-    publish.assert_awaited_once()
-    assert publish.await_args.kwargs["cutoff"].tzinfo is UTC
 
 
 @pytest.mark.parametrize("enrolled", [False, True])
-async def test_shadow_mode_preserves_v2_publication_and_requires_enrollment(monkeypatch, enrolled):
+async def test_capture_skips_projection_and_requires_explicit_discovery_enrollment(
+    monkeypatch, enrolled
+):
     settings = Settings(
         _env_file=None,
         discovery_mode="shadow",
         change_capture_enabled=True,
         theme_discovery_mode="off",
         issuer_feeds_enabled=enrolled,
-        discovery_capture_roster="pilot" if enrolled else "",
+        discovery_capture_roster="reviewed" if enrolled else "",
         discovery_writer_epoch=1 if enrolled else None,
         market_alerts_enabled=False,
         research_decisions_enabled=False,
@@ -202,14 +195,9 @@ async def test_shadow_mode_preserves_v2_publication_and_requires_enrollment(monk
     monkeypatch.setattr(jobs, "_bulk_scheduler_loop", AsyncMock())
     periodic = AsyncMock()
     monkeypatch.setattr(jobs, "_market_periodic", periodic)
-    publish = AsyncMock(return_value=71)
-    monkeypatch.setattr(projection, "publish_projection", publish)
     await jobs.scheduler_loop(settings)
     tasks = {call.args[0]: call.args[1:3] for call in periodic.await_args_list}
     assert {key: interval for key, (_, interval) in tasks.items()} == {
         "headline_discovery": 905,
-        "research_projection": 900,
         **({"issuer_releases": 900, "discovery_capture": 300} if enrolled else {}),
     }
-    assert await tasks["research_projection"][0]() == {"disabled": 1, "run_id": 71}
-    publish.assert_awaited_once()

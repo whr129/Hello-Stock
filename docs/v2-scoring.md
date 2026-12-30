@@ -1,6 +1,11 @@
-# Research scoring and publication
+# Archived research scoring and publication
 
 [Architecture](../reports/hello-stock-architecture.html#ranking) · [Replay](v2-replay.md)
+
+This page documents the retained V2 scoring and snapshot format for historical
+reads and isolated replay. Scheduled scoring and snapshot publication are retired.
+Current research uses [MCP report skills](discovery-interfaces.md) and the
+[discovery ranking contract](discovery-mcp.md#deterministic-ranking-contract).
 
 ## Eligibility
 
@@ -28,7 +33,8 @@ is checked against each individual observation.
 
 ## Budget and scoring
 
-The scheduler checks up to 20 outstanding revisions every 15 minutes. Keep
+The retained scorer can process a bounded batch of up to 20 revisions in isolated
+evaluation. It has no scheduled production worker. Keep
 `RESEARCH_DECISIONS_ENABLED=false` and `RESEARCH_MONTHLY_BUDGET_USD=0` until
 the inputs pass review. Research and alert budgets are independent. The alert
 policy has its own `MARKET_ALERT_STRICT_SOURCES` switch.
@@ -51,7 +57,7 @@ request ID and operator reconciliation. Do not automatically retry ambiguous cal
 ## Publication
 
 A repeatable-read transaction freezes the evidence, eligibility, assessment time,
-cost estimate and roster version. A scheduled snapshot uses a rolling 24-hour
+cost estimate and roster version. Archived scheduled snapshots used a rolling 24-hour
 window. An explicit previous run sets the window start to that cutoff instead.
 Daily message comparison uses the last confirmed compatible delivery. Report stale
 sources after two hours. A revoked observation withholds the affected snapshot.
@@ -70,7 +76,7 @@ recency. Unqualified mentions stay visible as unscored fallbacks. Event and
 issuer IDs break remaining ties.
 The probability formula, prompts, thresholds, and budget settings are unchanged.
 
-As in v2, coverage counts only issuer feeds with a clean poll
+Archived V2 coverage counts only issuer feeds with a clean poll
 after activation and within the last two hours. A feed covers its own issuer.
 The snapshot records the matched count and flags partial coverage. An unassessed
 active event leaves the issuer unchecked. Earlier snapshots keep their version.

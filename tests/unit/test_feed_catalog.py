@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from news_agent.v2.pilot_sources import check_halts, check_releases
+from news_agent.v2.feed_catalog import check_halts, check_releases
 
 NOW = datetime(2026, 12, 24, 7, tzinfo=UTC)
 
@@ -62,7 +62,7 @@ def test_probe_rejects_bad_feeds_and_omits_unchecked_membership(monkeypatch):
     from io import BytesIO
     from types import SimpleNamespace
 
-    from news_agent.v2 import pilot_sources
+    from news_agent.v2 import feed_catalog
 
     def fetch(request, timeout):
         xml = b'<rss version="2.0"><channel><item><title>Report</title></item></channel></rss>'
@@ -70,20 +70,20 @@ def test_probe_rejects_bad_feeds_and_omits_unchecked_membership(monkeypatch):
         response.url = request.full_url
         return response
 
-    monkeypatch.setattr(pilot_sources, "build_opener", lambda *_: SimpleNamespace(open=fetch))
-    sources = pilot_sources.probe([])["sources"]
+    monkeypatch.setattr(feed_catalog, "build_opener", lambda *_: SimpleNamespace(open=fetch))
+    sources = feed_catalog.probe([])["sources"]
     assert "error" in sources["halts"]
     assert sources["NVDA"]["original_links"] == 0
     assert "candidate_match" not in sources["NVDA"]
     members = [{"ticker": "NVDA", "issuer_id": "sec-cik-0001045810"}]
-    sources = pilot_sources.probe(members)["sources"]
+    sources = feed_catalog.probe(members)["sources"]
     assert sources["NVDA"]["candidate_match"] and not sources["AMD"]["candidate_match"]
 
 
 def test_discovery_counts_unique_mentions_without_attributing_ambiguous_names():
     import pytest
 
-    from news_agent.v2.pilot_sources import check_headlines
+    from news_agent.v2.feed_catalog import check_headlines
 
     members = [
         {"ticker": "AAA", "aliases": ["AAAB"], "issuer_id": "1", "news_names": ["One"]},
@@ -112,7 +112,7 @@ def test_discovery_counts_unique_mentions_without_attributing_ambiguous_names():
 
 
 def test_page_sample_fetches_only_one_dated_same_host_press_release(monkeypatch):
-    from news_agent.v2 import pilot_sources
+    from news_agent.v2 import feed_catalog
 
     prefix = "https://www.intc.com/news-events/press-releases/detail/"
     row = {"title": "Report", "published_parsed": NOW.utctimetuple(), "link": prefix + "1/first"}
@@ -127,7 +127,7 @@ def test_page_sample_fetches_only_one_dated_same_host_press_release(monkeypatch)
         requests.append(url)
         return body
 
-    monkeypatch.setattr(pilot_sources, "_fetch", fetch)
+    monkeypatch.setattr(feed_catalog, "_fetch", fetch)
     rows = [
         dict(row, link="https://foreign.example/1/first"),
         dict(row, link=prefix + "1/../escape"),
@@ -135,7 +135,7 @@ def test_page_sample_fetches_only_one_dated_same_host_press_release(monkeypatch)
         row,
         dict(row, link=prefix + "3/last"),
     ]
-    assert pilot_sources.check_page(None, "INTC", rows, NOW) == "no_description"
+    assert feed_catalog.check_page(None, "INTC", rows, NOW) == "no_description"
     assert requests == [row["link"]]
     body += b"<p>Our results for Q3 grew by 15%.</p></article>"
-    assert pilot_sources.check_page(None, "INTC", rows, NOW) == "article_paragraph_found"
+    assert feed_catalog.check_page(None, "INTC", rows, NOW) == "article_paragraph_found"

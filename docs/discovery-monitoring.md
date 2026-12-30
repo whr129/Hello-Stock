@@ -1,6 +1,6 @@
 # Theme regression and continuous evaluation
 
-[Scorecard](discovery-evaluation.md) · [Prospective trial](discovery-pilot.md) · [Run the checks](../tests/evaluation/discovery/README.md) · [Weekly skill](../skills/weekly-review/SKILL.md)
+[Scorecard](discovery-evaluation.md) · [Ongoing review](discovery-evaluation.md#ongoing-product-evaluation) · [Run the checks](../tests/evaluation/discovery/README.md) · [Weekly skill](../skills/weekly-review/SKILL.md)
 
 **Status.** The offline regression comparison, historical market calculation
 and Telegram text preview are implemented. The production check found 10
@@ -120,5 +120,5 @@ The [preview](../src/news_agent/evaluation/discovery/market.py) already renders
 weekly signal counts, optional adjudicated theme counts and monthly relative
 results. The production scheduler, price import, disclosure review, period
 comparison and receipt wiring belong to R5 shadow operation and R7 delivery.
-Test seven consecutive previews, owner authorization and duplicate prevention
+Test delivery previews, owner authorization, duplicate prevention and recovery
 before enabling sends. Never feed outcomes back into live ranking automatically.

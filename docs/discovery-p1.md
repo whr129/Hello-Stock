@@ -1,6 +1,6 @@
 # P1 · Improve the research and decide when to interrupt
 
-[Product plan](opportunity-discovery.md) · [P0](discovery-p0.md) · [Codex tasks](discovery-mcp.md) · [Evaluation](discovery-pilot.md#p1-comparisons)
+[Product plan](opportunity-discovery.md) · [P0](discovery-p0.md) · [Codex tasks](discovery-mcp.md) · [Evaluation](discovery-evaluation.md#p1-comparisons)
 
 P1 builds on dated P0 briefs. The investor should be able to challenge an
 idea, compare it with peers and revisit only what changed. Test each improvement
@@ -89,7 +89,7 @@ Start with a company that already passes the P0 exposure test. Compare the same
 dated measure across US operating companies in the same business and roughly
 half to twice its market capitalization. Exclude the target, count each peer
 once, and show the date, selection rule, peer count, median and missing values.
-Use at least five measured peers for a directional comparison in the pilot.
+Use at least five measured peers for a directional comparison.
 A broader sector comparison can be shown separately with its limitations.
 
 | Evidence | What to show | What it cannot prove |
