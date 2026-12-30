@@ -42,7 +42,7 @@ flowchart TD
     Price[Historical prices] --> Replay[Offline evaluation]
     Runs --> Replay
     Leads[GDELT · 100 companies] --> Discovery[(Observed links)]
-    Discovery --> Filter[Screen and deduplicate leads locally]
+    Discovery --> Filter[Local ranking B or B2 and deduplication]
     Filter -->|Owner request · unverified section| Chat
 ```
 

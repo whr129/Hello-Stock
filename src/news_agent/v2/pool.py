@@ -1,11 +1,15 @@
 """Shortlist observed public leads. No issuer votes, event writes or provider calls."""
 
 import re
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Iterable, Iterator, Sequence
+from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 from news_agent.discovery.extraction import PROSPECTIVE, UNCERTAIN
 from news_agent.discovery.ranking import rank_research
 from news_agent.ingestion.dedupe import normalize_title
+from news_agent.v2.pilot_sources import ISSUER_FEEDS
 
 # A category is a retrieval hint only. It cannot establish direction or attribution.
 _TOPICS = {
@@ -39,12 +43,7 @@ _TENTATIVE = re.compile(
 )
 
 
-def rank_leads(rows: Sequence[dict], *, limit: int = 10) -> list[dict]:
-    """Use B's event ordering on temporary lead priorities, never on verified records."""
-    if not 1 <= limit <= 10:
-        raise ValueError("Invalid pool limit")
-    candidates = {}
-    priorities = []
+def _screen(rows: Iterable[dict]) -> Iterator[dict]:
     for row in rows:
         title = row["title"]
         # A truncated lead can hide the only mention of the matched company.
@@ -58,22 +57,36 @@ def rank_leads(rows: Sequence[dict], *, limit: int = 10) -> list[dict]:
             continue
         tentative = any(rule.search(title) for rule in (UNCERTAIN, PROSPECTIVE, _TENTATIVE))
         quantified = bool(_FIGURE.search(title))
-        priority = 2 if quantified or "correction" in topics else 1
-        candidates[row["id"]] = dict(row, topics=topics, tentative=tentative, quantified=quantified)
+        yield dict(row, topics=topics, tentative=tentative, quantified=quantified)
+
+
+def rank_leads(rows: Sequence[dict], *, limit: int = 10) -> list[dict]:
+    """Use B's event ordering on temporary lead priorities, never on verified records."""
+    candidates = {}
+    priorities = []
+    for row in _screen(rows):
+        priority = 2 if row["quantified"] or "correction" in row["topics"] else 1
+        candidates[row["id"]] = row
         priorities.append(
             dict(
                 id=row["id"],
                 eligible=True,
-                materiality=priority - int(tentative),
+                materiality=priority - int(row["tentative"]),
                 recency=row["observed_at"],
             )
         )
 
+    ordered = (candidates[r["id"]] for r in rank_research(priorities, "events"))
+    return _diverse(ordered, limit)
+
+
+def _diverse(ordered: Iterable[dict], limit: int) -> list[dict]:
+    if not 1 <= limit <= 10:
+        raise ValueError("Invalid pool limit")
     # Suppress repeated displays, not evidence. A repost is never an independent vote.
     seen_urls, seen_titles, tickers = set(), set(), set()
     first, rest = [], []
-    for ranked in rank_research(priorities, "events"):
-        row = candidates[ranked["id"]]
+    for row in ordered:
         title = normalize_title(row["title"])
         if title in seen_titles or row["url"] in seen_urls:
             continue
@@ -87,3 +100,89 @@ def rank_leads(rows: Sequence[dict], *, limit: int = 10) -> list[dict]:
             if len(first) == limit:
                 break
     return (first + rest)[:limit]
+
+
+# B2 uses the same candidates as B. These weights describe research priority only.
+_ACTION = re.compile(
+    r"\b(?:approves?|approved|wins?|won|secures?|secured|signs?|signed|orders?|"
+    r"awards?|awarded|builds?|opens?|halts?|stalls?|ends?|cuts?|raises?|raised|"
+    r"expands?|expanded|recalls?|acquires?|launches|unveils?|sues?|sued|files?|"
+    r"reports?|discloses?|confirms?|announces?|announced|blocks?|disrupts?|"
+    r"investigates?|probe|outage|breach|layoffs?|shutdown)\b",
+    re.I,
+)
+_LARGE = re.compile(r"\b\d[\d,.]*\s*(?:billion|trillion|bn)\b|[$€£]\s*\d[\d,.]*[bt]\b", re.I)
+_OPINION = re.compile(
+    r"\b(?:why|vs\.?|prediction|outlook for|bull case|bear case|opinion|explained|"
+    r"what it means|stocks?|investors?|portfolio|my|your|yield)\b",
+    re.I,
+)
+_REPORTING = {"reuters.com", "apnews.com", "bloomberg.com", "wsj.com", "ft.com"}
+_ISSUER_HOST = {
+    ticker: urlsplit(feed[0]).netloc.removeprefix("www.") for ticker, feed in ISSUER_FEEDS.items()
+}
+_AMOUNT = re.compile(r"[$€£]\s*\d[\d,.]*(?:\s*(?:billion|million|bn|mn|[bm])\b)?|\d[\d,.]*%")
+_CREDIT = re.compile(r"\s+(?:[-|–—]\s+|\()(?:reuters|ap|ap news|bloomberg|ft|wsj)\)?$")
+
+
+def _origin(row: dict) -> tuple[int, str]:
+    host = (urlsplit(row["url"]).hostname or "").removeprefix("www.")
+    if host.endswith(".gov"):
+        return 2, ".".join(host.split(".")[-2:])
+    if any(_ISSUER_HOST.get(t) == host for t in row["tickers"]):
+        return 2, host
+    if host in _REPORTING:
+        return 1, host
+    return 0, ""
+
+
+def rank_leads_b2(
+    rows: Sequence[dict], *, since: datetime, now: datetime, limit: int = 10
+) -> list[dict]:
+    """Rank only this window. Earlier observations provide a one-day repeat check."""
+    if since.utcoffset() is None or now.utcoffset() is None or since > now:
+        raise ValueError("Invalid lead window")
+    prior = set()
+    current = []
+    for row in rows:
+        if since <= row["observed_at"] <= now:
+            current.append(row)
+        elif since - timedelta(days=1) <= row["observed_at"] < since:
+            prior.add(_CREDIT.sub("", normalize_title(row["title"])))
+
+    ranked = []
+    origins = defaultdict(set)
+    for row in _screen(current):
+        title = _CREDIT.sub("", normalize_title(row["title"]))
+        quality, source = _origin(row)
+        age = (now - row["observed_at"]).total_seconds() / 3600
+        action = _ACTION.search(title)
+        # Cross-reporting is a weak hint. Require matching amount, action and topic.
+        amounts = _AMOUNT.findall(title)
+        key = None
+        if source and action and len(amounts) == len(row["tickers"]) == 1 and not row["tentative"]:
+            key = (row["tickers"][0], tuple(row["topics"]), action[0], amounts[0])
+            origins[key].add((source, title))
+        points = (
+            3 * bool(action)
+            + int(row["quantified"])
+            + bool(_LARGE.search(title))
+            + ("correction" in row["topics"])
+            + quality
+            + 2 ** (1 - age / 24)
+            - 2 * row["tentative"]
+            - 3 * (title in prior)
+            - 2 * bool(_OPINION.search(title))
+        )
+        ranked.append((row, points, key, source, title))
+
+    for row, points, key, source, title in ranked:
+        support = key is not None and any(
+            other != source and text != title for other, text in origins[key]
+        )
+        row["lead_score"] = points + int(support)
+    ordered = sorted(
+        (entry[0] for entry in ranked),
+        key=lambda r: (-r["lead_score"], -r["observed_at"].timestamp(), r["id"]),
+    )
+    return _diverse(ordered, limit)

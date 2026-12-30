@@ -43,6 +43,11 @@ links and titles. Reply to the message with `evidence 2` to reopen item 2 on
 that page. A superseded link or changed collection scope blocks the lookup.
 Use `/leads` to browse the pool independently. No paid call or alert follows.
 
+The bot defaults to `DISCOVERY_POOL_RANKING=B`. Setting it to `B2` at bot
+startup changes only the order of discovery leads. Both use local rules.
+Switch back to `B` to undo the change. Exact replies ignore ranking switches.
+Headline-aware C is restricted to [isolated evaluation](../reports/eval/discovery-pool-b2-20261230.md).
+
 Company reports show each revision once. A withdrawal and its superseded
 order remain separate, numbered items. Reply to a suspension with `evidence 1`
 if it is the first item. When available, the triggering revision comes first,

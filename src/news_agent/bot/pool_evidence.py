@@ -1,6 +1,7 @@
 """Read current public discovery leads without promoting them to verified evidence."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import ValidationError
@@ -13,7 +14,7 @@ from news_agent.storage.models import Source
 from news_agent.v2.capture import source_identity
 from news_agent.v2.headlines import GAL, IDENTITY, Scope, valid_source
 from news_agent.v2.models import MarketObservation, SourceCursor
-from news_agent.v2.pool import rank_leads
+from news_agent.v2.pool import rank_leads, rank_leads_b2
 
 
 async def pool_evidence(
@@ -23,6 +24,7 @@ async def pool_evidence(
     since: datetime | None = None,
     query: str = "",
     observation_id: int | None = None,
+    ranking: Literal["B", "B2"] = "B",
 ) -> list[dict]:
     if now.utcoffset() is None:
         raise ValueError("Pool lookup requires an aware cutoff")
@@ -34,6 +36,8 @@ async def pool_evidence(
         or not timedelta() <= now - since <= timedelta(days=7, hours=1)
     ):
         raise ValueError("Invalid pool window")
+    start = since or now - timedelta(days=7)
+    lookback = timedelta(days=1) if ranking == "B2" else timedelta()
     async with factory.begin() as session:
         await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         await session.execute(text("SET LOCAL statement_timeout='1500ms'"))
@@ -93,7 +97,7 @@ async def pool_evidence(
         if observation_id is not None:
             base = base.where(MarketObservation.id == observation_id)
         else:
-            base = base.where(MarketObservation.observed_at >= (since or now - timedelta(days=7)))
+            base = base.where(MarketObservation.observed_at >= start - lookback)
             if target:
                 base = base.where(MarketObservation.metadata_json["tickers"].contains([target]))
             # Spread the bounded sample across UTC hours instead of dropping older busy days.
@@ -117,7 +121,7 @@ async def pool_evidence(
                     sampled.c.observed_at.desc(),
                     sampled.c.id.desc(),
                 )
-                .limit(6800)
+                .limit(6800 + 960 * lookback.days)
             )
         rows = list(await session.execute(base))
 
@@ -143,7 +147,12 @@ async def pool_evidence(
                 "tickers": tickers,
             }
         )
-    selected = candidates[:1] if observation_id is not None else rank_leads(candidates, limit=10)
+    if observation_id is not None:
+        selected = candidates[:1]
+    elif ranking == "B2":
+        selected = rank_leads_b2(candidates, since=start, now=now)
+    else:
+        selected = rank_leads(candidates, limit=10)
     cards = []
     for row in selected:
         host = (urlsplit(row["url"]).hostname or "").removeprefix("www.")

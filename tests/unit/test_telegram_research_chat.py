@@ -437,7 +437,8 @@ def pool_row(n):
 
 
 async def test_leads_owner_only_and_discovery_link(bot, monkeypatch):
-    _, send = bot
+    data, send = bot
+    data["settings"].discovery_pool_ranking = "B2"
     chat.pool_evidence.return_value = [pool_row(21)]
     monkeypatch.setattr(chat, "research_status", AsyncMock(return_value="Discovery status"))
     assert not await send("/leads", user=8)
@@ -451,6 +452,8 @@ async def test_leads_owner_only_and_discovery_link(bot, monkeypatch):
     assert "Observed time, not publication time" in answer
     assert "No independent confirmation" in answer
     assert "https://lead.invalid/21" in answer
+    assert "GDELT Project · https://www.gdeltproject.org/" in answer
+    assert chat.pool_evidence.await_args.kwargs["ranking"] == "B2"
     assert chat.pool_evidence.await_args.kwargs["query"] == "NVDA"
     assert "Use /leads" in await send("/leads NVDA AMD")
 
@@ -473,6 +476,7 @@ async def test_pool_appended_without_displacing_press(bot, monkeypatch, prompt, 
     assert req.skill == "public-news" and len(report.items) == limit + 1
     assert report.items[0]["id"] == "1"
     assert chat.pool_evidence.await_args.kwargs["query"] == ("NVDA" if prompt == "NVDA" else "")
+    assert chat.pool_evidence.await_args.kwargs["ranking"] == "B"
     assert "energy supply" not in answer and "reflection" not in answer
 
 

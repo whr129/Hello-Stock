@@ -31,7 +31,7 @@ still uses completed research runs.
 
 The six-company pilot tests ranking. All **nine official issuer feeds** can
 qualify for alerts independently. The 100-company discovery pool supplies
-unverified links on request. [See the real-data B/C comparison](reports/eval/discovery-pool-20261230.md).
+unverified links on request. [Compare B, B2 and headline-aware C on real data](reports/eval/discovery-pool-b2-20261230.md).
 
 Keep daily delivery and paid research disabled until the roster and pilot pass
 review. The alert pipeline is independent. A completed snapshot requires an

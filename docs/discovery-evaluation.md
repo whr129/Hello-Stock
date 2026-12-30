@@ -121,8 +121,9 @@ observations. Do not loosen the three-issuer rule.
 
 ## Ranking B versus C
 
-The [discovery pool comparison](../reports/eval/discovery-pool-20261230.md)
-measures which observed links merit investigation. Keep its blinded lead
+The [initial comparison](../reports/eval/discovery-pool-20261230.md) and
+[B2 and headline experiment](../reports/eval/discovery-pool-b2-20261230.md)
+measure which observed links merit investigation. Keep their blinded lead
 labels separate from verified research, owner judgments and promotion gates.
 
 **B** computes the deterministic order. **C** can select, reorder or abstain

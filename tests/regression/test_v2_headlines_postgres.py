@@ -316,6 +316,10 @@ async def test_pool_sampling_preserves_each_utc_hour_and_current_scope_hash(sess
             (now - timedelta(days=day)).date() for day in (0, 3, 6)
         }
         assert str(ids[40]) not in {row["id"] for row in cohorts[-1]}
+        # B2 can inspect yesterday for repeats but may only return the requested window.
+        b2 = await reader.pool_evidence(sessions, now, since=now - timedelta(days=2), ranking="B2")
+        assert len(b2) == 10
+        assert {card["id"] for card in b2} <= {str(key) for key in ids[:40]}
         assert (await reader.pool_evidence(sessions, now, observation_id=ids[40]))[0]["id"] == str(
             ids[40]
         )

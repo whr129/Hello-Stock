@@ -80,6 +80,21 @@ remove repeated URLs and normalized titles. These temporary priorities never
 populate the verified event, theme or issuer tables. A ticker hint can be wrong.
 See [Telegram limits and exact replies](telegram-upgrade.md#five-minute-check).
 
+**B2 option.** The same screen can sort by action, rough scale, source,
+recency and repetition. A preceding 24-hour sample is used only to identify
+repeats. An overlap between two recognized publishers adds at most one
+priority point. It never verifies a claim or authorizes a theme. See the
+[weights, blind results and limitations](../reports/eval/discovery-pool-b2-20261230.md).
+
+**Headline evaluation.** A [private comparison](../src/news_agent/evaluation/discovery/pool.py)
+can send the exact title from a reviewed
+[GDELT Project](https://www.gdeltproject.org/) Article List extract. Require
+current permissions for that feed and use, an exact scope and title digest
+for that observation, and the same display guards as the bot. Otherwise
+the model receives only bounded derived signals. Keep publisher links,
+article bodies, database keys and saved conversations out of the packet.
+This evaluation has no scheduled or Telegram model path.
+
 **Target.** Screen both coverage groups locally. Include NYSE aliases and
 product or industry terms so a lead can lack a ticker. Keep bare headlines
 private. An unclear identity never creates a company link.

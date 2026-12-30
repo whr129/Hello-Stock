@@ -205,6 +205,7 @@ async def _press(
     gap=False,
     pool_limit=0,
     pool_only=False,
+    pool_ranking="B",
 ):
     if query and (len(query) > 128 or not re.fullmatch(r"\$?[\w .+-]+", query)):
         return CLARIFY
@@ -222,6 +223,7 @@ async def _press(
                     query=query,
                     since=since,
                     observation_id=observation_id,
+                    ranking=pool_ranking,
                 )
             titles = {normalize_title(row["title"]) for row in items}
             urls = {row.get("source", "").split("\n")[-1] for row in items}
@@ -299,7 +301,9 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
         query = parts[1].strip().lstrip("$").upper() if len(parts) > 1 else ""
         if query and not re.fullmatch(r"[A-Z]{1,5}(?:[.-][A-Z])?", query):
             return "Use /leads or /leads NVDA for discovery links observed in seven days."
-        return await _press(factory, now, query=query, pool_only=True)
+        return await _press(
+            factory, now, query=query, pool_only=True, pool_ranking=settings.discovery_pool_ranking
+        )
     if command == "/sourcehealth":
         async with factory() as session:
             return format_source_health(await SourceRepository(session).list_all())
@@ -413,7 +417,13 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
                 local = now.astimezone(ZoneInfo(settings.daily_research_report_timezone))
                 since = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
             return await _press(
-                factory, now, query=selected.subject, since=since, gap=True, pool_limit=2
+                factory,
+                now,
+                query=selected.subject,
+                since=since,
+                gap=True,
+                pool_limit=2,
+                pool_ranking=settings.discovery_pool_ranking,
             )
         return await _press(
             factory,
@@ -421,6 +431,7 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
             since=selected.start.astimezone(UTC),
             gap=True,
             pool_limit=5 if selected.skill == "weekly-review" else 2,
+            pool_ranking=settings.discovery_pool_ranking,
         )
     return selected, report
 
@@ -430,7 +441,10 @@ def _pages(req: ReportRequest, report: Report):
     label = LABELS[req.skill]
     pool_only = report.items and all(row.get("pool") for row in report.items)
     pool_title = "Discovery pool · unverified leads"
-    pool_note = "Observed time, not publication time. No independent confirmation."
+    pool_note = (
+        "Observed time, not publication time. No independent confirmation.\n"
+        "Data via the GDELT Project · https://www.gdeltproject.org/"
+    )
     if pool_only:
         label = pool_title
     if req.subject:
