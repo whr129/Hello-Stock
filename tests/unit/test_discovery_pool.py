@@ -7,8 +7,9 @@ import pytest
 
 from news_agent.discovery.coverage import Policy
 from news_agent.evaluation.discovery.pool import GAL_TERMS, pool_request
+from news_agent.v2.headlines import Member
 from news_agent.v2.pilot_sources import GAL
-from news_agent.v2.pool import rank_leads, rank_leads_b2
+from news_agent.v2.pool import attributed_leads, rank_leads, rank_leads_b2
 from news_agent.v2.scoring import input_digest
 
 
@@ -21,6 +22,57 @@ def lead(key, title, ticker="AAA"):
         "tickers": [ticker],
         "eligible": False,
     }
+
+
+@pytest.mark.parametrize(
+    "title,tickers,expected",
+    [
+        ("Traffic police to launch Facebook group for local reports", ["META"], []),
+        ("Acme launches a Facebook page", ["AAA", "META"], ["AAA"]),
+        ("Acme launches a Facebook group (NASDAQ: META)", ["AAA", "META"], ["AAA"]),
+        ("Acme unveils software for Google Maps", ["AAA", "GOOGL"], ["AAA"]),
+        ("Acme launches a product showing how Google ranks products", ["GOOGL"], []),
+        ("$200M Nvidia chip heist exposes supply chain weakness", ["NVDA"], []),
+        ("Nvidia supplier Acme starts production", ["NVDA", "AAA"], ["AAA"]),
+        ("Meta announces launch of Facebook groups", ["META"], ["META"]),
+        ("Facebook launches an advertising product", ["META"], ["META"]),
+        ("Outage disrupts Facebook and Instagram", ["META"], ["META"]),
+        ("Facebook groups suffer worldwide outage", ["META"], ["META"]),
+        ("Facebook accounts compromised in data breach", ["META"], ["META"]),
+        ("Acme accounts for 30% of vehicle recalls", ["AAA"], ["AAA"]),
+        ("Heavy launch of Acme satellite delayed again", ["AAA"], ["AAA"]),
+        (
+            "Google launches Gemini while Nvidia raises revenue guidance",
+            ["GOOGL", "NVDA"],
+            ["GOOGL", "NVDA"],
+        ),
+        ("Nvidia launches chips as Acme cuts jobs", ["NVDA", "AAA"], ["NVDA", "AAA"]),
+        ("Regulator files antitrust lawsuit against Google", ["GOOGL"], ["GOOGL"]),
+        ("New order from Nvidia boosts Acme production", ["NVDA", "AAA"], ["NVDA", "AAA"]),
+        ("Acme launches data center with Google Cloud", ["AAA", "GOOGL"], ["AAA", "GOOGL"]),
+        ("Acme launches on Facebook as Facebook reports an outage", ["META"], ["META"]),
+        ("$NVDA issues earnings guidance", ["NVDA"], ["NVDA"]),
+        ("Unrelated firm announces earnings", ["NVDA"], []),
+    ],
+)
+def test_attribution_filters_individual_mentions_and_preserves_involved_parties(
+    title, tickers, expected
+):
+    names = {
+        "META": ["Meta", "Facebook", "Instagram"],
+        "GOOGL": ["Google", "Google Cloud"],
+        "NVDA": ["Nvidia"],
+        "AAA": ["Acme"],
+    }
+    members = [
+        Member(issuer_id=t, ticker=t, name=aliases[0], news_names=aliases[1:])
+        for t, aliases in names.items()
+    ]
+    row = dict(lead(1, title), tickers=tickers)
+    matches = attributed_leads([row], members)
+    assert [r["tickers"] for r in matches] == ([expected] if expected else [])
+    assert row["tickers"] == tickers
+    assert bool(attributed_leads([row], members, target="META")) == ("META" in expected)
 
 
 def test_leads_prioritize_specific_changes_and_diversity_without_promoting_evidence():

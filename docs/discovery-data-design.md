@@ -71,8 +71,13 @@ create revisions. No article fetch, embedding, event, model call or alert follow
 **Owner reads.** [The pool reader](../src/news_agent/bot/pool_evidence.py) checks
 the enabled collector, current scope and latest revision on every request.
 It samples the newest 40 matches per UTC hour after applying the requested
-window and ticker. [Local screening](../src/news_agent/v2/pool.py) keeps
-business cues, suppresses obvious consumer and investment commentary, and
+window and ticker. [Company attribution](../src/news_agent/v2/pool.py) then
+checks each stored ticker hint against the displayed headline. It drops
+incidental platform, product and supplier mentions, keeps separately involved
+companies and rechecks the requested ticker. This can only narrow the set
+of hints. Stored observations and the collection scope stay intact.
+
+Local screening keeps business cues, suppresses obvious consumer and investment commentary, and
 orders leads with B's event comparator. A figure or correction earns priority
 2, other business cues 1. Tentative language subtracts 1. More recent
 observations win ties before stable IDs. Prefer different ticker hints and

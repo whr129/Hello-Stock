@@ -162,6 +162,7 @@ async def test_pool_current_scope_exact_receipts_and_authorized_cohort(sessions,
 
         recent = await save("Synthetic Corporation announces product launch", timedelta(hours=1))
         old = await save("Synthetic Corporation names director", timedelta(days=9))
+        incidental = await save("Police launch Synthetic page", timedelta(minutes=10))
         future = await save("Synthetic future", -timedelta(hours=1))
         stale_scope = await save(
             "Synthetic stale", timedelta(minutes=1), metadata={"scope_id": "old"}
@@ -184,6 +185,7 @@ async def test_pool_current_scope_exact_receipts_and_authorized_cohort(sessions,
             for row in (
                 recent,
                 old,
+                incidental,
                 future,
                 stale_scope,
                 wrong_ticker,
@@ -193,7 +195,7 @@ async def test_pool_current_scope_exact_receipts_and_authorized_cohort(sessions,
                 unsafe_url,
             )
         ]
-        recent_id, old_id = recent.id, old.id
+        recent_id, old_id, incidental_id = recent.id, old.id, incidental.id
         recent_url = recent.url
     cohorts = []
 
@@ -216,7 +218,12 @@ async def test_pool_current_scope_exact_receipts_and_authorized_cohort(sessions,
         assert (await reader.pool_evidence(sessions, now, observation_id=old_id))[0]["id"] == str(
             old_id
         )
-        for denied_id in ids[2:]:
+        for ranking in ("B", "B2"):
+            assert await reader.pool_evidence(sessions, now, query="SYN", ranking=ranking) == cards
+        original = await reader.pool_evidence(sessions, now, observation_id=incidental_id)
+        assert original[0]["id"] == str(incidental_id)
+        assert "No current company match" in original[0]["source"]
+        for denied_id in ids[3:]:
             assert await reader.pool_evidence(sessions, now, observation_id=denied_id) == []
         async with sessions.begin() as session:
             source = await session.get(Source, source_id)

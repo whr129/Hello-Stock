@@ -121,10 +121,15 @@ observations. Do not loosen the three-issuer rule.
 
 ## Ranking B versus C
 
-The [initial comparison](../reports/eval/discovery-pool-20261230.md) and
+The [initial comparison](../reports/eval/discovery-pool-20261230.md),
 [B2 and headline experiment](../reports/eval/discovery-pool-b2-20261230.md)
+and [company attribution replay](../reports/eval/discovery-attribution-20261230.md)
 measure which observed links merit investigation. Keep their blinded lead
 labels separate from verified research, owner judgments and promotion gates.
+For attribution changes, freeze the inputs and reuse usefulness labels on
+unchanged headline and ticker pairs. Separately review the combined shortlists
+for direct, incidental and unclear company roles. Count rejected model choices
+as fallbacks and report their contribution to the delivered result.
 
 **B** computes the deterministic order. **C** can select, reorder or abstain
 from B's ten eligible candidates. First freeze corrections, private repeat

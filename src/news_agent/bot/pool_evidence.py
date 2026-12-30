@@ -14,7 +14,7 @@ from news_agent.storage.models import Source
 from news_agent.v2.capture import source_identity
 from news_agent.v2.headlines import GAL, IDENTITY, Scope, valid_source
 from news_agent.v2.models import MarketObservation, SourceCursor
-from news_agent.v2.pool import rank_leads, rank_leads_b2
+from news_agent.v2.pool import attributed_leads, rank_leads, rank_leads_b2
 
 
 async def pool_evidence(
@@ -147,12 +147,14 @@ async def pool_evidence(
                 "tickers": tickers,
             }
         )
+    leads = attributed_leads(candidates, scope.members, target=target)
     if observation_id is not None:
-        selected = candidates[:1]
+        # A saved observation remains addressable even if its ticker was incidental.
+        selected = leads or [dict(row, tickers=[]) for row in candidates]
     elif ranking == "B2":
-        selected = rank_leads_b2(candidates, since=start, now=now)
+        selected = rank_leads_b2(leads, since=start, now=now)
     else:
-        selected = rank_leads(candidates, limit=10)
+        selected = rank_leads(leads, limit=10)
     cards = []
     for row in selected:
         host = (urlsplit(row["url"]).hostname or "").removeprefix("www.")
@@ -160,11 +162,12 @@ async def pool_evidence(
         hints = ", ".join(row["tickers"][:3])
         if len(row["tickers"]) > 3:
             hints += "…"
+        attribution = f"Possible match · {hints}" if hints else "No current company match"
         cards.append(
             {
                 "id": row["id"],
                 "title": row["title"],
-                "source": f"Possible match · {hints}\n{host} · Observed {stamp}\n{row['url']}",
+                "source": f"{attribution}\n{host} · Observed {stamp}\n{row['url']}",
                 "publisher": host,
                 "refs": [f"news:{row['id']}"],
                 "risk": "",

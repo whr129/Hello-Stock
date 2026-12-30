@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from news_agent.discovery.extraction import PROSPECTIVE, UNCERTAIN
 from news_agent.discovery.ranking import rank_research
 from news_agent.ingestion.dedupe import normalize_title
+from news_agent.v2.headlines import Member
 from news_agent.v2.pilot_sources import ISSUER_FEEDS
 
 # A category is a retrieval hint only. It cannot establish direction or attribution.
@@ -41,6 +42,81 @@ _PERIOD = re.compile(r"\b(?:FY|Q[1-4])\s*(20\d\d)\b", re.I)
 _TENTATIVE = re.compile(
     r"\b(?:propos\w+|considers?|reportedly|in talks|seeks?|plans?|if|expects?|predicts?)\b", re.I
 )
+
+# shortcut: English headline cues can miss indirect roles. Revisit on fresh labeled dates.
+_INCIDENTAL = re.compile(
+    r"^(?:['’]s)?\s+(?:groups?|pages?|channels?|accounts?(?!\s+for\b)|posts?|profiles?|fan clubs?|"
+    r"suppliers?|vendors?|resellers?|rivals?|competitors?|customers?|"
+    r"(?:chips?|devices?|phones?|products?)\s+(?:heist|theft|stolen))\b",
+    re.I,
+)
+_CHANNEL = re.compile(
+    r"\b(?:via|using|powered by|built on|compatible with|available (?:on|at)|sold (?:on|at)|"
+    r"compared (?:to|with)|compares? (?:to|with)|versus|vs\.?)\s+$",
+    re.I,
+)
+_OTHER_LAUNCH = re.compile(
+    r"\b(?:launch(?:es|ed)?|unveils?|introduces?|rolls? out|releases?)\b(?!\s+of\b).{0,120}$",
+    re.I,
+)
+_CLAUSE = re.compile(r"[;!?—]|\b(?:while|whereas|but|as)\s+", re.I)
+_PLATFORM_IMPACT = re.compile(
+    r"^\s+(?:groups?|pages?|channels?|accounts?|profiles?)\s+"
+    r"(?:\w+\s+){0,4}(?:outages?|breach|hacked|compromised|disrupted|disabled)\b",
+    re.I,
+)
+_INVOLVED = re.compile(
+    r"\b(?:with|alongside|against|into|from|investigat(?:es?|ion of)|probe (?:of|into)|"
+    r"lawsuit against|deal with|order from|partnership with)\s+$",
+    re.I,
+)
+_ACTS = re.compile(
+    r"^\s+(?:launches|unveils|reports|confirms|announces|faces|wins|signs|"
+    r"sues|sued|partners|outage|breach|recalls|shipments|deliveries|data cent(?:er|re))\b",
+    re.I,
+)
+
+
+def _involved(title: str, names: re.Pattern, symbols: re.Pattern) -> bool:
+    # A parenthesized ticker is a label on the name, never a second independent role.
+    for match in list(names.finditer(title)) or symbols.finditer(title):
+        before = _CLAUSE.split(title[: match.start()])[-1]
+        after = title[match.end() :]
+        if _PLATFORM_IMPACT.search(after):
+            return True
+        if _INCIDENTAL.search(after) or _CHANNEL.search(before):
+            continue
+        if _INVOLVED.search(before) or _ACTS.search(after) or after.startswith("-backed"):
+            return True
+        if not _OTHER_LAUNCH.search(before):
+            return True
+    return False
+
+
+def attributed_leads(
+    rows: Sequence[dict], members: Sequence[Member], *, target: str | None = None
+) -> list[dict]:
+    """Remove incidental ticker hints before either ranker, never add a new issuer."""
+    patterns = {}
+    for member in members:
+        names = sorted({member.name, *member.news_names}, key=len, reverse=True)
+        names_pattern = "|".join(map(re.escape, names))
+        symbols = "|".join(map(re.escape, (member.ticker, *member.aliases)))
+        patterns[member.ticker] = (
+            re.compile(rf"(?<!\w)(?:{names_pattern})(?!\w)", re.I),
+            re.compile(rf"(?<!\w)(?:\$|NASDAQ:\s*)?(?:{symbols})(?!\w)"),
+        )
+    result = []
+    for row in rows:
+        title = row["title"]
+        tickers = [
+            ticker
+            for ticker in row["tickers"]
+            if ticker in patterns and _involved(title, *patterns[ticker])
+        ]
+        if tickers and (target is None or target in tickers):
+            result.append(dict(row, tickers=tickers))
+    return result
 
 
 def _screen(rows: Iterable[dict]) -> Iterator[dict]:
