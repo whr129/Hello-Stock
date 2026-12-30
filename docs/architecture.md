@@ -16,7 +16,8 @@ New Telegram notifications are pending. See the [owner guide](telegram-upgrade.m
 
 ```mermaid
 flowchart TD
-    Registry[(Company registry · 100 issuers)] -->|Issuer ID and ticker| Verify
+    Defaults[Bundled 100 companies] -->|First start with no existing list| Registry[(Company registry)]
+    Registry -->|Issuer ID and ticker| Verify
     Registry -->|Dated aliases| Attribution[Event attribution]
     Store --> Attribution
     Registry -->|Names and symbols| Leads
@@ -106,6 +107,9 @@ memory and shared tables remain supported independently.
 
 ### Data sources and evidence access
 
+- **Automatic company expansion** is future work. Keep new names from headlines
+  as leads until issuer identity, ticker and aliases can be validated. Preserve
+  the 149-company limit and keep source permissions separate.
 - Use the 100-company discovery pool to identify missing direct feeds in a future
   review. Keep current matches as leads only. Validate ownership, timestamps,
   text quality and duplicates before adding a publisher.

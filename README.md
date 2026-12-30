@@ -31,7 +31,8 @@ retain their original research runs.
 
 The [company registry](docs/v2-data.md#company-registry) connects headline matching,
 event attribution and private Telegram lookup. Use `/registry`, `/registry NVDA`
-or `/registry HBM`. Migration `0023` adopts the existing list automatically.
+or `/registry HBM`. Migration `0023` keeps existing lists. On a fresh install
+the bot or capture scheduler loads the bundled 100 companies at startup.
 
 The [20 official feeds](docs/v2-data.md#direct-issuer-collection) cover 20 of the
 100 companies. The original nine retain alert review. The other 11 collect evidence only.
@@ -48,7 +49,7 @@ Use `python -m news_agent.v2.health` to check collection health.
 | --- | --- |
 | Prepare coverage | [Review issuer sources](docs/issuer-readiness.md) before enabling verified capture. |
 | Collect changes | [Enable capture, then backfill in batches](docs/v2-capture.md). Discovery candidates stay private. |
-| Collect headlines | [Configure the 100-company list](docs/v2-data.md#headline-collection). Matching runs locally without model calls or alerts. |
+| Collect headlines | [Use the built-in company list](docs/v2-data.md#headline-collection). Matching runs locally without model calls or alerts. |
 | Poll issuer news | [Preview or enable direct feeds](docs/v2-data.md#direct-issuer-collection). Each can cover only its own company. |
 | Assess and rank | [Compare rankings against fixed evidence](docs/discovery-evaluation.md). Inspect coverage and [replay recorded data](docs/v2-replay.md). |
 | Share evidence | [Provision the VPS-local MCP reader](docs/v2-mcp.md). Set up Tailscale before testing Codex access. |

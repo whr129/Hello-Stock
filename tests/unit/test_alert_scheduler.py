@@ -17,10 +17,13 @@ async def test_issuer_polling_fits_alert_window(monkeypatch, enabled, interval):
     engine = SimpleNamespace(dispose=AsyncMock())
     factory = SimpleNamespace(kw={"bind": engine})
     monkeypatch.setattr(jobs, "create_session_factory", lambda _: factory)
+    initialize = AsyncMock()
+    monkeypatch.setattr(jobs, "initialize_registry", initialize)
     monkeypatch.setattr(jobs, "_bulk_scheduler_loop", AsyncMock())
     periodic = AsyncMock()
     monkeypatch.setattr(jobs, "_market_periodic", periodic)
     await jobs.scheduler_loop(settings)
+    initialize.assert_awaited_once_with(factory)
     intervals = {call.args[0]: call.args[2] for call in periodic.await_args_list}
     assert intervals["issuer_releases"] == interval
     assert intervals["issuer_collection"] == 900

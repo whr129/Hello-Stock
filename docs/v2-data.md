@@ -189,12 +189,14 @@ headline matches authorize model scoring or establish complete issuer coverage.
 
 ## Headline collection
 
-Migration `0023` moves an already configured list into the registry. No
-reconfiguration is needed. On a fresh database, apply migrations and run
-`python -m news_agent.v2.headlines --configure-defaults` once if you want the
-[bundled 100 companies](../src/news_agent/v2/companies.json).
+Migration `0023` preserves your existing list. On a fresh database, the bot or
+capture scheduler automatically installs the [bundled 100 companies](../src/news_agent/v2/companies.json)
+once. Check the list with `/registry`. Startup makes no feed or model requests.
+With `CHANGE_CAPTURE_ENABLED=true`, the first scheduled headline poll sets up
+GDELT collection. A disabled or conflicting source stays blocked. If saved
+progress points to a missing or different list, collection stops for review.
 
-For later edits, keep a complete JSON file with the same `members` format.
+For an optional manual override, use a complete JSON file in the same `members` format.
 `issuer_id`, `ticker` and `name` are required. `aliases`, `news_names`, `industry`
 and `keywords` are optional. Duplicate issuers and ambiguous identifiers fail
 validation. The command replaces the active list in one transaction.

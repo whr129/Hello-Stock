@@ -16,6 +16,7 @@ from news_agent.observability.runtime import RuntimeTraceService
 from news_agent.scheduler.service import run_scheduler_tick
 from news_agent.settings import Settings, get_settings
 from news_agent.storage.database import create_session_factory
+from news_agent.v2.headlines import collect_headlines, initialize_registry
 
 logger = logging.getLogger(__name__)
 _TRACE_WRITE_SECONDS = 2.0
@@ -64,6 +65,8 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
     async with AsyncExitStack() as stack:
         factory = create_session_factory(settings)
         stack.push_async_callback(factory.kw["bind"].dispose)
+        if settings.change_capture_enabled:
+            await initialize_registry(factory)
         if not alert_settings.market_alerts_enabled and not settings.change_capture_enabled:
             await _bulk_scheduler_loop(settings, factory, stop)
             return
@@ -71,8 +74,6 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(_bulk_scheduler_loop(settings, factory, stop), name="bulk-research")
             if settings.change_capture_enabled:
-                from news_agent.v2.headlines import collect_headlines
-
                 tasks.create_task(
                     _market_periodic(
                         # Allow for jitter around the persistent 15-minute poll limit.

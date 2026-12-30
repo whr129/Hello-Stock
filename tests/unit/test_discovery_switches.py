@@ -192,6 +192,7 @@ async def test_capture_skips_projection_and_requires_explicit_discovery_enrollme
     factory = MagicMock()
     factory.kw = {"bind": SimpleNamespace(dispose=AsyncMock())}
     monkeypatch.setattr(jobs, "create_session_factory", lambda _: factory)
+    monkeypatch.setattr(jobs, "initialize_registry", AsyncMock())
     monkeypatch.setattr(jobs, "_bulk_scheduler_loop", AsyncMock())
     periodic = AsyncMock()
     monkeypatch.setattr(jobs, "_market_periodic", periodic)

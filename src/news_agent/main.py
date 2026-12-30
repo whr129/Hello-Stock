@@ -11,6 +11,7 @@ from news_agent.bot.research_chat import install_menu
 from news_agent.logging import configure_logging
 from news_agent.settings import get_settings
 from news_agent.storage.database import create_session_factory
+from news_agent.v2.headlines import initialize_registry
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,7 @@ async def run_bot() -> None:
         raise RuntimeError("TELEGRAM_BOT_TOKEN is required")
 
     session_factory = create_session_factory(settings)
+    await initialize_registry(session_factory)
     chat_graph = build_supervisor_graph(session_factory, settings)
 
     application = Application.builder().token(settings.telegram_bot_token).build()
