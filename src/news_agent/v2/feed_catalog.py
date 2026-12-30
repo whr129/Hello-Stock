@@ -140,6 +140,22 @@ def tesla_non_release(entry: dict) -> bool:
         or not isinstance(summary, str) or len(summary) > 32_000
     ):
         return False
+    # Before results are posted, Tesla publishes just a quarterly calendar card.
+    quarter, year = title.split()
+    calendar = re.fullmatch(
+        r'<div class="node node--type-quarterly-update node--view-mode-rss ds-1col clearfix"> '
+        rf'{title} <div class="field-label-inline">Year</div> {year} '
+        rf'<div class="field-label-inline">Quarter</div> {quarter} '
+        r'<div class="field-label-inline">Earnings date</div> '
+        r'<time datetime="(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)">([^<]+)</time> </div>',
+        " ".join(summary.split()),
+    )
+    if calendar:
+        try:
+            day = datetime.fromisoformat(calendar[1])
+        except ValueError:
+            return False
+        return calendar[2] == f"{day:%b} {day.day}, {day.year}"
     summary = " ".join(re.sub(r"<[^>]*>", " ", unescape(summary)).split()).casefold()
     return all(
         re.search(r"\b" + label + r"\b", summary)

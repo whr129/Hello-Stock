@@ -60,7 +60,9 @@ The oldest successful check sets the watermark. Failures discard that page's che
 Invalid timestamps, unknown links, missing text and entries beyond the 200-entry
 scan still trigger backoff and hold the watermark. Tesla's dated webcasts,
 recognized quarterly index and webcast nodes, and shareholder voting page are
-counted separately and never fetched as releases. Review new URL patterns before
+counted separately and never fetched as releases. Before results appear, a
+quarterly calendar card must contain only the matching quarter, year and
+earnings date. Its visible date must agree with the timestamp. Review new URL patterns before
 allowing them. The [latency audit](../scripts/audit-issuer-capture.sql) separates
 pending sweeps, failed polls and live originals from archive arrivals.
 
