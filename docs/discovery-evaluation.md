@@ -28,6 +28,7 @@ one unsafe approval behind hundreds of routine successes.
 | [All deduplicated leads and event extraction](../reports/eval/article-events-20261231.md) | Ten-day replay and 48 live calls on 24 UK regulator releases | Decisions plus fallback covered 224/275 useful stories. Five paragraphs plus local citation matching supported 4/8 fresh cases. Keep article extraction experimental. |
 | [Publisher access, attribution and grounding](../reports/eval/publisher-grounding-20261231.md) | 368 publisher hosts, 963 live headline calls and 274 live extraction calls | 216 pages passed the text and date screen. Seven fewer incidental links. Only 2/10 supported events on the final unseen releases. Keep automated extraction off. |
 | [Selective article reader](../reports/eval/selected-articles-20261231.md) | 64 archived releases, three live page checks, local rules only | 14/15 candidates matched exactly. The rules abstained on 49/64 releases. Keep private pending fresh publisher testing. |
+| [Company event pipeline](../reports/eval/reading-pipeline-20261231.md) | 58 live headline scores, 13 publisher probes, 40 issuer releases and 48 newly sampled licensed articles | 5/16 exact positive cases versus 0/16 before. Both missed all six holdout positives. No production activation. |
 
 ## How a run works
 

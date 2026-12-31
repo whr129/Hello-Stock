@@ -122,12 +122,13 @@ screen supplies the reading priority. A valid low score always wins.
 **Selective reading.** The [reader](v2-capture.md#selective-article-reading) checks
 the publisher's own policy, fetches a selected page and stores bounded evidence
 separately. [Extraction](../src/news_agent/discovery/reported_events.py) requires a
-named participant and a directly stated action in the same sentence. A separately
-authorized model can choose the lead event among supported candidates. This
-favors precision and misses indirect or multi-paragraph reporting. The
-[publisher evaluation](../reports/eval/publisher-grounding-20261231.md) and
-[local replay](../reports/eval/selected-articles-20261231.md) measure different
-methods. Automatic publisher access and model selection default to off.
+named participant and a directly stated action in the same sentence. With separate
+permission, Decisions can prioritize cited events or check an explicit proposed
+claim when the strict rules abstain. Official feeds use local rules only.
+[Private event groups](../src/news_agent/v2/event_groups.py) preserve issuer
+identity, publisher provenance and conflicting amounts across revisions.
+The [paired evaluation](../reports/eval/reading-pipeline-20261231.md) found
+low recall for indirect statements. Reading and model checks default to off.
 
 **Target.** Screen both coverage groups locally. Include NYSE aliases and
 product or industry terms so a lead can lack a ticker. Keep bare headlines

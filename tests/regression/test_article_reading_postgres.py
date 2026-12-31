@@ -224,7 +224,9 @@ async def test_failures_distinct_from_denials(
         assert not (await session.get(ArticleReading, row.id)).receipt
 
 
-@pytest.mark.parametrize("outcome", ["accepted", "refused", "no_rights", "limit", "unknown"])
+@pytest.mark.parametrize("outcome", [
+    "accepted", "refused", "no_rights", "limit", "unknown", "proposal", "uncertain",
+])
 async def test_optional_primary_selection_shares_budget(
     sessions, lead, monkeypatch, outcome  # noqa: F811
 ):
@@ -236,8 +238,10 @@ async def test_optional_primary_selection_shares_budget(
         pricing_expires=(datetime.now(UTC) + timedelta(days=1)).isoformat(),
     )
     settings.article_reading_launch_json = json.dumps(launch)
+    proposal = outcome in {"proposal", "uncertain"}
+    paragraphs = ("Orion was awarded a supply contract.",) if proposal else PARAGRAPHS
     monkeypatch.setattr(worker, "download", AsyncMock(
-        return_value=publisher.Download(PARAGRAPHS, row.observed_at)
+        return_value=publisher.Download(paragraphs, row.observed_at)
     ))
     requests = []
 
@@ -251,7 +255,13 @@ async def test_optional_primary_selection_shares_budget(
         for q in packet.body["questions"]:
             a = dict(name=q["name"], type=q["type"])
             if q["type"] == "choice":
-                a["choice"] = "guidance" if q["name"] == "action" else "p2"
+                action, evidence = ("order", "p1") if proposal else ("guidance", "p2")
+                a["choice"] = action if q["name"] == "action" else evidence
+            elif q["name"] == "claim0":
+                assert data["claims"]["claim0"] == {
+                    "action": "order", "companies": ["Orion"], "paragraphs": [1],
+                }
+                a["probability"] = 0.84 if outcome == "uncertain" else 0.95
             else:
                 name = data["candidates"][int(q["name"][1:])]
                 a["probability"] = float(name == "Orion")
@@ -265,12 +275,22 @@ async def test_optional_primary_selection_shares_budget(
 
     monkeypatch.setattr(worker, "send_request", respond)
     run = await worker.read_cycle(sessions, settings)
-    assert run["events"] == 2
+    assert run["events"] == (int(outcome == "proposal") if proposal else 2)
     assert run["failed"] == int(outcome in ("unknown", "refused"))
     assert (await worker.read_cycle(sessions, settings))["attempted"] == 0
     assert len(requests) == int(outcome not in {"no_rights", "limit"})
     async with sessions() as session:
         receipt = (await session.get(ArticleReading, row.id)).receipt
+        if proposal:
+            if outcome == "uncertain":
+                assert receipt["events"] == [] and receipt["model_result"] == "abstained"
+            else:
+                assert receipt["method"] == "decisions_proposal"
+                cited, = await worker.recent_events(session, settings)
+                assert cited["events"][0]["action"] == "order"
+                assert cited["quotes"] == {1: paragraphs[0]}
+                assert not await worker.recent_events(session, settings, grouped=True)
+            return
         first = "guidance" if outcome == "accepted" else "earnings"
         assert receipt["events"][0]["action"] == first
         assert run["model_" + receipt["model_result"]] == 1

@@ -4,6 +4,7 @@ import asyncio
 import gzip
 import io
 import ipaddress
+import json
 import math
 import re
 import socket
@@ -13,10 +14,11 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from http.client import HTTPSConnection
 from time import monotonic
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
 from news_agent.discovery.coverage import Policy
@@ -165,17 +167,29 @@ class Page(HTMLParser):
         self.article = False
         self.article_count = 0
         self.main = False
+        self.site_name = ""
+        self.jsonld = []
+        self.script = None
 
     def handle_starttag(self, tag, attrs):
         if len(self.stack) > 128 or len(self.titles) > 64:
             raise ValueError("page complexity")
         attr = dict(attrs)
+        if (
+            tag == "script" and (attr.get("type") or "").lower() == "application/ld+json"
+            and not any(h for _, h in self.stack)
+        ):
+            self.script = []
         hidden = (
             any(h for _, h in self.stack)
             or tag in {"script", "style", "template", "noscript", "nav", "footer", "header",
-                       "aside", "form", "iframe", "object", "svg"}
+                       "aside", "form", "iframe", "object", "svg", "blockquote"}
             or "hidden" in attr
             or str(attr.get("aria-hidden", "")).lower() == "true"
+            or attr.get("role") in {"navigation", "complementary", "contentinfo", "banner"}
+            or set((attr.get("class") or "").split()) & {
+                "related-articles", "related-stories", "recommended-content", "comments",
+            }
             or bool(re.search(r"display\s*:\s*none|visibility\s*:\s*hidden",
                               attr.get("style") or "", re.I))
         )
@@ -199,14 +213,23 @@ class Page(HTMLParser):
             val = attr.get("content")
             if val and key in ("og:title", "twitter:title"):
                 self.titles.append(val)
+            if val and key == "og:site_name":
+                self.site_name = clean_article_text(val)
             if val and key in ("article:published_time", "datePublished", "pubdate", "publishdate"):
                 self.dates.append(val)
+        if tag == "time" and attr.get("itemprop") == "datePublished" and attr.get("datetime"):
+            self.dates.append(attr["datetime"])
 
     def handle_data(self, value):
+        if self.script is not None:
+            self.script.append(value)
         if self.active and not any(h for _, h in self.stack):
             self.parts.append(value)
 
     def handle_endtag(self, tag):
+        if tag == "script" and self.script is not None:
+            self.jsonld.append("".join(self.script))
+            self.script = None
         if self.active == tag and not any(h for _, h in self.stack):
             value = clean_article_text("".join(self.parts))
             if tag in {"title", "h1"}:
@@ -227,30 +250,78 @@ class Page(HTMLParser):
         self.paragraphs = list(dict.fromkeys(text for level, text in self.blocks if level == scope))
 
 
-def _parse(html: str) -> Page:
+def _title(text: str, site_name: str) -> str:
+    if site_name:
+        text = re.sub(
+            r"\s+(?:\||[-–—])\s+" + re.escape(site_name) + r"\s*$", "", text, flags=re.I
+        )
+    return re.sub(r"[\W_]+", "", text.casefold())[:300]
+
+
+def _parse(html: str, *, url: str | None = None) -> Page:
     page = Page()
     page.feed(html)
     page.close()
-    page.dates.extend(re.findall(r'"datePublished"\s*:\s*"([^"]{10,40})"', html))
+    for script in page.jsonld:
+        if len(script) > 128_000:
+            continue
+        try:
+            nodes = json.loads(script)
+        except (ValueError, RecursionError):
+            continue
+        nodes = nodes if isinstance(nodes, list) else [nodes]
+        # Only top-level article entities qualify. Related items cannot date the current page.
+        nodes = [
+            item for node in nodes if isinstance(node, dict)
+            for item in (node.get("@graph", []) if isinstance(node.get("@graph"), list) else [node])
+        ]
+        for node in nodes[:128]:
+            if not isinstance(node, dict):
+                continue
+            types = node.get("@type", [])
+            types = [types] if isinstance(types, str) else types
+            if not isinstance(types, list) or not any(t in {
+                "Article", "NewsArticle", "ReportageNewsArticle", "AnalysisNewsArticle",
+            } for t in types if isinstance(t, str)):
+                continue
+            headline = node.get("headline") or node.get("name")
+            if not isinstance(headline, str) or _title(headline, page.site_name) not in {
+                _title(t, page.site_name) for t in page.titles
+            }:
+                continue
+            locators = [node.get("url"), node.get("mainEntityOfPage")]
+            locators = [v.get("@id") if isinstance(v, dict) else v for v in locators]
+            if url and any(
+                isinstance(v, str) and urljoin(url, v).split("#", 1)[0] != url for v in locators
+            ):
+                continue
+            value = node.get("datePublished")
+            if isinstance(value, str):
+                page.dates.append(value)
     return page
+
+
+def _timestamp(value: str) -> datetime:
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return parsedate_to_datetime(value)
 
 
 def measure(html: str, title: str, observed: str, *, page: Page | None = None) -> dict:
     page = page or _parse(html)
 
-    def norm(text):
-        return re.sub(r"[\W_]+", "", text.casefold())[:300]
-
-    original = norm(title)
+    original = _title(title, page.site_name)
     similarity = max(
-        (SequenceMatcher(None, original, norm(t)).ratio() for t in page.titles), default=0
+        (SequenceMatcher(None, original, _title(t, page.site_name)).ratio() for t in page.titles),
+        default=0,
     )
     ages = set()
     for stamp in page.dates:
         try:
             ages.add(
                 (
-                    datetime.fromisoformat(observed).date() - datetime.fromisoformat(stamp).date()
+                    datetime.fromisoformat(observed).date() - _timestamp(stamp).date()
                 ).days
             )
         except ValueError:
@@ -311,7 +382,7 @@ def _page(url: str, target: str, title: str, observed_at: datetime, policy: Poli
     if kind not in ("text/html", "application/xhtml+xml"):
         raise DownloadError("non_html")
     html = raw.decode(charset, "strict")
-    page = _parse(html)
+    page = _parse(html, url=url)
     quality = measure(html, title, observed_at.isoformat(), page=page)
     if quality["status"] != "readable":
         raise DownloadError(quality["status"])
@@ -322,7 +393,7 @@ def _page(url: str, target: str, title: str, observed_at: datetime, policy: Poli
     timestamps = set()
     for value in page.dates:
         try:
-            stamp = datetime.fromisoformat(value)
+            stamp = _timestamp(value)
             if stamp.utcoffset() is None:
                 raise ValueError("date precision")
             timestamps.add(stamp.astimezone(UTC))

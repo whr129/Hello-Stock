@@ -1,9 +1,11 @@
 """Publisher retrieval uses fictional pages and sockets, with no external calls."""
 
 import gzip
+import json
 import socket
 from datetime import UTC, datetime, timedelta
 from email.message import Message
+from email.utils import format_datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -67,6 +69,91 @@ async def test_download_keeps_complete_article_paragraphs_and_exact_date(transpo
     assert result.paragraphs == BODY and result.published_at == NOW
     assert calls == [("example.org", "/robots.txt"), ("example.org", "/news/results")]
     assert delays == [2.5]
+
+
+@pytest.mark.parametrize("graph", [False, True])
+async def test_jsonld_uses_only_matching_article_metadata(transport, graph):
+    _, responses, _ = transport
+    metadata = [
+        {"@type": "NewsArticle", "headline": TITLE, "url": URL, "datePublished": STAMP,
+         "relatedLink": {"datePublished": "2000-01-01"}},
+        {"@type": "NewsArticle", "headline": "Other company results",
+         "url": "https://example.org/news/other", "datePublished": "2001-01-01"},
+        {"@type": "Organization", "datePublished": "2002-01-01"},
+    ]
+    if graph:
+        metadata[0]["name"] = metadata[0].pop("headline")
+        metadata[0]["mainEntityOfPage"] = {"@id": metadata[0].pop("url")}
+    content = json.dumps({"@graph": metadata} if graph else metadata)
+    responses.extend([
+        (404, "text/plain", b"", ""),
+        (200, "text/html", page(
+            date="", extra=f'<script type="application/ld+json">{content}</script>'
+        ), "utf-8"),
+    ])
+    result = await reader.download(URL, TITLE, NOW, policy())
+    assert result.published_at == NOW and result.paragraphs == BODY
+
+
+@pytest.mark.parametrize("changes", [
+    {"url": "https://example.org/news/other"},
+    {"mainEntityOfPage": {"@id": "https://example.org/news/other"}},
+    {"headline": "Unrelated company acquisition"},
+    {"@type": "Organization"},
+])
+async def test_unrelated_structured_dates_cannot_supply_a_missing_date(transport, changes):
+    _, responses, _ = transport
+    metadata = dict(
+        {"@type": "NewsArticle", "headline": TITLE, "datePublished": STAMP}, **changes
+    )
+    responses.extend([
+        (404, "text/plain", b"", ""),
+        (200, "text/html", page(
+            date="", extra=f'<script type="application/ld+json">{json.dumps(metadata)}</script>'
+        ), "utf-8"),
+    ])
+    with pytest.raises(reader.DownloadError, match="missing_date"):
+        await reader.download(URL, TITLE, NOW, policy())
+
+
+async def test_structured_matching_article_date_conflict_still_rejects(transport):
+    _, responses, _ = transport
+    metadata = dict(
+        **{"@type": "NewsArticle"}, headline=TITLE, datePublished="2000-01-01T00:00:00Z"
+    )
+    responses.extend([
+        (404, "text/plain", b"", ""),
+        (200, "text/html", page(
+            extra=f'<script type="application/ld+json">{json.dumps(metadata)}</script>'
+        ), "utf-8"),
+    ])
+    with pytest.raises(reader.DownloadError, match="ambiguous_date"):
+        await reader.download(URL, TITLE, NOW, policy())
+
+
+async def test_rfc_date_and_declared_publisher_suffix(transport):
+    _, responses, _ = transport
+    short_title = "Orion revenue rises"
+    long_name = "The International Semiconductor Business Journal"
+    responses.extend([
+        (404, "text/plain", b"", ""),
+        (200, "text/html", page(
+            date=format_datetime(NOW), title=f"{short_title} | {long_name}",
+            extra=f'<meta property="og:site_name" content="{long_name}">',
+        ), "utf-8"),
+    ])
+    result = await reader.download(URL, short_title, NOW, policy())
+    assert result.published_at == NOW.replace(microsecond=0)
+
+
+def test_unrelated_visible_widgets_and_modified_dates_are_excluded():
+    html = page(extra="").decode().replace(
+        "</article>", '<section class="related-articles"><p>' + BODY[0] + " Related.</p>"
+        '</section><div role="complementary"><p>' + BODY[1] + " Side.</p></div>"
+        '<time itemprop="dateModified" datetime="2000-01-01T00:00:00Z"></time></article>'
+    )
+    result = reader._parse(html)
+    assert result.paragraphs == list(BODY) and result.dates == [STAMP]
 
 
 @pytest.mark.parametrize("change", [
