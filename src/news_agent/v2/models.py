@@ -109,6 +109,19 @@ class MarketObservation(Base):
     embedding_model: Mapped[str | None] = mapped_column(String(128))
 
 
+class ArticleReading(Base):
+    """Private publisher receipts. A headline remains an unverified discovery link."""
+
+    __tablename__ = "article_readings"
+    observation_id: Mapped[int] = mapped_column(
+        ForeignKey("market_observations.id", ondelete="CASCADE"), primary_key=True
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    status: Mapped[str] = mapped_column(String(48))
+    receipt: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
 class SourceCursor(Base):
     __tablename__ = "source_cursors"
     source_identity: Mapped[str] = mapped_column(String(255), primary_key=True)

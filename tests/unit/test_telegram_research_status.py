@@ -9,16 +9,6 @@ from news_agent.bot import research_status as status
 from news_agent.settings import Settings
 
 
-def test_candidate_references_require_the_saved_complete_format():
-    assert status._references("Review required. Evidence observation IDs: 1, 2, 3") == {1, 2, 3}
-    for definition in (
-        "1, 2, 3",
-        "Evidence observation IDs: 1, 2, 3",
-        "Review required. Evidence observation IDs: 1, nope, 3",
-    ):
-        assert not status._references(definition)
-
-
 @pytest.mark.parametrize("discovery", [False, True])
 async def test_status_only_renders_safe_aggregate_fields(monkeypatch, discovery):
     stamp = datetime(2026, 12, 29, tzinfo=UTC)

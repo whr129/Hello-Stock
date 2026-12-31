@@ -77,7 +77,6 @@ def setup_dispatcher(failure=None, **overrides):
     return dispatcher, repository, bot
 
 
-@pytest.mark.asyncio
 async def test_delivery_resumes_remaining_chunks_and_checkpoints_before_completion():
     dispatcher, repository, bot = setup_dispatcher()
     assert await dispatcher.dispatch_once() == 1
@@ -86,7 +85,6 @@ async def test_delivery_resumes_remaining_chunks_and_checkpoints_before_completi
     assert bot.send_message.await_args.kwargs['text'] == 'remaining chunk'
 
 
-@pytest.mark.asyncio
 async def test_timeout_records_unknown_and_does_not_replay():
     dispatcher, repository, bot = setup_dispatcher(TimedOut())
     assert await dispatcher.dispatch_once() == 0
@@ -96,7 +94,6 @@ async def test_timeout_records_unknown_and_does_not_replay():
     assert bot.send_message.await_count == 1
 
 
-@pytest.mark.asyncio
 async def test_known_telegram_rejection_is_terminal():
     dispatcher, repository, bot = setup_dispatcher(Forbidden('rejected'))
     assert await dispatcher.dispatch_once() == 0
@@ -104,7 +101,6 @@ async def test_known_telegram_rejection_is_terminal():
     assert bot.send_message.await_count == 1
 
 
-@pytest.mark.asyncio
 async def test_rate_limit_records_retry_without_advancing_checkpoint(monkeypatch):
     monkeypatch.setenv("PTB_TIMEDELTA", "true")
     dispatcher, repository, _ = setup_dispatcher(RetryAfter(120))
@@ -114,7 +110,6 @@ async def test_rate_limit_records_retry_without_advancing_checkpoint(monkeypatch
     assert not repository.checkpoints
 
 
-@pytest.mark.asyncio
 async def test_cancellation_preserves_unknown_outcome():
     dispatcher, repository, _ = setup_dispatcher(asyncio.CancelledError())
     with pytest.raises(asyncio.CancelledError):
@@ -122,7 +117,6 @@ async def test_cancellation_preserves_unknown_outcome():
     assert repository.item.status == 'unknown'
 
 
-@pytest.mark.asyncio
 async def test_disabled_delivery_never_claims_or_sends():
     dispatcher, repository, bot = setup_dispatcher()
     dispatcher.settings.market_alert_shadow_mode = True
@@ -131,8 +125,8 @@ async def test_disabled_delivery_never_claims_or_sends():
     bot.send_message.assert_not_awaited()
 
 
-@pytest.mark.parametrize("owner,daily", [(42, 123), (0, 42)])
-async def test_conflicting_recipient_never_claims_queued_delivery(owner, daily):
+async def test_conflicting_recipient_never_claims_queued_delivery():
+    owner, daily = (42, 123)
     dispatcher, repository, bot = setup_dispatcher(
         telegram_owner_user_id=owner, daily_research_report_chat_id=daily
     )

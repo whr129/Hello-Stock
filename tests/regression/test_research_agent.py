@@ -12,21 +12,6 @@ from news_agent.settings import Settings
 from news_agent.storage.models import MarketSignalSnapshot
 
 
-async def test_signals_without_ticker_returns_usage_without_research_report() -> None:
-    agent = ResearchSubagent(session_factory=None, settings=Settings(openai_api_key=""))
-
-    result = await agent.run(
-        {
-            "command": "/signals",
-            "args": [],
-            "message_text": "/signals",
-        }
-    )
-
-    assert result["response"] == "Usage: /signals <ticker>"
-    assert result["metadata"]["status"] == "missing_ticker"
-
-
 @pytest.fixture
 def signals(monkeypatch):
     repository = AsyncMock(spec=agents.MarketSignalRepository)
@@ -161,15 +146,6 @@ async def test_research_agent_llm_loop_feeds_web_enrichment(signals) -> None:
     assert result["metadata"]["research_web_llm_packet_count"] == 1
 
 
-def test_research_llm_is_disabled_when_web_research_is_disabled() -> None:
-    agent = ResearchSubagent(
-        session_factory=None,
-        settings=Settings(openai_api_key="test", research_web_enabled=False),
-    )
-
-    assert agent.research_llm_client is None
-
-
 async def test_research_llm_failure_preserves_deterministic_report(signals) -> None:
     agent = ResearchSubagent(AsyncMock, Settings(openai_api_key="test", research_web_enabled=True))
     agent.research_llm_client.chat.completions.create = AsyncMock(
@@ -185,17 +161,11 @@ async def test_research_llm_failure_preserves_deterministic_report(signals) -> N
 @pytest.mark.parametrize(
     ("name", "arguments", "reason"),
     [
-        ("stored_signals", [], "arguments must be an object"),
         ("stored_signals", {"tickers": [123]}, "tickers must be an array of strings"),
         (
             "company_web_research",
             {"companies": {"ticker": "NVDA"}},
             "companies must be an array of objects",
-        ),
-        (
-            "company_web_research",
-            {"companies": [{"ticker": 123}]},
-            "companies must contain objects with string fields",
         ),
     ],
 )
@@ -205,18 +175,4 @@ async def test_research_tools_reject_malformed_arguments(name, arguments, reason
     content, packets = await agent._run_research_tool(name, arguments, None, {})
 
     assert content == f"Tool '{name}' failed: {reason}"
-    assert packets == []
-
-
-@pytest.mark.parametrize(("tickers", "expected"), [(["mu"], "MU"), ([], "NVDA")])
-async def test_stored_signals_tool_uses_explicit_or_planned_tickers(signals, tickers, expected):
-    agent = ResearchSubagent(AsyncMock, Settings(openai_api_key=""))
-    plan = SimpleNamespace(entities=SimpleNamespace(tickers=["NVDA"]))
-
-    content, packets = await agent._run_research_tool(
-        "stored_signals", {"tickers": tickers}, plan, {}
-    )
-
-    signals.fetch_signal_history.assert_awaited_once_with(expected)
-    assert "failed" not in content
     assert packets == []

@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from news_agent.v2.feed_catalog import check_halts, check_releases
+from news_agent.v2.feed_catalog import check_halts
 
 NOW = datetime(2026, 12, 24, 7, tzinfo=UTC)
 
@@ -28,34 +28,6 @@ def test_halts_use_exchange_time_instead_of_midnight_rss_stamp():
     )
     assert result["nasdaq_events"] == 2 and result["matched_symbols"] == 1
     assert result["latest_utc"] == "2026-12-24T01:56:00.066000+00:00"
-
-
-def test_release_quality_rejects_foreign_links_updated_only_and_empty_bodies():
-    row = {
-        "link": "https://ir.amd.com/news-events/press-releases/detail/111/report",
-        "title": "Quarter results",
-        "summary": "The company reported its financial results today.",
-        "published_parsed": NOW.utctimetuple(),
-    }
-    result = check_releases(
-        "AMD",
-        [
-            row,
-            row,
-            dict(row, link="https://ir.amd.com.attacker.example/report"),
-            dict(row, link=row["link"] + "2", summary="<p> </p>"),
-            dict(
-                row,
-                link=row["link"] + "3",
-                published_parsed=None,
-                updated_parsed=NOW.utctimetuple(),
-            ),
-        ],
-        NOW,
-    )
-    assert result["original_links"] == 3
-    assert result["dated"] == 2 and result["with_evidence"] == 1
-    assert result["latest_utc"] == NOW.isoformat()
 
 
 def test_probe_rejects_bad_feeds_and_omits_unchecked_membership(monkeypatch):

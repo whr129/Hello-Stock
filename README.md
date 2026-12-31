@@ -50,6 +50,7 @@ Use `python -m news_agent.v2.health` to check collection health.
 | Prepare coverage | [Review issuer sources](docs/issuer-readiness.md) before enabling verified capture. |
 | Collect changes | [Enable capture, then backfill in batches](docs/v2-capture.md). Discovery candidates stay private. |
 | Collect headlines | [Use the built-in company list](docs/v2-data.md#headline-collection). Matching runs locally without model calls or alerts. |
+| Inspect company events | [Read official releases and selected articles](docs/v2-capture.md#selective-article-reading) after migration `0025`. Private extraction and model checks default to off. [Evaluation](reports/eval/reading-pipeline-20261231.md) |
 | Poll issuer news | [Preview or enable direct feeds](docs/v2-data.md#direct-issuer-collection). Each can cover only its own company. |
 | Assess and rank | [Compare rankings against fixed evidence](docs/discovery-evaluation.md). Inspect coverage and [replay recorded data](docs/v2-replay.md). |
 | Share evidence | [Provision the VPS-local MCP reader](docs/v2-mcp.md). Set up Tailscale before testing Codex access. |

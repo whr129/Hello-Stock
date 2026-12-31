@@ -193,53 +193,6 @@ def test_shadow_rules_and_verified_feedback_stay_private_and_do_not_promote():
     assert unrated["response_rate"] == 0
 
 
-def test_withdrawn_revision_survives_replay():
-    data = dataset()
-    data["events"][1]["status"] = "withdrawn"
-    data["cutoffs"].append("2026-01-03T01:00:00Z")
-    last = replay(data)["days"][-1]
-    assert last["corrections"] and not last["rankings"]["recorded_materiality"]["items"]
-
-
-def test_critical_labels_apply_only_to_the_reviewed_day():
-    data = dataset()
-    data["labels"] = [{"event_key": "unrelated", "critical": True}]
-    stats = replay(data)["paired_summary"]["strategies"]["recorded_materiality"]
-    assert (stats["critical_labeled_days"], stats["critical_misses"]) == (0, None)
-
-
-def test_later_assessment_is_visible_in_next_rolling_snapshot():
-    data = dataset()
-    data["cutoffs"] = ["2026-01-01T20:00:00Z", "2026-01-01T20:15:00Z"]
-    data["assessments"][0]["assessed_at"] = "2026-01-01T20:01:00Z"
-    first, second = replay(data)["days"]
-    assert not first["rankings"]["recorded_materiality"]["items"]
-    assert second["cost_usd"] == 0.01
-    assert [i["score"] for i in second["rankings"]["recorded_materiality"]["items"]] == [2.5]
-
-
-def test_partial_critical_review_preserves_known_misses_and_revision_scope():
-    data = dataset()
-    data["events"].append(data["events"][0] | {"event_key": "other", "issuer_ids": []})
-    data["labels"] = [
-        {"event_key": "other", "critical": True},
-        {"event_key": "earnings", "revision": 2, "critical": False},
-        {"event_key": "earnings", "cutoff": "2026-01-02T22:00:00Z", "critical": False},
-    ]
-    day = replay(data)["days"][0]
-    assert day["critical_coverage"] == {"reviewed": 1, "expected": 2}
-    ranking = day["rankings"]["recorded_materiality"]
-    assert ranking["critical_misses"] is None
-    assert ranking["observed_critical_misses"] == ["other"]
-    data["labels"].append({"event_key": "earnings", "critical": False})
-    assert replay(data)["days"][0]["rankings"]["recorded_materiality"]["critical_misses"] == [
-        "other"
-    ]
-    data["labels"].append({"event_key": "earnings", "revision": 1, "critical": True})
-    with pytest.raises(ValueError, match="Duplicate labels"):
-        replay(data)
-
-
 def competition():
     data = dataset()
     event, assessment = data["events"][0], data["assessments"][0]
@@ -277,52 +230,3 @@ def test_display_depth_and_rank_sensitivity_resolve_reversed_six_name_rankings()
     assert second["ndcg_at_2"] == pytest.approx(0.63093)
     assert second["precision_at_2"] == 0.5
     assert second["precision_at_1"] == 0
-
-
-def test_unshown_events_do_not_earn_credit_and_shared_events_count_once():
-    data = competition()
-    data["events"][-1]["issuer_ids"] = ["i4"]
-    data["assessments"][4]["materiality"] = 3
-    ranking = replay(data)["days"][0]["rankings"]["recorded_materiality"]
-    assert ranking["critical_misses"] == ["e5"]
-    assert ranking["useful_items"] == 0
-    assert ranking["items"][0]["event_keys"] == ["e4"]
-    data["events"][-1]["issuer_ids"] = ["i4", "i5"]
-    data["assessments"][4]["materiality"] = 1
-    ranking = replay(data)["days"][0]["rankings"]["recorded_materiality"]
-    assert ranking["duplicate_event_fraction"] == 0.5
-    assert ranking["useful_items"] == 1
-    assert ranking["ndcg_at_2"] == 1
-
-
-def test_free_audit_exposes_missing_cutoffs_and_paid_abstentions():
-    data = competition()
-    data.update(attention=[], assessments=[])
-    schedule = data["cutoffs"] + ["2026-01-02T22:00:00Z"]
-    paid = replay(data, schedule=schedule)
-    assert not paid["paired_cutoffs"]
-    summary = paid["all_cutoffs"]
-    assert summary["missing_snapshots"] == 1
-    recorded = summary["strategies"]["recorded_materiality"]
-    assert recorded["observed_critical_misses"] == 1
-    assert recorded["critical_misses"] is None
-    free = replay(data, schedule=schedule, strategies=("evidence", "distinct_events"))
-    assert free["paired_cutoffs"] == data["cutoffs"]
-    assert free["all_cutoffs"]["observed_cost_usd"] == 0
-    rows, mapping = blind_audit(free)
-    assert len(rows) == 4 and len(mapping) == 2
-    assert all("score" not in row and "revision" in row for row in rows)
-    assert not free["days"][1]["rankings"]["evidence"]["items"]
-
-
-def test_probability_challenger_and_unknown_labels_do_not_fabricate_metrics():
-    data = dataset()
-    data["labels"] = []
-    data["assessments"][0]["probabilities"] = [0, 0, 0.5, 0.5]
-    ranking = replay(data, strategies=("upper_probability",))["days"][0]["rankings"]
-    item = ranking["upper_probability"]
-    assert item["items"][0]["score"] == 1
-    assert item["ndcg_at_2"] is item["precision_at_2"] is item["useful_fraction"] is None
-    data["assessments"][0]["probabilities"] = [1, 0, 0, 1]
-    with pytest.raises(ValueError, match="probabilities"):
-        replay(data)

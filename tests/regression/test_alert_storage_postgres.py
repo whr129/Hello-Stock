@@ -184,7 +184,13 @@ async def test_parallel_budget_reservation_and_settlement(sessions):
     assert sum(result[2] for result in results) == 1
     winner, token, _ = next(result for result in results if result[2])
     async with sessions.begin() as session:
-        await AlertRepository(session).complete_decision(
+        repo = AlertRepository(session)
+        # Replaying the same lease must not charge the winning reservation twice.
+        assert await repo.reserve_budget(
+            winner, token, amount_usd="0.6", monthly_limit_usd="1", now=NOW
+        )
+        assert (await session.get(MarketAlertBudget, "2026-10")).reserved_usd == Decimal("0.6")
+        await repo.complete_decision(
             winner,
             token,
             result={},
@@ -196,6 +202,18 @@ async def test_parallel_budget_reservation_and_settlement(sessions):
         budget = await session.get(MarketAlertBudget, "2026-10")
         assert budget.spent_usd == Decimal("0.2")
         assert budget.reserved_usd == 0
+
+    # The next $0.30 fits only if the check forgets spent or reserved money.
+    _, third = await prepare(sessions, key="third")
+    _, _, accepted = await reserve(third)
+    assert accepted
+    other, lease, _ = next(result for result in results if not result[2])
+    async with sessions() as session:
+        assert not await AlertRepository(session).reserve_budget(
+            other, lease, amount_usd="0.3", monthly_limit_usd="1", now=NOW
+        )
+        budget = await session.get(MarketAlertBudget, "2026-10")
+        assert budget.spent_usd + budget.reserved_usd == Decimal("0.8")
 
 
 async def queue(sessions):
@@ -365,7 +383,7 @@ async def test_collectors_share_source_lease_and_preserve_article_metadata(sessi
                     {},
                     "rss",
                     url,
-                    {"tickers": ["TEST"], "score": 0.75},
+                    {"tickers": ["TEST"], "score": 0.75, "sentiment": 0.7},
                 )
             ]
 
@@ -384,6 +402,7 @@ async def test_collectors_share_source_lease_and_preserve_article_metadata(sessi
                 await session.execute(select(Article).where(Article.url == url + "/news"))
             ).scalar_one()
             assert article.provider_metadata["score"] == 0.75
+            assert article.provider_metadata["sentiment"] == 0.7
             assert article.related_tickers == ["TEST"]
             assert article.published_at is None
             source = await session.get(Source, source_id)

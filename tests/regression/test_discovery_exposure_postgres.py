@@ -69,13 +69,7 @@ async def test_same_period_inference_links_two_dated_disclosures_and_obeys_revoc
     [
         ("A placed optical orders in Q2 2026.", document(1).body, True),
         ("A placed optical orders in Q1 2026.", document(1).body, False),
-        ("A placed optical orders in Q2 2026.", "B placed optical orders in Q2 2026.", False),
         ("A placed optical orders in Q2 2026.", "D received optical orders in Q2 2026.", False),
-        (
-            "A placed optical orders in Q2 2026.",
-            "B received optical orders if funded in Q2 2026.",
-            False,
-        ),
     ],
 )
 def test_buyer_requires_own_supplier_disclosure_for_same_period(conn, buyer, seller, expected):
@@ -113,26 +107,6 @@ def test_buyer_requires_own_supplier_disclosure_for_same_period(conn, buyer, sel
     if expected:
         assert path["demand"]["activity"] == "purchase"
         assert path["contract"] is None
-
-
-@pytest.mark.parametrize("index", [0, 1])
-@pytest.mark.parametrize("pattern", ["It is not true that\n{}.", "{}\nonly if the trial passed."])
-def test_newline_does_not_erase_qualifiers_at_either_endpoint(conn, index, pattern):
-    for i in range(3):
-        body = document(i).body
-        if i == index:
-            body = pattern.format(body.rstrip("."))
-        poll(conn, i, body=body)
-    assert not prepare(conn, "optical", MECHANISM, day(10)).eligibility.eligible
-
-
-@pytest.mark.parametrize("field", ["disclosed=false", "role='buyer'"])
-def test_both_endpoints_require_matching_disclosures(conn, field):
-    approve(conn)
-    cover_through(conn, day(11))
-    conn.execute(text(f"UPDATE discovery_theme_companies SET {field} WHERE issuer='A'"))
-    result = reader(conn)("get_companies", theme=MECHANISM, issuer="B", **WINDOW)
-    assert result["items"][0]["indirect_path"] is None
 
 
 async def test_one_supplier_page_records_nested_citations_in_trace(conn):

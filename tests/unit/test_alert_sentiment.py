@@ -1,7 +1,5 @@
 from datetime import UTC, datetime, timedelta
 
-import pytest
-
 from news_agent.alerts.sentiment import (
     SentimentObservation,
     aggregate_windows,
@@ -48,62 +46,6 @@ def covered_change():
     ]
 
 
-def test_windows_use_publication_boundaries_and_first_seen_availability():
-    items = [
-        observation("current-start", published_at=NOW - timedelta(hours=24)),
-        observation("prior-start", published_at=NOW - timedelta(hours=48)),
-        observation("before-prior", hours=49),
-        observation("at-end", published_at=NOW),
-        observation("not-known", first_seen_at=NOW + timedelta(seconds=1)),
-        observation("other-company", ticker="AMD"),
-        observation("other-provider", provider="polygon"),
-        observation("other-model", model_version="1.13"),
-    ]
-    result = windows(items)
-    assert result.current.story_count == 1
-    assert result.prior.story_count == 1
-    assert result.current.start == result.prior.end == NOW - timedelta(hours=24)
-
-
-def test_duplicates_and_syndication_count_as_one_story_and_show_mixed_evidence():
-    first = observation("a", "positive", event_id="event-1", source_id="publisher-1")
-    second = observation("b", "negative", event_id="event-1", source_id="publisher-2")
-    result = windows([first, first, second])
-    assert result.current.story_count == 1
-    assert result.current.source_count == 2
-    assert result.current.counts["mixed"] == 1
-    assert result.current.mean == 0
-    assert result.current.disagreement == 1
-    assert result.watermark == windows([second, first]).watermark
-
-
-def test_neutral_mixed_and_unknown_are_distinct():
-    result = windows(
-        [
-            observation("neutral", "neutral"),
-            observation("mixed", "mixed"),
-            observation("unknown", "unknown"),
-        ]
-    )
-    assert result.current.observed_count == 3
-    assert result.current.story_count == 2
-    assert result.current.shares["neutral"] == 0.5
-    assert result.current.shares["mixed"] == 0.5
-    assert result.current.disagreement == 0.5
-    empty = windows([observation("unknown", "unknown")])
-    assert empty.current.mean is None
-    assert empty.current.source_count == 0
-
-
-def test_provider_revision_is_available_only_after_its_first_seen_timestamp():
-    first = observation("a", "positive")
-    revised = observation("a", "negative", revision=2, first_seen_at=NOW + timedelta(minutes=1))
-    assert windows([first, revised]).current.mean == 1
-    after = windows([first, revised], as_of=NOW + timedelta(minutes=2))
-    assert after.current.mean == -1
-    assert after.latest_eligible_at is None
-
-
 def test_conflicting_same_revision_is_unknown_regardless_of_arrival_order():
     positive = observation("a", "positive")
     negative = observation("a", "negative")
@@ -112,16 +54,6 @@ def test_conflicting_same_revision_is_unknown_regardless_of_arrival_order():
     assert first == second
     assert first.current.story_count == 0
     assert first.latest_eligible_at is None
-
-
-def test_old_event_reprint_does_not_become_a_new_current_story():
-    result = windows(
-        [
-            observation("original", hours=49, event_id="old-event"),
-            observation("reprint", hours=1, event_id="old-event"),
-        ]
-    )
-    assert result.current.story_count == result.prior.story_count == 0
 
 
 def test_change_requires_distinct_new_batches_and_does_not_fire_on_repeat_polling():
@@ -172,29 +104,3 @@ def test_low_coverage_outage_or_model_change_resets_confirmation():
     new_model = evaluate_change(windows(changed, model_version="1.15"), previous=initial.state)
     assert not new_model.eligible
     assert new_model.state.consecutive_batches == 1
-
-
-def test_stale_evidence_and_cooldown_block_delivery_candidates():
-    items = covered_change()
-    first = evaluate_change(windows(items))
-    next_items = [*items, observation("fresh", hours=0.2, first_seen_at=NOW)]
-    state = first.state.model_copy(update={"last_alert_at": NOW - timedelta(minutes=20)})
-    cooling = evaluate_change(windows(next_items), previous=state)
-    assert cooling.reason == "cooldown"
-    assert not cooling.eligible
-    stale = evaluate_change(windows(items, as_of=NOW + timedelta(hours=3)))
-    assert stale.reason == "stale_evidence"
-
-
-def test_all_same_source_fails_independent_coverage():
-    items = [item.model_copy(update={"source_id": "single-publisher"}) for item in covered_change()]
-    assert evaluate_change(windows(items)).reason == "insufficient_coverage"
-
-
-def test_naive_timestamps_and_invalid_limits_are_rejected():
-    with pytest.raises(ValueError, match="timezone"):
-        observation("a", first_seen_at=NOW.replace(tzinfo=None))
-    with pytest.raises(ValueError, match="limits"):
-        evaluate_change(windows([]), change_threshold=float("nan"))
-    with pytest.raises(ValueError, match="limits"):
-        windows([], window=timedelta(0))

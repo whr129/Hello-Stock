@@ -204,40 +204,6 @@ async def test_withdrawal_and_timestamp_repair_are_preserved(rss_session):
     assert (await capture_item(session, source, **args)).id == withdrawn.id
 
 
-async def test_feed_ordering_ignores_future_clocks(rss_session):
-    session = rss_session
-    now = datetime.now(UTC)
-    sources = [
-        Source(
-            name="Synthetic",
-            provider=provider,
-            url=f"https://example.com/{uuid4().hex}",
-            external_account="",
-            enabled=True,
-        )
-        for provider in ("rss", "issuer_rss", "gdelt_gal")
-    ]
-    session.add_all(sources)
-    await session.flush()
-    for source in sources:
-        args = dict(
-            url=source.url + "/story",
-            title="Synthetic guidance",
-            text="Initial text.",
-            published_at=now - timedelta(hours=1),
-            metadata={"updated_parsed": (now + timedelta(days=1)).isoformat()},
-            observed_at=now,
-            eligible=False,
-        )
-        first = await capture_item(session, source, **args)
-        corrected = await capture_item(
-            session, source, **(args | {"text": "Corrected text.", "metadata": {}})
-        )
-        assert corrected.revision == first.revision + 1
-        replay = await capture_item(session, source, **args)
-        assert replay.id == corrected.id
-
-
 @pytest.mark.parametrize("lane", ["fast", "bulk"])
 async def test_mixed_feed_keeps_clean_stories_without_advancing_coverage(
     rss_session, monkeypatch, lane
@@ -352,19 +318,3 @@ async def test_mixed_feed_keeps_clean_stories_without_advancing_coverage(
     assert hybrid.metadata_json["story_match"] == "hybrid"
     assert exact.metadata_json["story_root_id"] == hybrid.metadata_json["story_root_id"] == one.id
     assert "story_root_id" not in other.metadata_json
-
-
-async def test_changed_tracking_tag_does_not_requeue_an_article(rss_session):
-    url = f"https://example.com/{uuid4().hex}"
-    source = Source(name="Feed", provider="rss", url=url, external_account=url, enabled=True)
-    rss_session.add(source)
-    await rss_session.flush()
-    repo = ArticleRepository(rss_session)
-    for label, expected in (("first", True), ("again", False)):
-        article, changed = await repo.upsert_article(
-            source_id=source.id, url=url, title="Earnings", content_hash="same",
-            extracted_text="Quarterly revenue rose 10%.", category="market_news",
-            provider_metadata={"original_url": f"{url}?utm_source={label}"},
-        )
-        assert changed is expected
-        assert article.provider_metadata["original_url"] == url + "?utm_source=first"

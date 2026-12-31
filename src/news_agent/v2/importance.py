@@ -111,16 +111,20 @@ def assessment(
     )
 
 
+def decisions_maximum(request: Request) -> Decimal:
+    # Count bytes at the cache-write rate, plus protocol overhead per question.
+    size = len(json.dumps(request.body).encode()) + 2048 * len(request.body["questions"])
+    return Decimal(size) * Decimal("0.125") / 10**6
+
+
 def reservation(request: Request, permissions: str) -> Attempt:
-    # All input at the cache-write rate plus protocol overhead. One predicate, no retries.
-    upper = Decimal(len(json.dumps(request.body).encode()) + 2048) * Decimal("0.125") / 10**6
     return Attempt(
         "assessment",
         input_digest(request.body),
         permissions,
         OPENAI_DECISION_MODEL,
         "importance-20261231-v3",
-        upper,
+        decisions_maximum(request),
     )
 
 

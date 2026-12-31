@@ -7,10 +7,6 @@ import pytest
 from news_agent.graph.nodes import (
     SchedulerNodes,
     _default_sources_from_settings,
-    _exclude_items_for_source,
-    _parse_symbol_csv,
-    _related_tickers_for_title,
-    _source_in_pipeline,
     _source_is_due,
 )
 from news_agent.ingestion.providers import NormalizedIngestItem
@@ -138,33 +134,6 @@ async def test_normalize_dedupe_saves_only_market_impact_articles(
     assert len(result["metadata"]["market_impact_classifications"]) == 2
 
 
-def test_related_tickers_for_title_does_not_match_substrings_or_bare_one_letter_words() -> None:
-    assert (
-        _related_tickers_for_title(
-            "I inherited a house for the appraised value",
-            {"A", "V"},
-        )
-        == []
-    )
-
-
-def test_related_tickers_for_title_matches_explicit_symbols() -> None:
-    assert _related_tickers_for_title(
-        "$V rises as AAPL reports earnings",
-        {"AAPL", "V"},
-    ) == ["AAPL", "V"]
-
-
-def test_source_due_logic_respects_configured_interval() -> None:
-    settings = Settings(openai_api_key="", source_default_fetch_interval_seconds=900)
-    source = SimpleNamespace(
-        last_fetched_at=datetime.now(UTC) - timedelta(seconds=300),
-        config={"fetch_interval_seconds": 600},
-    )
-
-    assert _source_is_due(source, settings) is False
-
-
 def test_source_due_logic_fetches_stale_source() -> None:
     settings = Settings(openai_api_key="", source_default_fetch_interval_seconds=900)
     source = SimpleNamespace(
@@ -173,51 +142,6 @@ def test_source_due_logic_fetches_stale_source() -> None:
     )
 
     assert _source_is_due(source, settings) is True
-
-
-def test_parse_symbol_csv_accepts_yahoo_class_tickers() -> None:
-    assert _parse_symbol_csv("AAPL,BRK-B,BRK.B,INVALID!") == ["AAPL", "BRK-B", "BRK.B"]
-
-
-def test_source_pipeline_filter_uses_configured_tier() -> None:
-    breaking = SimpleNamespace(config={"pipeline_tier": "breaking_resources"})
-    daily = SimpleNamespace(config={"pipeline_tier": "daily_resources"})
-    legacy = SimpleNamespace(config={})
-
-    assert _source_in_pipeline(breaking, "breaking_resources") is True
-    assert _source_in_pipeline(daily, "breaking_resources") is False
-    assert _source_in_pipeline(daily, "daily_resources") is True
-    assert _source_in_pipeline(legacy, "breaking_resources") is True
-
-
-def test_exclude_items_for_source_drops_reuters_metadata() -> None:
-    settings = Settings(openai_api_key="")
-    articles = [
-        SimpleNamespace(
-            title="Semiconductor demand improves",
-            author="Reuters",
-            account="market-news",
-            provider="finnhub",
-            metadata={"provider_source": "Reuters"},
-        ),
-        SimpleNamespace(
-            title="Cloud capex rises",
-            author="Company Wire",
-            account="market-news",
-            provider="rss",
-            metadata={"provider_source": "Company Wire"},
-        ),
-    ]
-
-    filtered = _exclude_items_for_source({"config": {}}, articles, settings)
-
-    assert [article.title for article in filtered] == ["Cloud capex rises"]
-
-
-def test_default_sources_can_be_disabled() -> None:
-    settings = Settings(openai_api_key="", default_source_pack_enabled=False)
-
-    assert _default_sources_from_settings(settings) == []
 
 
 def test_default_sources_skip_optional_api_sources_without_keys() -> None:

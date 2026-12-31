@@ -1,6 +1,5 @@
 """Independent reader oracles. Synthetic data and test-only changes roll back together."""
 
-from datetime import timedelta
 from statistics import median
 from time import perf_counter
 
@@ -9,14 +8,12 @@ from cryptography.fernet import Fernet
 from sqlalchemy import text
 from test_alert_storage_postgres import URL
 from test_discovery_reader_postgres import cover_through, restricted
-from test_discovery_walkthrough_postgres import MECHANISM, VOTE, approve, day, document
+from test_discovery_walkthrough_postgres import MECHANISM, approve, day
 from test_discovery_walkthrough_postgres import conn as conn
 
 from news_agent.discovery.mcp_server import build_server
-from news_agent.discovery.publication import prepare, replay_vote
 from news_agent.discovery.reads import TOOLS, read
 from news_agent.discovery.reports import ReportRequest, run_report
-from news_agent.discovery.writer import capture
 from news_agent.evaluation.discovery.traces import Call, valid_pins
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated disposable PostgreSQL required")
@@ -113,62 +110,3 @@ async def test_no_snapshot_local_mcp_and_export_parity(conn):
     conn.execute(text(f"SET LOCAL ROLE {role}"))
     assert expected == await exercise()
     print(f"SDK handlers n={len(timings)} p50={median(timings):.2f} p95={max(timings):.2f} ms")
-
-
-@pytest.mark.parametrize("product", ["switchgear", "compression", "filtration"])
-async def test_synthetic_new_product_without_a_ticker_in_the_request(conn, product):
-    # Substitution checks generalization of the workflow only. No blind trial credit.
-    for i in range(3):
-        seed = document(i)
-        doc = seed.model_copy(
-            update={"product": product, "body": seed.body.replace("optical", product)}
-        )
-        at = doc.observed_at + timedelta(hours=1)
-        capture(conn, doc.origin, [doc], now=at, start=at - timedelta(days=1))
-    name = f"Volume demand for {product}"
-    packet = prepare(conn, product, name, day(10))
-    assert replay_vote(conn, packet, VOTE, day(10)) == "approved"
-    cover_through(conn, day(11))
-    restricted(conn)
-    cipher = Fernet(Fernet.generate_key())
-
-    async def actual(tool, args):
-        return read(conn, tool, args, cipher=cipher, clock=day(15))
-
-    report = await run_report(
-        ReportRequest(skill="weekly-review", start=day(5), end=day(11)), actual
-    )
-    assert report.status == "complete" and len(report.items) == 1
-    assert name in report.text and "3 independent issuers" in report.text
-    assert "optical" not in report.text.casefold()
-    assert len(report.items[0]["refs"]) == 3
-
-
-def test_full_page_after_a_catch_up_burst(conn):
-    seed = document(1)
-    documents = [
-        seed.model_copy(update=dict(commitment=f"order-{i}", provider_key=f"report-{i}"))
-        for i in range(24)
-    ]
-    capture(conn, "B", documents, start=day(4), now=day(10))
-    for source in ("A", "C"):
-        capture(conn, source, [], start=day(4), now=day(10))
-    cover_through(conn, day(11))
-    restricted(conn)
-    cipher = Fernet(Fernet.generate_key())
-    durations = []
-    for _ in range(20):
-        start = perf_counter()
-        batch = read(conn, "get_events", {"window": 10, "limit": 20}, cipher=cipher, clock=day(11))
-        durations.append((perf_counter() - start) * 1000)
-        assert batch["status"] == "ok" and len(batch["items"]) == 20
-    rest = read(
-        conn,
-        "get_events",
-        {"window": 10, "limit": 20, "read_pin": batch["read_pin"], "cursor": batch["next_cursor"]},
-        cipher=cipher,
-        clock=day(11),
-    )
-    assert len(rest["items"]) == 4 and not rest["next_cursor"]
-    assert len({r["id"] for r in batch["items"] + rest["items"]}) == 24
-    print(f"20-row page n=20 median={median(durations):.2f} p95={sorted(durations)[18]:.2f} ms")

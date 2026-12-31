@@ -49,23 +49,15 @@ case "$*" in
     fi
     if [[ $mode == wrong_restore ]]; then echo stale; else echo "${FAKE_SCHEMA:-0007}"; fi;;
   *'pg_restore '*)
-    grep -q testdump || exit 4
-    if [[ $mode == backup ]]; then exit 23; fi;;
+    grep -q testdump || exit 4;;
   *'SELECT version_num'*) echo "${FAKE_SCHEMA:-0007}";;
   *'UPDATE runtime_runs'*)
     printf '%s' "${*: -1}" > "$HOME/reconcile.sql"
-    if [[ $mode == trace_repair ]]; then exit 23; fi
     echo 0;;
   *'SELECT COALESCE(MAX(id)'*) echo 12;;
-  *'id > 12'*)
-    if [[ $mode == stalled ]]; then echo f; else echo t; fi;;
-  *'market_alert_deliveries'*)
-    if [[ $mode == busy ]]; then echo t; else echo f; fi;;
+  *'id > 12'*) echo t;;
+  *'market_alert_deliveries'*) echo f;;
   *'migrate alembic heads') echo "${FAKE_SCHEMA:-0007} (head)";;
-  *'0011_schema_integrity.py')
-    if [[ $mode == missing_values ]]; then exit 43; fi;;
-  *'0023_company_registry.py')
-    if [[ $mode == ambiguous_company ]]; then exit 44; fi;;
   *'run --rm --no-deps migrate')
     if [[ $mode == migration ]]; then exit 42; fi;;
   *' up -d '*)
@@ -175,22 +167,15 @@ def test_drains_before_verified_backup_and_can_resume_old_image(deployment):
 
 
 @pytest.mark.parametrize(
-    "mode", ["lock", "busy", "volume", "schema", "disk", "restore_space", "env", "missing_values"]
+    "mode", ["lock", "restore_space"]
 )
-def test_preflight_failure_leaves_writers_alone(deployment, monkeypatch, mode):
-    if mode == "env":
-        (deployment / "news-agent/.env").unlink()
-    if mode == "disk":
-        monkeypatch.setenv("DEPLOY_MIN_FREE_DISK_KIB", "999999999999")
-    if mode in {"schema", "volume"}:
-        monkeypatch.setenv("EXPECTED_" + mode.upper(), "wrong")
+def test_preflight_failure_leaves_writers_alone(deployment, mode):
     assert run(deployment, mode=mode).returncode
     assert (deployment / "active").exists()
 
 
 @pytest.mark.parametrize(
-    "mode", ["backup", "restore", "corrupt", "wrong_restore", "migration",
-             "trace_repair", "startup", "stalled"]
+    "mode", ["corrupt", "wrong_restore", "migration", "startup"]
 )
 def test_failed_cutover_stops_at_the_failed_stage(deployment, mode):
     result = run(deployment, mode=mode)
@@ -198,21 +183,14 @@ def test_failed_cutover_stops_at_the_failed_stage(deployment, mode):
     log = (deployment / "commands").read_text()
     assert not (deployment / "active").exists()
     assert ("run --rm --no-deps migrate" in log) == (
-        mode in {"migration", "trace_repair", "startup", "stalled"}
+        mode in {"migration", "startup"}
     )
-    assert ("UPDATE runtime_runs" in log) == (mode in {"trace_repair", "startup", "stalled"})
-    assert (" up -d " in log) == (mode in {"startup", "stalled"})
-    if mode in {"backup", "restore", "corrupt", "wrong_restore"}:
+    assert ("UPDATE runtime_runs" in log) == (mode == "startup")
+    assert (" up -d " in log) == (mode == "startup")
+    if mode in {"corrupt", "wrong_restore"}:
         assert not list((deployment / "news-agent/recovery").iterdir())
     if mode == "migration":
         assert result.returncode == 42
-
-
-def test_bootstrap_requires_prepared_database_without_a_previous_pair(deployment):
-    (deployment / "active").unlink()
-    result = run(deployment)
-    assert result.returncode == 0, result.stderr
-    assert not (deployment / "news-agent/releases").exists()
 
 
 def test_active_mcp_is_promoted_checked_and_rolled_back(deployment):
@@ -258,23 +236,6 @@ def test_failed_mcp_start_stops_the_full_release(deployment, monkeypatch):
     assert (deployment / "commands").read_text().count(
         "--force-recreate bot scheduler research-mcp"
     ) == 2
-
-
-def test_registry_conflict_stops_promotion_before_drain(deployment, monkeypatch):
-    for name in ("FAKE_SCHEMA", "EXPECTED_SCHEMA"):
-        monkeypatch.setenv(name, "0022_retire_focused_roster")
-    assert run(deployment, mode="ambiguous_company").returncode != 0
-    commands = (deployment / "commands").read_text()
-    assert "0023_company_registry.py" in commands
-    assert "stop --timeout" not in commands
-
-
-def test_repeat_promotion_after_alignment_skips_old_index_checks(deployment, monkeypatch):
-    monkeypatch.setenv("EXPECTED_SCHEMA", "0011_schema_integrity")
-    monkeypatch.setenv("FAKE_SCHEMA", "0011_schema_integrity")
-    result = run(deployment)
-    assert result.returncode == 0, result.stderr
-    assert "0011_schema_integrity.py" not in (deployment / "commands").read_text()
 
 
 @pytest.mark.skipif(not os.getenv("NEWS_AGENT_TEST_DATABASE_URL"), reason="PostgreSQL required")

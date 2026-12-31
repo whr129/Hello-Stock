@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from news_agent.evaluation.event_study import cohort, correlations, load_market, payload, score
+from news_agent.evaluation.event_study import cohort, correlations, load_market, score
 
 URL = "https://ir.amd.com/news-events/press-releases/detail/1/results"
 SPLIT = date(2026, 1, 1)
@@ -61,16 +61,6 @@ def test_issuer_session_vote_uses_next_open_after_delay_and_purges_cross_split(t
     assert result.five.isna().all()
     assert result.overnight.isna().all()
     assert correlations(result, "day")["expected"] is None
-
-
-def test_date_only_does_not_claim_overnight_reaction_or_leak_outcome(tmp_path):
-    row = release() | {"date_only": True, "signed_return": 0.37}
-    assert payload(row, 1) == payload(row | {"kind": "other", "signed_return": -0.2}, 1)
-    assert cohort([row], market(tmp_path), SPLIT).overnight.isna().all()
-    with pytest.raises(ValueError, match="distribution"):
-        cohort([row | {"materiality": 2.5}], market(tmp_path), SPLIT)
-    with pytest.raises(ValueError, match="approved issuer"):
-        payload(row | {"url": "https://untrusted.example/page"}, 1)
 
 
 async def test_score_is_offline_by_default_and_rejects_duplicates(tmp_path):

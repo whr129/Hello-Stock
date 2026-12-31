@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.markets.hours import is_us_market_open
@@ -16,6 +17,7 @@ from news_agent.storage.repositories import (
     ShortTermSessionRepository,
     SummaryRepository,
 )
+from news_agent.v2.models import ArticleReading
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,9 @@ class SchedulerControlService:
 
         async with self.session_factory() as session:
             runtime = RuntimeRunRepository(session)
+            readings = await session.execute(
+                delete(ArticleReading).where(ArticleReading.expires_at <= now)
+            )
             poll_deleted = await runtime.compact_poll_counters(
                 now - timedelta(days=self.settings.runtime_poll_retention_days),
                 now - timedelta(days=self.settings.runtime_poll_rollup_days),
@@ -132,6 +137,7 @@ class SchedulerControlService:
             await session.commit()
 
         return {
+            "article_readings": readings.rowcount,
             "summaries": summary_deleted,
             "articles": article_deleted,
             "snapshots": snapshot_deleted,

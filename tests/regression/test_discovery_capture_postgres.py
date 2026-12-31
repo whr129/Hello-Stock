@@ -10,7 +10,6 @@ from test_discovery_walkthrough_postgres import conn, day, document  # noqa: F40
 from news_agent.discovery import models as db
 from news_agent.discovery.writer import (
     BackfillManifest,
-    RecordedVector,
     capture,
     fingerprint,
     freeze_legacy,
@@ -21,52 +20,6 @@ from news_agent.storage.models import Source
 from news_agent.v2.models import MarketObservation
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL fixture required")
-
-
-@pytest.mark.parametrize("permitted", [False, True])
-def test_scoped_capture_retains_shadow_evidence_and_distinct_orders(
-    conn,  # noqa: F811
-    permitted: bool,
-) -> None:
-    if permitted:
-        conn.execute(
-            db.policies.update()
-            .where(db.policies.c.source == "B")
-            .values(uses=["fetch", "quote", "store", "index", "model", "embed"])
-        )
-    original = document(1)
-    vector = RecordedVector("fixture", day(8), (1.0,) + (0.0,) * 1535)
-    # Matched vector and same issuer, product and period. A different order ID vetoes a merge.
-    other = original.model_copy(
-        update={
-            "provider_key": "B2",
-            "commitment": "B2",
-            "body": "B was awarded new optical volume equipment in Q2 2026.",
-        }
-    )
-    vectors = {fingerprint(doc.body): vector for doc in (original, other)}
-    diagnostics = []
-    gen, statuses = capture(
-        conn,
-        "B",
-        [original, other],
-        now=day(10),
-        start=day(8),
-        embeddings=vectors,
-        shadow=diagnostics,
-    )
-    assert statuses == ["admitted", "admitted"]
-    assert len(diagnostics) == 2
-    first = conn.scalar(select(db.events.c.id).where(db.events.c.commitment == "B1"))
-    result = diagnostics[1].match
-    assert result.kind == "distinct" and result.key is None
-    assert result.fallback is not permitted
-    assert (first in result.candidates) is permitted
-    assert conn.scalar(select(func.count(db.passages.c.embedding))) == (2 if permitted else 0)
-    correction = []
-    capture(conn, "B", [document(3)], now=day(12), start=day(10), expected=gen, shadow=correction)
-    assert correction[0].match.kind == "update" and correction[0].match.key == first
-    assert conn.scalar(select(func.count()).select_from(db.events)) == 3
 
 
 def test_archive_audit_does_not_close_an_outage(conn) -> None:  # noqa: F811

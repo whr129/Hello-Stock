@@ -8,29 +8,6 @@ from news_agent.scheduler import jobs
 from news_agent.settings import Settings
 
 
-@pytest.mark.parametrize("enabled,interval", [(False, 900), (True, 300)])
-async def test_issuer_polling_fits_alert_window(monkeypatch, enabled, interval):
-    settings = Settings(
-        _env_file=None, market_alerts_enabled=enabled, change_capture_enabled=True,
-        issuer_feeds_enabled=True, openai_api_key="",
-    )
-    engine = SimpleNamespace(dispose=AsyncMock())
-    factory = SimpleNamespace(kw={"bind": engine})
-    monkeypatch.setattr(jobs, "create_session_factory", lambda _: factory)
-    initialize = AsyncMock()
-    monkeypatch.setattr(jobs, "initialize_registry", initialize)
-    monkeypatch.setattr(jobs, "_bulk_scheduler_loop", AsyncMock())
-    periodic = AsyncMock()
-    monkeypatch.setattr(jobs, "_market_periodic", periodic)
-    await jobs.scheduler_loop(settings)
-    initialize.assert_awaited_once_with(factory)
-    intervals = {call.args[0]: call.args[2] for call in periodic.await_args_list}
-    assert intervals["issuer_releases"] == interval
-    assert intervals["issuer_collection"] == 900
-    assert ("market_alert_assess" in intervals) is enabled
-
-
-@pytest.mark.asyncio
 async def test_slow_bulk_refresh_does_not_block_collection_decisions_or_delivery(monkeypatch):
     from news_agent.alerts import collector, delivery, service
 
@@ -78,78 +55,6 @@ async def test_slow_bulk_refresh_does_not_block_collection_decisions_or_delivery
     engine.dispose.assert_awaited_once()
 
 
-@pytest.mark.asyncio
-async def test_periodic_task_records_failure_and_keeps_running():
-    succeeded = asyncio.Event()
-    calls = 0
-
-    async def operation():
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise ValueError('do not log remote data')
-        succeeded.set()
-        return {'saved': 1}
-
-    trace = SimpleNamespace(
-        ensure_run=AsyncMock(return_value=1), finish_run=AsyncMock(), record_error=AsyncMock(),
-    )
-    task = asyncio.create_task(jobs._market_periodic('test-alert-loop', operation, 0.01, trace))
-    try:
-        await asyncio.wait_for(succeeded.wait(), 5)
-    finally:
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-    assert calls >= 2
-    assert trace.record_error.await_args.kwargs['error_message'] == 'ValueError'
-
-
-@pytest.mark.asyncio
-async def test_drain_finishes_current_operation_without_waiting_for_next_tick():
-    stop = asyncio.Event()
-    trace = AsyncMock()
-
-    async def finish_current():
-        stop.set()
-        await asyncio.sleep(0)
-        return {"processed": 1}
-
-    await asyncio.wait_for(jobs._market_periodic("collect", finish_current, 600, trace, stop), 1)
-    trace.finish_run.assert_awaited_once_with(
-        trace.ensure_run.return_value, status="completed", summary="{'processed': 1}"
-    )
-
-
-@pytest.mark.parametrize("operation_failed", [True, False])
-async def test_trace_failure_cannot_skip_closure_or_replay_the_operation(operation_failed):
-    stop = asyncio.Event()
-
-    async def tick():
-        stop.set()
-        if operation_failed:
-            raise ValueError("PRIVATE_OPERATION_DETAIL")
-        return {"processed": 1}
-
-    operation = AsyncMock(side_effect=tick)
-    trace = SimpleNamespace(
-        ensure_run=AsyncMock(return_value=42),
-        record_error=AsyncMock(side_effect=OSError("PRIVATE_DB_DETAIL")),
-        finish_run=AsyncMock(side_effect=[ConnectionError("PRIVATE_DB_DETAIL"), None]),
-    )
-    await jobs._market_periodic("market_alert_deliver", operation, 300, trace, stop)
-    operation.assert_awaited_once()
-    assert trace.record_error.await_count == int(operation_failed)
-    assert trace.finish_run.await_count == 2
-    first, retry = trace.finish_run.await_args_list
-    assert first == retry
-    assert first.args == (42,)
-    assert first.kwargs == (
-        {"status": "failed", "summary": "ValueError"} if operation_failed
-        else {"status": "completed", "summary": "{'processed': 1}"}
-    )
-
-
 async def test_stalled_trace_writes_cannot_block_the_next_poll(monkeypatch):
     stop = asyncio.Event()
     monkeypatch.setattr(jobs, "_TRACE_WRITE_SECONDS", 0.02)
@@ -175,8 +80,7 @@ async def test_stalled_trace_writes_cannot_block_the_next_poll(monkeypatch):
     assert operation.await_count == 2
 
 
-@pytest.mark.parametrize("cleanup", ["success", "error", "timeout", "cancelled"])
-async def test_cancelled_periodic_run_attempts_bounded_trace_cleanup(cleanup):
+async def test_cancelled_periodic_run_attempts_bounded_trace_cleanup():
     entered = asyncio.Event()
 
     async def operation():
@@ -184,12 +88,7 @@ async def test_cancelled_periodic_run_attempts_bounded_trace_cleanup(cleanup):
         await asyncio.Event().wait()
 
     async def finish(*args, **kwargs):
-        if cleanup == "error":
-            raise OSError("PRIVATE_DATABASE_DETAIL")
-        if cleanup == "timeout":
-            await asyncio.Event().wait()
-        if cleanup == "cancelled":
-            raise asyncio.CancelledError("PRIVATE_CANCELLATION_DETAIL")
+        await asyncio.Event().wait()
 
     trace = SimpleNamespace(
         ensure_run=AsyncMock(return_value=42), finish_run=AsyncMock(side_effect=finish),

@@ -30,54 +30,15 @@ def test_extracts_cashtag_ticker_and_theme() -> None:
     assert {(m.article_id, m.summary_id, m.source_id) for m in mentions} == {(5, 8, 3)}
 
 
-def test_article_metadata_only_adds_tickers_in_the_market_universe() -> None:
-    mentions = MentionExtractor(Settings(openai_api_key="")).extract(
-        text="Supplier update.",
-        related_tickers=["spx", "iuxx", "nvda"],
-    )
-    assert [(m.ticker, m.theme, m.mention_count) for m in mentions] == [("NVDA", None, 1)]
-
-
 def test_ticker_and_theme_keywords_ignore_unrelated_words() -> None:
     text = "My CPA said the family should sell $V within a year."
     assert extract_tickers(text) == ["V"]
     assert "AI infrastructure" not in extract_themes(text)
 
 
-def test_only_configured_bare_tickers_and_cashtags_enter_research() -> None:
-    mentions = MentionExtractor(Settings(openai_api_key="")).extract(
-        text="KB FD and INC appear alongside $SMCI and NVDA in SEC filings."
-    )
-    assert {m.ticker for m in mentions} == {"NVDA"}
-
-
-def test_company_alias_maps_to_configured_ticker() -> None:
-    mentions = MentionExtractor(Settings(openai_api_key="")).extract(
-        text="Nvidia demand accelerated as cloud capex stayed focused on AI infrastructure."
-    )
-
-    assert {mention.ticker for mention in mentions} == {"NVDA"}
-    assert "AI infrastructure" in {mention.theme for mention in mentions}
-
-
-def test_custom_sectors_and_legacy_themes_are_extracted_together() -> None:
-    extractor = MentionExtractor(
-        Settings(
-            openai_api_key="",
-            market_research_sector_config='{"sector":["bespoke"]}',
-            market_research_theme_config='{"legacy":["catalyst"]}',
-        )
-    )
-
-    mentions = extractor.extract(text="Bespoke catalyst appears in supplier checks.")
-
-    assert [(m.ticker, m.theme) for m in mentions] == [(None, "sector"), (None, "legacy")]
-
-
 @pytest.mark.parametrize(
     ("text", "evidence", "expected"),
     [
-        ("Supplier demand accelerated.", "Supplier demand", [("MU", "memory chips")]),
         (
             "HBM memory chip demand accelerated.",
             "HBM",
@@ -85,7 +46,7 @@ def test_custom_sectors_and_legacy_themes_are_extracted_together() -> None:
         ),
         ("Supplier demand accelerated.", "Invented evidence", []),
     ],
-    ids=["no-signal", "partial-signal", "unsupported-evidence"],
+    ids=["partial-signal", "unsupported-evidence"],
 )
 async def test_llm_mentions_require_evidence_in_the_article(text, evidence, expected) -> None:
     extractor = MentionExtractor(

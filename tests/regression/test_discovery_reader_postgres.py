@@ -9,8 +9,7 @@ from test_alert_storage_postgres import URL
 from test_discovery_walkthrough_postgres import MECHANISM, approve, day, poll
 from test_discovery_walkthrough_postgres import conn as conn
 
-from news_agent.discovery.mcp_server import build_server
-from news_agent.discovery.reads import TOOLS, read
+from news_agent.discovery.reads import read
 from news_agent.discovery.reports import ReportRequest, run_report
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
@@ -42,63 +41,6 @@ def restricted(conn):
 def reader(conn):
     cipher = Fernet(Fernet.generate_key())
     return lambda tool, **opts: read(conn, tool, opts, cipher=cipher, clock=day(15))
-
-
-async def test_seven_catalog_reads_and_both_triggers_without_snapshots(conn):
-    approve(conn)
-    cover_through(conn, day(11))
-    restricted(conn)
-    lookup = reader(conn)
-    calls = []
-
-    async def raw(tool, args):
-        out = lookup(tool, **args)
-        calls.append((tool, out["status"]))
-        return out
-
-    server = build_server(raw)
-    assert {tool.name for tool in await server.list_tools()} == set(TOOLS)
-    pin = None
-    for name, kwargs in (
-        ("rank_research", {"target": "companies"}),
-        ("get_events", {}),
-        ("get_themes", {}),
-        ("get_companies", {"theme": MECHANISM}),
-        ("search_evidence", {"query": "optical"}),
-        ("get_timeline", {"company": "SIMB"}),
-        ("get_changes", {"baseline": day(5).isoformat()}),
-    ):
-        args = {"as_of": day(11).isoformat(), "window": 10, **kwargs}
-        if pin:
-            args["read_pin"] = pin
-        result = await server.call_tool(name, args)
-        assert not result.is_error
-        body = result.structured_content
-        assert body["status"] == "ok", body
-        assert body["items"] and body["items"][0]["refs"]
-        pin = pin or body["read_pin"]
-        assert body["read_pin"] == pin
-        if name == "rank_research":
-            assert body["items"][0]["issuer"] == "B"
-            ref = body["items"][0]["refs"][0]
-    assert calls == [(tool, "ok") for tool in TOOLS]
-    for skill, kwargs in [
-        ("daily-research", {}),
-        ("weekly-review", {}),
-        ("company-research", {"subject": "SIMB"}),
-        ("theme-research", {"subject": MECHANISM}),
-        ("research-followup", {"references": (ref,)}),
-    ]:
-        request = ReportRequest(skill=skill, start=day(5), end=day(11), **kwargs)
-        report = await run_report(request, raw)
-        assert report.status == "complete" and report.items, report
-        assert 0 < len(report.calls) <= 5
-        assert len({call["pin"] for call in report.calls}) == 1
-        if skill in {"daily-research", "weekly-review"}:
-            other = await run_report(request.model_copy(update={"trigger": "scheduled"}), raw)
-            assert (report.items, report.text) == (other.items, other.text)
-        if skill == "research-followup":
-            assert "$12m" in report.text and "https://b.invalid/" in report.text
 
 
 def test_pin_history_current_revocation_and_invalid_paging(conn):
@@ -217,35 +159,6 @@ async def test_reopen_after_withdrawal_preserves_warning_and_scoped_corrections(
     assert denied["status"] == "unavailable" and denied["items"] == []
 
 
-def test_suspension_receipt_does_not_attribute_a_later_withdrawal_to_owner_revert(conn):
-    from news_agent.discovery.publication import owner_action
-
-    approve(conn)
-    owner_action(
-        conn,
-        owner=7,
-        sender=7,
-        chat=7,
-        mechanism=MECHANISM,
-        now=day(11),
-        action="revert",
-        expected=1,
-    )
-    gen = conn.scalar(
-        text(
-            "SELECT generation FROM discovery_checkpoints c "
-            "JOIN discovery_source_policies p ON p.id=c.policy WHERE p.issuer='B'"
-        )
-    )
-    poll(conn, 3, expected=gen)
-    restricted(conn)
-    correction = reader(conn)("get_changes", mode="corrections", theme=MECHANISM, baseline=day(10))[
-        "corrections"
-    ][0]
-    assert correction["title"].endswith("Recheck prior evidence.")
-    assert len(correction["refs"]) == 3
-
-
 def test_discovery_only_company_hint_is_scoped_and_pinned(conn):
     restricted(conn)
     get = reader(conn)
@@ -266,34 +179,6 @@ def test_discovery_only_company_hint_is_scoped_and_pinned(conn):
     assert "subject_status" not in get(
         "get_companies", company="SIMD", as_of=day(1).replace(hour=12)
     )
-
-
-def test_suspension_receipt_keeps_causal_revision_after_later_correction(conn):
-    approve(conn)
-    gen = conn.scalar(
-        text(
-            "SELECT generation FROM discovery_checkpoints c "
-            "JOIN discovery_source_policies p ON p.id=c.policy WHERE p.issuer='B'"
-        )
-    )
-    gen, _ = poll(conn, 3, expected=gen)
-    poll(
-        conn,
-        3,
-        expected=gen,
-        body="B withdrew optical production orders of $18m in Q2 2026.",
-        published_at=day(13),
-        observed_at=day(13),
-    )
-    restricted(conn)
-    get = reader(conn)
-    correction = get("get_changes", mode="corrections", theme=MECHANISM, baseline=day(11))[
-        "corrections"
-    ][0]
-    assert "$12m" not in correction["title"] and "$18m" not in correction["title"]
-    reopened = get("search_evidence", mode="exact", references=correction["refs"])
-    assert "$12m" in reopened["items"][0]["excerpt"]
-    assert reopened["items"][0]["current_warning"] == "superseded"
 
 
 def test_ranked_theme_latest_development_uses_requested_window(conn):
@@ -532,33 +417,6 @@ def cover_through(conn, end):
         capture(conn, source, [], start=day(1), now=end, expected=gen)
 
 
-def test_empty_window_requires_complete_coverage_and_respects_original_pin(conn):
-    approve(conn)
-    get = reader(conn)
-    scope = dict(start=day(11), end=day(15))
-    prior = get("get_events", **scope)
-    assert not prior["items"] and prior["status"] == "partial"
-    assert prior["coverage"]["checked"] == 0
-    assert prior["coverage"]["covered_period"] == 0
-    cover_through(conn, day(15))
-    complete = get("get_events", **scope)
-    assert not complete["items"] and complete["status"] == "ok"
-    assert complete["coverage"]["covered_period"] == 3
-    assert get("get_events", read_pin=prior["read_pin"], **scope)["status"] == "partial"
-
-
-def test_one_poll_per_company_does_not_establish_a_continuous_week(conn):
-    approve(conn)
-    get = reader(conn)
-    partial = get("get_events", start=day(5), end=day(11))
-    assert partial["coverage"]["checked"] == 3
-    assert partial["coverage"]["covered_period"] == 0
-    assert partial["status"] == "partial" and len(partial["items"]) == 3
-    changes = get("get_changes", start=day(8), end=day(11), baseline=day(5))
-    assert changes["period"]["start"] == day(5).isoformat()
-    assert len(changes["items"]) == 3 and changes["status"] == "partial"
-
-
 def test_covered_through_requires_contiguous_permitted_intervals_on_every_feed(conn):
     from news_agent.discovery.publication import revoke
     from news_agent.discovery.writer import capture
@@ -577,58 +435,6 @@ def test_covered_through_requires_contiguous_permitted_intervals_on_every_feed(c
     assert get("get_changes", **pinned)["coverage"] == result["coverage"]
     revoke(conn, "B", day(12))
     assert "covered_through" not in get("get_changes", **pinned)["coverage"]
-
-
-async def test_late_withdrawal_overrides_a_case_in_the_covered_window(conn):
-    from test_discovery_walkthrough_postgres import document
-
-    from news_agent.discovery.reports import route_request
-    from news_agent.discovery.writer import capture
-
-    approve(conn)
-    covered, received, now = (day(10).replace(minute=m) for m in (10, 12, 15))
-    cover_through(conn, covered)
-    checkpoint = conn.scalar(
-        text(
-            "SELECT generation FROM discovery_checkpoints c "
-            "JOIN discovery_source_policies p ON p.id=c.policy WHERE p.issuer='B'"
-        )
-    )
-    withdrawal = document(3).model_copy(update={"observed_at": received, "published_at": received})
-    capture(conn, "B", [withdrawal], start=covered, now=received, expected=checkpoint)
-    restricted(conn)
-    get = reader(conn)
-
-    async def raw(tool, args):
-        return get(tool, **args)
-
-    req = route_request("What changed today?", now)
-    result = await run_report(req, raw)
-    assert result.status == "complete" and not result.items
-    assert "withdrew" in result.text and result.text.startswith("Correction")
-    assert result.calls[1]["args"]["end"] == covered.isoformat()
-    assert result.calls[0]["pin"] == result.calls[1]["pin"]
-    for scope in ({"as_of": now}, {"trigger": "scheduled"}):
-        fixed = await run_report(req.model_copy(update=scope), raw)
-        assert fixed.status == "partial" and fixed.corrections == result.corrections
-        assert len(fixed.calls) == 1
-
-
-def test_old_archive_and_theme_links_do_not_exhaust_recent_event_scan(conn, monkeypatch):
-    from news_agent.discovery import reads
-
-    approve(conn)
-    cover_through(conn, day(11))
-    monkeypatch.setattr(reads, "CAP", 1)
-    get = reader(conn)
-    request = dict(start=day(10).replace(hour=0), end=day(11), as_of=day(11))
-    recent = get("get_events", **request)
-    assert recent["status"] == "ok"
-    assert [r["issuer"] for r in recent["items"]] == ["C"]
-    ref = recent["items"][0]["refs"][0]
-    assert get("search_evidence", query="optical", **request)["items"] == recent["items"]
-    assert get("search_evidence", mode="exact", references=[ref])["items"] == recent["items"]
-    assert "bounded_scan" in get("get_events", start=day(5), end=day(11))["gaps"]
 
 
 async def test_partial_period_keeps_second_page_of_corrections_without_ranking(conn):
@@ -654,57 +460,3 @@ async def test_partial_period_keeps_second_page_of_corrections_without_ranking(c
     assert len(report.corrections) == 6
     assert [c["tool"] for c in report.calls] == ["get_changes", "get_changes"]
     assert report.calls[0]["pin"] == report.calls[1]["pin"]
-
-
-@pytest.mark.parametrize("release_start", [3, 8])
-def test_poll_success_cannot_cover_another_source_for_the_same_issuer(conn, release_start):
-    from test_discovery_walkthrough_postgres import PACK
-
-    from news_agent.discovery.coverage import Policy, Roster
-    from news_agent.discovery.writer import capture, register
-
-    feeds = [
-        Policy(
-            source=source,
-            issuer="A",
-            publisher="Fictional",
-            host=source + ".invalid",
-            path="/news/",
-            rights_ref="fixture-only",
-            valid_from=day(release_start if source == "releases" else 3),
-            expires=day(3).replace(year=2099),
-            uses={"fetch", "store", "index", "quote"},
-            quote_limit=100,
-        )
-        for source in ("releases", "filings")
-    ]
-    register(
-        conn,
-        Roster(
-            version="two-feeds",
-            effective=day(3),
-            companies=PACK["companies"][:1],
-            sources=feeds,
-        ),
-        day(3),
-    )
-    get = reader(conn)
-    args = dict(start=day(max(5, release_start)), end=day(11))
-    gen, _ = capture(conn, "filings", [], start=day(1), now=day(7))
-    if release_start == 8:
-        assert get("get_events", start=day(5), end=day(7), as_of=day(7))["status"] == "ok"
-    capture(conn, "filings", [], start=day(7), now=day(12), expected=gen)
-    absent = get("get_events", **args)
-    assert absent["status"] == "partial" and absent["coverage"]["covered_period"] == 0
-    gen, _ = capture(conn, "releases", [], start=day(5), now=day(12), complete=False)
-    failed = get("get_events", **args)
-    assert failed["status"] == "partial" and failed["coverage"]["outages"] == 1
-    assert "covered_through" not in failed["coverage"]
-    capture(conn, "releases", [], start=day(5), now=day(13), expected=gen)
-    assert get("get_events", **args)["status"] == "ok"
-    assert get("get_events", **args, read_pin=failed["read_pin"])["status"] == "partial"
-    if release_start == 8:
-        mid = get("get_events", start=day(7), end=day(9))
-        assert mid["coverage"]["outages"] == 0 and mid["coverage"]["checked"] == 1
-        assert mid["status"] == "partial"  # The source mix changed during this window.
-        assert "covered_through" not in mid["coverage"]

@@ -1,7 +1,12 @@
 """Isolated CMA candidate classification. No transport, writes or verified event authority."""
 
+import argparse
+import csv
+import hashlib
 import json
 import re
+from collections import Counter
+from pathlib import Path
 
 from news_agent.alerts.openai_decision import OPENAI_DECISION_MODEL, _number
 from news_agent.discovery.proposal_contracts import Request
@@ -158,3 +163,51 @@ def expanded_candidate(request: Request, payload: dict) -> dict:
     predicted = [names[k] if k != "Nvidia" else k for k in result["companies"]]
     result["companies"] = resolve_parties("\n".join(packet["paragraphs"].values()), predicted)
     return result
+
+
+def replay(paths: list[Path]) -> dict:
+    """Score the local extractor against the complete, hash-pinned article benchmark."""
+    from article_probe import SOURCES
+
+    from news_agent.discovery.reported_events import extract
+    from news_agent.v2.registry import DEFAULT_REGISTRY, Registry
+
+    registry = Registry.model_validate_json(DEFAULT_REGISTRY.read_bytes())
+    with SOURCES.open() as stream:
+        pending = {row["id"]: row for row in csv.DictReader(stream)}
+    counts = Counter()
+    mismatches = []
+    for path in paths:
+        for line in path.read_text().splitlines():
+            row = json.loads(line)
+            case = pending.pop(row["id"], None)
+            digest = hashlib.sha256(row["body"].encode()).hexdigest()
+            if not case or digest != case["body_sha256"]:
+                raise ValueError("Unknown, duplicate or changed release")
+            events = extract(tuple(row["body"].splitlines()), registry.members)
+            parties = set(case["gold_names"].split("|"))
+            counts["releases"] += 1
+            counts["registry_releases"] += any(registry.find(n) for n in parties)
+            counts["abstained"] += not events
+            for event in events:
+                exact = (
+                    event.action == case["gold_action"]
+                    and set(event.companies) == parties
+                    and str(event.paragraphs[0]) in case["gold_singles"].split("|")
+                )
+                counts["events"] += 1
+                counts["exact"] += exact
+                if any(registry.find(n) for n in event.companies):
+                    counts["registry_events"] += 1
+                    counts["registry_exact"] += exact
+                if not exact:
+                    mismatches.append(case["id"])
+    if pending:
+        raise ValueError(f"Missing {len(pending)} benchmark releases")
+    return {**counts, "mismatches": sorted(mismatches)}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Replay extraction against archived releases")
+    parser.add_argument("bodies", nargs="+", type=Path)
+    print(json.dumps(replay(parser.parse_args().bodies), indent=2))

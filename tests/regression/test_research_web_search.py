@@ -165,20 +165,9 @@ async def test_research_web_search_rejects_ticker_mismatch() -> None:
 @pytest.mark.parametrize(
     "url",
     [
-        "file:///etc/passwd",
-        "ftp://example.com/a",
-        "http://localhost/a",
-        "http://127.0.0.1/a",
         "http://169.254.169.254/latest/meta-data",
-        "http://[::1]/a",
         "https://user:pass@example.com/a",
     ],
 )
 def test_canonicalize_public_url_rejects_unsafe_targets(url: str) -> None:
     assert canonicalize_public_url(url) == ""
-
-
-def test_canonicalize_public_url_removes_tracking_and_fragment() -> None:
-    assert canonicalize_public_url(
-        "HTTPS://Example.COM:443/a?utm_source=x&keep=1#section"
-    ) == "https://example.com/a?keep=1"

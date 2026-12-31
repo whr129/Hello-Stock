@@ -28,3 +28,7 @@ def test_reassigned_tickers_and_conflicting_names_never_identify_an_official_sou
     assert other.official_feed is None
     with pytest.raises(ValueError, match="Ambiguous"):
         Registry(members=[other, Company(issuer_id="new", ticker="NEW", name="nvda")])
+    with pytest.raises(ValueError, match="Duplicate issuer"):
+        Registry(members=[other, other.model_copy(update={"ticker": "NEW", "name": "New"})])
+    with pytest.raises(ValueError, match="Duplicate ticker or alias"):
+        Registry(members=[other.model_copy(update={"aliases": ["NVDA"]})])

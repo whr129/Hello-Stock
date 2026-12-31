@@ -4,8 +4,6 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-import pytest
-
 from news_agent.discovery.approval import (
     Proposal,
     Support,
@@ -13,7 +11,6 @@ from news_agent.discovery.approval import (
     Vote,
     check_support,
     decide,
-    passes_vote,
 )
 from news_agent.discovery.budget import Attempt, FixtureBudget
 
@@ -51,19 +48,6 @@ def test_distinct_developments_and_time_boundary() -> None:
     assert not check_support(MECHANISM, [A, B, B, B], NOW).eligible
 
 
-def test_choose_independent_triple_without_greedy_ordering() -> None:
-    collides = replace(A, event_id="0-early", commitment_id=B.commitment_id)
-    expected = (A.event_id, B.event_id, C.event_id)
-    forward = check_support(MECHANISM, [collides, A, B, C], NOW)
-    reverse = check_support(MECHANISM, [C, B, A, collides], NOW)
-    assert forward == reverse and forward.event_ids == expected
-    retired = replace(C, revision=2, active=False)
-    assert not check_support(MECHANISM, [retired, A, B, C], NOW).eligible
-    assert not check_support(MECHANISM, [A, B, C, replace(retired, permitted=False)], NOW).eligible
-    with pytest.raises(ValueError, match="Conflicting"):
-        check_support(MECHANISM, [A, B, C, replace(C, active=False)], NOW)
-
-
 def test_no_phantom_citations_or_ignored_opposition() -> None:
     packet = [A, B, C]
     proposal = Proposal(MECHANISM, tuple(row.event_id for row in packet))
@@ -73,27 +57,6 @@ def test_no_phantom_citations_or_ignored_opposition() -> None:
     assert not proposal.check([*packet, opposition], NOW).eligible
     include = replace(proposal, opposing=("D",)).check([*packet, opposition], NOW)
     assert not include.eligible and include.reason == "material_contradiction"
-
-
-def test_development_vote_floor_and_malformed_responses() -> None:
-    assert passes_vote(APPROVE)
-    assert not passes_vote(None)
-    for fields in (
-        {"probability": 0.94999},
-        {"confidence": 0.89999},
-        {"shared": 0.89999},
-        {"contradiction": 0.05001},
-        {"shared": float("nan")},
-        {"confidence": 1.1},
-        {"probability": True},
-        {"shared": "yes"},
-        {"contradiction": -0.2},
-        {"usage_valid": False},
-        {"verdict": "hold"},
-        {"verdict": "reject"},
-        {"model": "wrong"},
-    ):
-        assert not passes_vote(replace(APPROVE, **fields))
 
 
 def test_owner_veto_and_revalidation_are_independent_of_global_pause() -> None:

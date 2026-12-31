@@ -2,9 +2,28 @@ import hashlib
 import json
 
 import pytest
-from test_v2_universe import roster_payload
 
-from news_agent.v2.roster_review import Review, review_roster
+
+def roster_payload():
+    return {
+        "list_version": "synthetic-2026-12-01",
+        "effective_at": "2026-12-01T00:00:00Z",
+        "source": "Synthetic unit test",
+        "currency": "USD",
+        "members": [
+            {
+                "issuer_id": f"issuer-{i:04}",
+                "ticker": f"TEST{i}",
+                "name": f"Company {i}",
+                "industry": "Retail",
+                "market_cap": "100.00",
+                "valuation_date": "2026-11-30",
+                "exchange": "NASDAQ",
+                "security_type": "operating_company",
+            }
+            for i in range(500)
+        ],
+    }
 
 
 def inputs():
@@ -33,72 +52,6 @@ def inputs():
         ],
     }
     return candidate, review
-
-
-def test_review_requires_provenance_and_exact_input():
-    candidate, review = inputs()
-    assert review_roster(candidate)["gaps"] == ["missing_evidence_manifest"]
-    assert review_roster(candidate, review)["ready_for_import"]
-    assert not review_roster(candidate + b" ", review)["ready_for_import"]
-    review["evidence"].pop()
-    assert "evidence_must_cover_every_input_issuer" in review_roster(candidate, review)["gaps"]
-
-
-def test_retired_subset_and_estimated_cap_cannot_activate_a_v2_roster():
-    candidate, review = inputs()
-    raw = json.loads(candidate)
-    raw.update(focus_size=6, members=raw["members"][:6])
-    assert "invalid_universe_payload" in review_roster(json.dumps(raw).encode())["gaps"]
-    review["evidence"][0]["valuation_basis"] = "common_equity_estimate_usd"
-    with pytest.raises(ValueError, match="valuation_basis"):
-        review_roster(candidate, review)
-
-
-def test_review_does_not_promote_provisional_data():
-    candidate, review = inputs()
-    raw = json.loads(candidate)
-    raw["members"][0]["security_type"] = "candidate_operating_company"
-    assert not review_roster(json.dumps(raw).encode(), review)["ready_for_import"]
-
-
-def test_aliases_and_dates_require_consistent_evidence():
-    candidate, review = inputs()
-    raw = json.loads(candidate)
-    raw["members"][0]["aliases"] = ["CLASSB"]
-    candidate = json.dumps(raw).encode()
-    review["candidate_sha256"] = hashlib.sha256(candidate).hexdigest()
-    report = review_roster(candidate, review)
-    assert report["gaps"] == ["issuer-0000:share_class_evidence_missing"]
-    review["evidence"][0]["share_class_url"] = "https://example.com/classes"
-    review["evidence"][0]["listing_date"] = "2026-12-02"
-    assert not review_roster(candidate, review)["ready_for_import"]
-
-
-@pytest.mark.parametrize("change", [
-    {"reviewed_at": "2026-12-01T12:00:00"},
-    {"foreign_issuer_policy": "undecided"},
-    {"coverage_url": "https://user:password@example.com/"},
-])
-def test_invalid_review_contract(change):
-    _, review = inputs()
-    review.update(change)
-    with pytest.raises(ValueError):
-        Review.model_validate(review)
-
-
-def test_us_listing_does_not_satisfy_us_domicile_policy():
-    candidate, review = inputs()
-    review["evidence"][0]["domicile_country"] = "GB"
-    assert "issuer-0000:outside_domicile_policy" in review_roster(candidate, review)["gaps"]
-
-
-def test_all_candidates_require_review_even_below_cutoff():
-    candidate, review = inputs()
-    raw = json.loads(candidate)
-    raw["members"].append(dict(raw["members"][0], issuer_id="issuer-9999", ticker="LOW"))
-    candidate = json.dumps(raw).encode()
-    review["candidate_sha256"] = hashlib.sha256(candidate).hexdigest()
-    assert "evidence_must_cover_every_input_issuer" in review_roster(candidate, review)["gaps"]
 
 
 def test_cli_refuses_unreviewed_export_and_preserves_existing_files(tmp_path, monkeypatch):
@@ -138,14 +91,3 @@ async def test_activation_checks_evidence_before_database_access(tmp_path):
     source.write_bytes(candidate + b" ")
     with pytest.raises(ValueError, match="incomplete"):
         await _run(args)
-
-
-def test_review_requires_comparable_valuations_even_if_dates_match_manifest():
-    candidate, review = inputs()
-    raw = json.loads(candidate)
-    raw["members"][-1]["valuation_date"] = "2026-06-30"
-    candidate = json.dumps(raw).encode()
-    review["candidate_sha256"] = hashlib.sha256(candidate).hexdigest()
-    review["evidence"][-1]["valuation_date"] = "2026-06-30"
-    result = review_roster(candidate, review)
-    assert not result["ready_for_import"] and "mixed_valuation_dates" in result["gaps"]

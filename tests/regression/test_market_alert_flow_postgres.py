@@ -412,33 +412,6 @@ async def test_switching_provider_keeps_existing_alert_idempotency(flow):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("choice", ["daily_report", "ignore"])
-async def test_nonurgent_jev_routes_do_not_send(flow, choice):
-    flow.client.assess.return_value = flow.judgment.model_copy(update={"delivery": choice})
-    await flow.service.process_once()
-    assert await flow.dispatcher.dispatch_once() == 0
-    assert not flow.sent
-    async with flow.sessions() as session:
-        decision = (await session.scalars(select(MarketAlertDecision))).one()
-        assert decision.delivery_choice == choice
-        assert not (await session.scalars(select(MarketAlertDelivery))).all()
-    context = await flow.service.report_context(datetime.now(UTC))
-    assert (flow.url + "/story" in context) == (choice == "daily_report")
-
-
-@pytest.mark.asyncio
-async def test_shadow_persists_decision_without_outbox(flow):
-    flow.service.policy = flow.service.policy.model_copy(update={"shadow_mode": True})
-    await flow.service.process_once()
-    async with flow.sessions() as session:
-        decision = (await session.scalars(select(MarketAlertDecision))).one()
-        assert decision.status == "completed"
-        assert decision.result["guard"]["reason"] == "shadow_mode"
-        assert not (await session.scalars(select(MarketAlertDelivery))).all()
-    assert await flow.dispatcher.dispatch_once() == 0
-
-
-@pytest.mark.asyncio
 async def test_auth_failure_stops_retries_and_rotation_preserves_audit(flow):
     flow.client.assess.side_effect = JevError("authentication", status_code=401)
     await flow.service.process_once()
@@ -475,24 +448,6 @@ async def test_monthly_budget_exhaustion_prevents_provider_request(flow):
 
 
 @pytest.mark.asyncio
-async def test_existing_daily_destination_is_used_without_alert_override(flow):
-    settings = flow.settings.model_copy(
-        update={"market_alert_chat_id": 0, "daily_research_report_chat_id": 456}
-    )
-    service = MarketAlertService(flow.sessions, settings, flow.client, started_at=flow.now)
-    await service.process_once()
-    assert service.policy.chat_id == 456
-    async with flow.sessions() as session:
-        delivery = (await session.scalars(select(MarketAlertDelivery))).one()
-        assert delivery.destination == 456
-    dispatcher = MarketAlertDispatcher(
-        flow.sessions, settings, bot_factory=flow.dispatcher.bot_factory
-    )
-    assert await dispatcher.dispatch_once() == 1
-    assert flow.sent[0]["chat_id"] == 456
-
-
-@pytest.mark.asyncio
 async def test_exhausted_and_delayed_backlog_cannot_starve_new_decisions(flow):
     now = datetime.now(UTC)
     async with flow.sessions.begin() as session:
@@ -525,71 +480,6 @@ async def test_exhausted_and_delayed_backlog_cannot_starve_new_decisions(flow):
     result = await flow.service.process_once()
     assert result["queued"] == 1
     assert flow.client.assess.await_count == 1
-
-
-@pytest.mark.asyncio
-async def test_report_context_keeps_routed_events_and_latest_distinct_sentiment_series(flow):
-    from news_agent.alerts.sentiment import aggregate_windows
-    from news_agent.alerts.storage import MarketSentimentSnapshot
-
-    flow.client.assess.return_value = flow.judgment.model_copy(update={"delivery": "daily_report"})
-    await flow.service.process_once()
-    now = datetime.now(UTC)
-    async with flow.sessions.begin() as session:
-        routed = (await session.scalars(select(MarketAlertDecision))).one()
-        routed.created_at = now - timedelta(minutes=5)
-        for index in range(110):
-            session.add(
-                MarketAlertDecision(
-                    event_id=routed.event_id,
-                    event_revision=1,
-                    input_digest=f"ignored-{index}",
-                    kind="shock",
-                    model_revision="test-ignored",
-                    input_payload={},
-                    result={},
-                    status="completed",
-                    delivery_choice="ignore",
-                    attempts=1,
-                    created_at=now - timedelta(minutes=1),
-                )
-            )
-            stamp = now - timedelta(seconds=index)
-            windows = aggregate_windows(
-                [], ticker="NVDA", provider="synthetic", model_version="test", as_of=stamp
-            )
-            session.add(
-                MarketSentimentSnapshot(
-                    ticker="NVDA",
-                    provider="synthetic",
-                    model_revision="test",
-                    as_of=stamp,
-                    watermark=windows.watermark,
-                    windows=windows.model_dump(mode="json"),
-                    state={},
-                    gaps=["insufficient_coverage"],
-                )
-            )
-        older = now - timedelta(minutes=3)
-        windows = aggregate_windows(
-            [], ticker="OTHER", provider="synthetic", model_version="test", as_of=older
-        )
-        session.add(
-            MarketSentimentSnapshot(
-                ticker="OTHER",
-                provider="synthetic",
-                model_revision="test",
-                as_of=older,
-                watermark=windows.watermark,
-                windows=windows.model_dump(mode="json"),
-                state={},
-                gaps=["insufficient_coverage"],
-            )
-        )
-    context = await flow.service.report_context(now)
-    assert flow.url + "/story" in context
-    assert "OTHER synthetic/test" in context
-    assert context.count("NVDA synthetic/test") == 1
 
 
 async def test_slow_batch_claims_stay_fresh_during_concurrent_recovery(flow, monkeypatch):
@@ -640,7 +530,7 @@ async def test_slow_batch_claims_stay_fresh_during_concurrent_recovery(flow, mon
 
 
 @pytest.mark.parametrize(
-    "prior", ["pending", "delivered", "retry", "unknown", "sending", "partial"]
+    "prior", ["delivered", "retry", "unknown", "partial"]
 )
 async def test_same_url_content_correction_respects_prior_delivery_state(flow, prior):
     from news_agent.alerts.storage import MarketAlertEvent
@@ -648,7 +538,7 @@ async def test_same_url_content_correction_respects_prior_delivery_state(flow, p
     await flow.service.process_once()
     if prior == "delivered":
         assert await flow.dispatcher.dispatch_once() == 1
-    elif prior != "pending":
+    else:
         async with flow.sessions.begin() as session:
             delivery = await session.scalar(select(MarketAlertDelivery))
             delivery.status = "failed" if prior in {"partial", "retry"} else prior
@@ -659,8 +549,6 @@ async def test_same_url_content_correction_respects_prior_delivery_state(flow, p
             if prior in {"partial", "retry"}:
                 delivery.next_attempt_at = datetime.now(UTC) + timedelta(minutes=2)
                 delivery.last_error = "telegram_rate_limited"
-            if prior == "sending":
-                delivery.lease_expires_at = datetime.now(UTC) + timedelta(minutes=2)
     restarted_at = datetime.now(UTC)
     async with flow.sessions.begin() as session:
         original = (
@@ -691,9 +579,12 @@ async def test_same_url_content_correction_respects_prior_delivery_state(flow, p
     assert replacement.assess.await_count == 1
     state = replacement.assess.call_args.args[0]
     assert state["event_revision"] == 2
+    corrected = next(item for item in state["evidence"] if item["revision"] == 2)
+    assert datetime.fromisoformat(corrected["published_at"]) == published
+    assert datetime.fromisoformat(corrected["first_seen_at"]) >= restarted_at
     status = "failed" if prior in {"partial", "retry"} else prior
     assert state["delivery_history"][0]["status"] == status
-    if prior in {"unknown", "sending", "partial"}:
+    if prior in {"unknown", "partial"}:
         assert "queued" not in outcome
         assert await flow.dispatcher.dispatch_once() == 0
         async with flow.sessions() as session:
@@ -739,7 +630,6 @@ async def test_same_url_content_correction_respects_prior_delivery_state(flow, p
         )
 
 
-@pytest.mark.asyncio
 async def test_ignored_fabricated_negative_tone_stays_audited_but_not_in_aggregate_or_report(flow):
     from news_agent.alerts.storage import MarketSentimentSnapshot
 

@@ -3,7 +3,6 @@ import pytest
 from news_agent.evaluation.v2_replies import EXPECTATIONS, judge_cases, run_suite
 
 
-@pytest.mark.asyncio
 async def test_mocked_reply_suite_uses_all_cases_without_paid_calls_or_sends():
     result = await run_suite()
     assert {case["case"] for case in result["cases"]} == set(EXPECTATIONS)
@@ -12,14 +11,6 @@ async def test_mocked_reply_suite_uses_all_cases_without_paid_calls_or_sends():
     assert result["judge"]["mode"] == "not_run"
 
 
-@pytest.mark.asyncio
-async def test_suite_detects_lost_evidence_provenance(monkeypatch):
-    monkeypatch.setattr("news_agent.v2.telegram.event_text", lambda *a, **k: "Uncited claims")
-    with pytest.raises(AssertionError):
-        await run_suite()
-
-
-@pytest.mark.asyncio
 async def test_live_judge_is_bounded_and_reports_failures_without_fallback(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock

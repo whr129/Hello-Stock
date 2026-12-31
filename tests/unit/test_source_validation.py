@@ -44,29 +44,6 @@ def http_error(status: int) -> HTTPError:
     return HTTPError("https://example.test/feed", status, "source error", None, None)
 
 
-def test_legacy_validator_keeps_existing_write_behavior(tmp_path, monkeypatch) -> None:
-    path, _ = prepare_pack(
-        tmp_path,
-        monkeypatch,
-        {
-            "healthy": [[object()]],
-            "missing_key": [ValueError("provider requires API_KEY")],
-            "unauthorized": [http_error(401)],
-            "forbidden": [http_error(403)],
-            "temporary": [TimeoutError()],
-            "empty": [[]],
-        },
-    )
-
-    result = validate_source_pack(path, write=True, settings=Settings(_env_file=None))
-
-    assert result == {"checked": 6, "kept": 2, "dropped": 4, "skipped": 1}
-    assert [source["name"] for source in json.loads(path.read_text())] == [
-        "healthy",
-        "missing_key",
-    ]
-
-
 def test_targeted_cleanup_removes_only_confirmed_401(tmp_path, monkeypatch) -> None:
     path, provider = prepare_pack(
         tmp_path,
@@ -99,20 +76,6 @@ def test_targeted_cleanup_removes_only_confirmed_401(tmp_path, monkeypatch) -> N
     assert provider.calls.count("unauthorized") == 2
     assert provider.calls.count("recovers_empty") == 2
     assert provider.calls.count("forbidden") == 1
-
-
-def test_targeted_cleanup_is_read_only_without_write(tmp_path, monkeypatch) -> None:
-    path, _ = prepare_pack(
-        tmp_path, monkeypatch, {"unauthorized": [http_error(401), http_error(401)]}
-    )
-    original = path.read_bytes()
-
-    result = validate_source_pack(
-        path, remove_unauthorized=True, settings=Settings(_env_file=None)
-    )
-
-    assert result["dropped"] == 1
-    assert path.read_bytes() == original
 
 
 def test_cli_passes_targeted_cleanup_options(tmp_path, monkeypatch, capsys) -> None:

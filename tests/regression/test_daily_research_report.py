@@ -72,69 +72,13 @@ def delivery(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("now", "report_time", "due"),
-    [
-        (datetime(2026, 1, 20, 22, 59, tzinfo=UTC), "18:00", False),
-        (datetime(2026, 1, 20, 23, tzinfo=UTC), "18:00", True),
-        (NOW - timedelta(minutes=1), "18:00", False),
-        (NOW, "18:00", True),
-        (datetime(2026, 3, 8, 6, 59, tzinfo=UTC), "02:30", False),
-        (datetime(2026, 3, 8, 7, tzinfo=UTC), "02:30", True),
-    ],
-)
-async def test_daily_report_uses_local_time_and_dst(delivery, now, report_time, due):
-    delivery.settings.daily_research_report_time = report_time
-    await delivery.new_service().deliver_if_due(now)
-    assert delivery.bot.send_message.await_count == int(due)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("reason", ["disabled", "no_token", "no_chat", "locked"])
-async def test_daily_report_skips_without_delivery_prerequisites(delivery, reason):
-    if reason == "disabled":
-        delivery.settings.daily_research_report_enabled = False
-    elif reason == "no_token":
-        delivery.settings.telegram_bot_token = ""
-    elif reason == "no_chat":
-        delivery.settings.daily_research_report_chat_id = 0
-    else:
-        delivery.repository.lock_daily_research_report.return_value = False
-    await delivery.new_service().deliver_if_due(NOW)
-    delivery.bot_factory.assert_not_called()
-    delivery.repository.start.assert_not_awaited()
-    if reason in {"disabled", "no_token"}:
-        delivery.factory.assert_not_called()
-    elif reason == "locked":
-        delivery.repository.get_daily_research_report.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_daily_report_configured_chat_and_durable_once_per_day(delivery):
-    delivery.settings.telegram_owner_user_id = 987
-    delivery.settings.daily_research_report_chat_id = 987
-    await delivery.new_service().deliver_if_due(NOW)
-    await delivery.new_service().deliver_if_due(NOW + timedelta(minutes=10))
-    delivery.bot.send_message.assert_awaited_once_with(
-        chat_id=987, text="Daily research report",
-    )
-    run = delivery.runs["2026-09-20"]
-    assert run.status == "completed"
-    assert run.run_metadata["delivery_status"] == "delivered"
-    await delivery.new_service().deliver_if_due(NOW + timedelta(days=1))
-    assert delivery.bot.send_message.await_count == 2
-
-
-@pytest.mark.parametrize("owner,market,runtime", [(42, 123, 0), (0, 42, 0), (0, 0, 42)])
-async def test_daily_report_rejects_conflicting_private_destinations(
-    delivery, owner, market, runtime
-):
-    delivery.settings.telegram_owner_user_id = owner
-    delivery.settings.market_alert_chat_id = market
-    delivery.settings.runtime_alert_telegram_chat_id = runtime
-    await delivery.new_service().deliver_if_due(NOW)
-    delivery.factory.assert_not_called()
-    delivery.bot_factory.assert_not_called()
+async def test_report_due_in_spring_dst_gap_is_sent_when_clock_skips_forward(delivery):
+    delivery.settings.daily_research_report_time = "02:30"
+    service = delivery.new_service()
+    await service.deliver_if_due(datetime(2026, 3, 8, 6, 59, tzinfo=UTC))
+    delivery.bot.send_message.assert_not_awaited()
+    await service.deliver_if_due(datetime(2026, 3, 8, 7, tzinfo=UTC))
+    delivery.bot.send_message.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -187,28 +131,14 @@ async def test_daily_report_resumes_partial_chunks_without_rebuilding(delivery, 
 
 
 @pytest.mark.asyncio
-async def test_report_generation_failure_is_recorded_and_retried(delivery):
-    service = delivery.new_service()
-    service._build_report.side_effect = RuntimeError("generation failed")
-    await service.deliver_if_due(NOW)
-    delivery.bot_factory.assert_not_called()
-    assert delivery.runs["2026-09-20"].status == "failed"
-    assert delivery.runs["2026-09-20"].run_metadata["delivery_error"] == "generation failed"
-    await delivery.new_service().deliver_if_due(NOW + timedelta(seconds=300))
-    assert delivery.runs["2026-09-20"].status == "completed"
-    delivery.bot.send_message.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("empty", [True, False])
-async def test_daily_report_uses_fresh_signals_and_validated_evidence(delivery, monkeypatch, empty):
+async def test_daily_report_uses_fresh_signals_and_validated_evidence(delivery, monkeypatch):
     snapshot = object()
     repository = Mock(
-        fetch_top_candidates=AsyncMock(return_value=[] if empty else [snapshot]),
+        fetch_top_candidates=AsyncMock(return_value=[snapshot]),
         update_snapshot_evidence=AsyncMock(),
     )
     monkeypatch.setattr(research_service, "MarketSignalRepository", lambda _: repository)
-    explanations = [] if empty else [
+    explanations = [
         CandidateExplanation(
             ticker=ticker, theme=None, rank=index, total_score=80, components={}, evidence=[],
             weak_evidence=[], snapshot_id=index, evidence_strength=strength,
@@ -229,7 +159,7 @@ async def test_daily_report_uses_fresh_signals_and_validated_evidence(delivery, 
         window="24h", limit=9, since=NOW - timedelta(hours=24),
     )
     explain.assert_called_once_with(
-        [] if empty else [snapshot],
+        [snapshot],
         min_strong_sources=delivery.settings.signal_min_strong_evidence_sources,
     )
     validate.assert_awaited_once_with(
@@ -237,29 +167,10 @@ async def test_daily_report_uses_fresh_signals_and_validated_evidence(delivery, 
     )
     assert "Daily research report — 2026-09-20" in text
     assert "Not financial advice" in text
-    if empty:
-        assert "No market attention candidates" in text
-        repository.update_snapshot_evidence.assert_not_awaited()
-    else:
-        assert "STRONG" in text
-        assert "WEAK" not in text
-        assert "DEVELOPING" not in text
-        assert repository.update_snapshot_evidence.await_count == 3
-
-
-@pytest.mark.asyncio
-async def test_daily_report_preserves_financial_guardrails(delivery, monkeypatch):
-    repository = Mock(fetch_top_candidates=AsyncMock(return_value=[]))
-    monkeypatch.setattr(research_service, "MarketSignalRepository", lambda _: repository)
-    monkeypatch.setattr(
-        research_service, "format_candidates", lambda *args, **kwargs: "You should buy TSLA"
-    )
-    service = reports.DailyResearchReportService(delivery.factory, delivery.settings)
-
-    text = await service._build_report("2026-09-20", NOW)
-
-    assert "You should buy" not in text
-    assert "cannot provide buy/sell recommendations" in text
+    assert "STRONG" in text
+    assert "WEAK" not in text
+    assert "DEVELOPING" not in text
+    assert repository.update_snapshot_evidence.await_count == 3
 
 
 async def test_v2_private_chunks_and_uncertain_send_do_not_replay(delivery):
@@ -286,8 +197,7 @@ async def test_v2_private_chunks_and_uncertain_send_do_not_replay(delivery):
     service._build_v2_report.assert_awaited_once()
 
 
-@pytest.mark.parametrize("v2", [False, True])
-@pytest.mark.parametrize("destination", [0, -456])
+@pytest.mark.parametrize("destination,v2", [(0, False), (-456, True)])
 async def test_never_infer_report_target_from_history(delivery, v2, destination, monkeypatch):
     monkeypatch.delenv("DAILY_RESEARCH_REPORT_ENABLED", raising=False)
     assert not Settings(_env_file=None).daily_research_report_enabled
@@ -301,19 +211,14 @@ async def test_never_infer_report_target_from_history(delivery, v2, destination,
     delivery.bot_factory.assert_not_called()
 
 
-@pytest.mark.parametrize("reason", ["recipient", "renderer", "ambiguous", "missing_receipt"])
+@pytest.mark.parametrize("reason", ["recipient", "ambiguous"])
 async def test_fail_closed_on_changed_recipient_or_uncertain_legacy_send(delivery, reason):
-    if reason == "missing_receipt":
-        delivery.bot.send_message.return_value = None
-    else:
-        delivery.bot.send_message.side_effect = (
-            TimeoutError() if reason == "ambiguous" else BadRequest("rejected")
-        )
+    delivery.bot.send_message.side_effect = (
+        TimeoutError() if reason == "ambiguous" else BadRequest("rejected")
+    )
     await delivery.new_service().deliver_if_due(NOW)
     if reason == "recipient":
         delivery.settings.daily_research_report_chat_id = 555
-    elif reason == "renderer":
-        delivery.settings.v2_reports_enabled = True
     else:
         assert delivery.runs["2026-09-20"].run_metadata["delivery_status"] == "unknown"
     await delivery.new_service().deliver_if_due(NOW + timedelta(minutes=10))

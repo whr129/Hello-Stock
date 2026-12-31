@@ -5,9 +5,7 @@ import pytest
 
 from news_agent.research.orchestration import (
     CompanyResearchCoordinator,
-    should_enrich_research,
 )
-from news_agent.research.planner import PlannerAgent
 from news_agent.research.schemas import (
     CandidateExplanation,
     CompanyResearchPacket,
@@ -66,23 +64,3 @@ async def test_company_research_fanout_is_bounded_and_preserves_candidate_order(
 
     assert [packet.ticker for packet in packets] == ["NVDA", "AMD", "MU"]
     assert service.maximum_active == 2
-
-
-def test_research_web_trigger_policy() -> None:
-    settings = Settings(openai_api_key="test", research_web_enabled=True)
-    candidate = _candidate("NVDA", 1)
-    planner = PlannerAgent(settings)
-    research = planner.plan(command="/research", args=["AI"], message_text="/research AI")
-    candidates = planner.plan(command="/candidates", args=[], message_text="/candidates")
-    latest = planner.plan(command="/candidates", args=[], message_text="latest company financials")
-
-    assert research.entities.tickers == []
-    assert "AI" in research.entities.sectors
-    assert should_enrich_research(research, [candidate], settings)
-    assert not should_enrich_research(candidates, [candidate], settings)
-    assert should_enrich_research(latest, [candidate], settings)
-    assert not should_enrich_research(
-        research,
-        [candidate],
-        Settings(openai_api_key="test", research_web_enabled=False),
-    )

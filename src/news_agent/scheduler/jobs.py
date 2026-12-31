@@ -91,6 +91,16 @@ async def scheduler_loop(settings: Settings, stop: asyncio.Event | None = None) 
                         ),
                         name="headline-review",
                     )
+                if settings.article_reading_launch_json:
+                    from news_agent.v2.article_reading import read_cycle
+
+                    tasks.create_task(
+                        _market_periodic(
+                            "article_reading", lambda: read_cycle(factory, settings),
+                            60, trace, stop,
+                        ),
+                        name="article-reading",
+                    )
                 if settings.issuer_feeds_enabled:
                     tasks.create_task(
                         _market_periodic(

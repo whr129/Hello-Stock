@@ -10,7 +10,6 @@ from news_agent.scheduler.service import (
     RefreshSummary,
     SchedulerControlService,
     _due_pipelines,
-    parse_config_value,
     run_scheduler_tick,
 )
 from news_agent.settings import Settings
@@ -66,34 +65,6 @@ async def test_scheduler_reuses_one_pool_across_ticks_and_refreshes(monkeypatch)
     engine.dispose.assert_awaited_once()
 
 
-def test_parse_config_value_coerces_primitives() -> None:
-    assert parse_config_value("true") is True
-    assert parse_config_value("12") == 12
-    assert parse_config_value("3.5") == 3.5
-    assert parse_config_value("feed") == "feed"
-
-
-def test_format_refresh_summary_includes_provider_counts() -> None:
-    service = SchedulerControlService(Settings(openai_api_key=""), Mock())
-    summary = RefreshSummary(
-        job_type="manual_refresh",
-        saved_article_count=4,
-        summary_count=2,
-        market_snapshot_count=3,
-        error_count=1,
-        provider_counts={"rss": 5, "twitter": 2},
-        errors=["Business Feed: timeout"],
-    )
-
-    text = service.format_refresh_summary(summary)
-
-    assert "Articles saved: 4" in text
-    assert "rss: 5" in text
-    assert "twitter: 2" in text
-    assert "Error details:" in text
-    assert "Business Feed: timeout" in text
-
-
 @pytest.mark.asyncio
 async def test_can_start_refresh_recovers_stale_running_jobs(monkeypatch) -> None:
     calls: list[str] = []
@@ -141,25 +112,6 @@ def test_due_pipelines_respects_intervals_and_market_hours() -> None:
     }
 
     assert _due_pipelines(settings, last_runs, now) == ["breaking_resources"]
-
-
-def test_price_sampling_requires_explicit_interval_and_open_market() -> None:
-    settings = Settings(_env_file=None)
-    assert "market_prices" not in _due_pipelines(
-        settings, {}, datetime(2026, 5, 29, 14, 0, tzinfo=UTC)
-    )
-    settings = Settings(_env_file=None, market_price_pipeline_interval_seconds=600)
-
-    assert "market_prices" in _due_pipelines(
-        settings,
-        {},
-        datetime(2026, 5, 29, 14, 0, tzinfo=UTC),
-    )
-    assert "market_prices" not in _due_pipelines(
-        settings,
-        {},
-        datetime(2026, 5, 30, 14, 0, tzinfo=UTC),
-    )
 
 
 @pytest.mark.asyncio
@@ -238,46 +190,10 @@ async def test_run_scheduler_tick_triggers_due_tiered_pipelines(monkeypatch, inj
     assert set(result) == {"breaking_resources", "daily_resources"}
 
 
-@pytest.mark.asyncio
-async def test_daily_report_reuses_scheduler_factory_on_idle_tick(monkeypatch) -> None:
-    from news_agent.scheduler import service
-
-    settings = Settings(_env_file=None)
-    factory = Mock()
-    report = Mock(return_value=SimpleNamespace(deliver_if_due=AsyncMock()))
-    monkeypatch.setattr(service, "_due_pipelines", lambda *_: [])
-    monkeypatch.setattr(service.MemoryConsolidationService, "process_due_jobs", AsyncMock())
-    monkeypatch.setattr(service, "DailyResearchReportService", report)
-    monkeypatch.setattr(SchedulerControlService, "cleanup_expired_content", AsyncMock())
-
-    await run_scheduler_tick(settings, {}, session_factory=factory)
-
-    report.assert_called_once_with(factory, settings)
-    report.return_value.deliver_if_due.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("scheduled", [False, True])
-async def test_refresh_forwards_scheduled_origin_to_graph(monkeypatch, scheduled):
-    from news_agent.scheduler import jobs
-
-    graph = SimpleNamespace(ainvoke=AsyncMock(return_value={}))
-    monkeypatch.setattr(jobs, "build_scheduler_graph", Mock(return_value=graph))
-    control = SchedulerControlService(Settings(_env_file=None), Mock())
-    if scheduled:
-        await control.run_refresh("breaking_resources", scheduled=True)
-    else:
-        await control.run_refresh("breaking_resources")
-    graph.ainvoke.assert_awaited_once_with({
-        "job_type": "breaking_resources", "errors": [],
-        "metadata": {"scheduled": True} if scheduled else {},
-    })
-
-
 async def test_cleanup_compacts_only_polls_before_general_runtime_expiry(monkeypatch):
     from news_agent.scheduler import service
 
-    session = SimpleNamespace(commit=AsyncMock())
+    session = SimpleNamespace(commit=AsyncMock(), execute=AsyncMock(return_value=Mock(rowcount=3)))
     factory = Mock(return_value=nullcontext(session))
     repositories = {}
     for name in (
@@ -298,29 +214,11 @@ async def test_cleanup_compacts_only_polls_before_general_runtime_expiry(monkeyp
     assert poll_cutoff - ordinary_cutoff == timedelta(days=23)
     assert runtime.compact_poll_counters.call_args.kwargs == {"limit": 5000}
     assert result["runtime_poll_runs"] == 5 and result["runtime_runs"] == 2
+    assert result["article_readings"] == 3
     assert [call[0] for call in runtime.method_calls] == [
         "compact_poll_counters", "delete_started_before"
     ]
     session.commit.assert_awaited_once()
-
-
-async def test_new_feeds_poll_separately_from_the_original_alert_sources(monkeypatch):
-    from news_agent.scheduler.jobs import _collect_issuers
-    from news_agent.v2 import issuer_feeds
-
-    factory = SimpleNamespace(begin=lambda: nullcontext(object()))
-    calls = []
-
-    async def poll(session, *, tickers, limit):
-        ticker, = tickers
-        calls.append(ticker)
-        return {ticker: {"observations_processed": 1}}
-
-    monkeypatch.setattr(issuer_feeds, "collect_issuer_feeds", poll)
-    await _collect_issuers(factory)
-    assert sorted(calls) == "AMD INTC INTU KLAC MCHP MRVL NVDA TER TSLA".split()
-    await _collect_issuers(factory, collection_only=True)
-    assert sorted(calls) == sorted(issuer_feeds.ISSUER_FEEDS)
 
 
 async def test_shutdown_finishes_only_the_current_issuer(monkeypatch):

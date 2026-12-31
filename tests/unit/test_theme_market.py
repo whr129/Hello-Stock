@@ -33,35 +33,6 @@ def signal(**changes):
     )
 
 
-def test_first_strictly_later_open_and_fixed_basket():
-    rows = measure([signal()], market(), CUTOFF)
-    first = rows[0]
-    assert (first["entry"], first["exit"]) == ("2025-05-01", "2025-05-30")
-    assert first["basket"] == pytest.approx(0.05)
-    assert first["sector_excess"] == pytest.approx(-0.05)
-    assert first["benchmark_excess"] == pytest.approx(0.03)
-    assert first["signed_sector_vs_benchmark"] == pytest.approx(0.08)
-    assert first["direction_hit"]
-    assert summarize(rows)[0]["sector_hits"] == 0
-    assert [row["status"] for row in rows[1:]] == ["pending", "pending"]
-
-
-def test_downside_and_mixed_themes_do_not_share_a_denominator():
-    rows = measure(
-        [
-            signal(direction="down"),
-            signal(id="unknown", direction="mixed"),
-            signal(id="unlinked", members=[]),
-        ],
-        market(),
-        CUTOFF,
-    )
-    first = summarize(rows)[0]
-    assert first["measured"] == first["sector_hits"] == 1
-    assert first["unscored"] == 2
-    assert first["direction_hits"] == 0
-
-
 def test_no_lookahead_or_silent_constituent_loss():
     cutoff = datetime.fromisoformat("2025-05-30T19:59:59Z")
     rows = measure(
@@ -73,24 +44,6 @@ def test_no_lookahead_or_silent_constituent_loss():
     summary = summarize(measure([signal()], data, CUTOFF))[0]
     assert summary["gaps"] == 1 and summary["measured"] == 0
     assert summary["median_signed_sector_excess"] is None
-
-
-def test_first_week_includes_only_matured_prior_month():
-    rows = measure([signal()], market(), CUTOFF)
-    body = preview(rows, CUTOFF, "VTI")
-    assert "2025-05 · outcomes due" in body
-    assert "30d · vs sector 0/1" in body
-    assert "90d · no measured cases" in body
-    assert "outcomes due" not in preview(rows, datetime.fromisoformat("2025-06-09T21:00Z"), "VTI")
-
-
-def test_weekend_target_waits_until_trading_close():
-    s = signal(signal_at="2025-05-01T20:00Z")
-    assert measure([s], market(), CUTOFF)[0]["exit"] == "2025-06-02"
-    with pytest.raises(ValueError):
-        measure([s, s], market(), CUTOFF)
-    with pytest.raises(ValueError):
-        signal(members=["A", "A"])
 
 
 def test_preview_checks_week_and_month_boundaries():

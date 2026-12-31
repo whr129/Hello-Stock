@@ -7,11 +7,15 @@ database is needed to score recorded cases.
 The [news benchmarks](evaluation/benchmarks/README.md) preserve labeled inputs and
 offline scoring. Write new experimental runs under `data/evaluations/`.
 
-- `unit/`: isolated helpers, contracts, provider adapters, and evaluator judging logic.
-- `regression/`: routing, workflow wiring, safety boundaries, reporting, and previously
-  corrected failure cases. External services use fakes; these are not live integration tests.
-- `evaluation/`: the answer-quality corpus, its loading check, and opt-in source validation.
-  Repeated corpus prompts retain distinct acceptance criteria.
+- `unit/` covers isolated contracts and adapters. It also contains Telegram
+  conversations, MCP round trips and other workflows with local transports.
+- `regression/` covers past failures and end-to-end flows, including ingestion,
+  scoring and delivery against disposable PostgreSQL.
+- `evaluation/` holds the quality benchmarks, recorded prompts and opt-in source checks.
+
+Prefer an assertion on an existing workflow when it already exercises the behavior.
+Add a separate case for a distinct failure, boundary or regression. Pytest runs
+async tests automatically through `asyncio_mode = "auto"`.
 
 Run from the repository root after installing `.[dev]`:
 
@@ -49,7 +53,8 @@ and retains separate sources sharing an article URL.
 Alert transaction and pipeline tests require a disposable PostgreSQL database named
 `news_agent_alert_tests` on localhost, with pgvector available. These tests truncate alert
 tables and exercise migration downgrade/upgrade; never point them at application data.
-CI runs them on its dedicated database for both Python versions. Locally:
+CI runs them on its dedicated database with Python 3.12. To run them locally,
+use a migrated disposable database.
 
 ```bash
 NEWS_AGENT_TEST_DATABASE_URL=postgresql+asyncpg://news_agent:news_agent@localhost:5433/news_agent_alert_tests \

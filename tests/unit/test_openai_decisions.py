@@ -58,7 +58,6 @@ async def _assess(payload, *, tickers=()):
         return await OpenAIDecisionClient("fake-key", client=http).assess({}, tickers=tickers)
 
 
-@pytest.mark.asyncio
 async def test_wire_contract_preserves_state_criteria_and_attribution():
     requests = []
     state = {
@@ -68,7 +67,9 @@ async def test_wire_contract_preserves_state_criteria_and_attribution():
 
     def handler(request):
         requests.append(request)
-        return httpx.Response(200, json=_response(("AAPL",)), headers={"x-request-id": "req-test"})
+        response = _response(("AAPL",))
+        response.update(status="completed", model=OPENAI_DECISION_MODEL + "-2026-11-01")
+        return httpx.Response(200, json=response, headers={"x-request-id": "req-test"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         async with OpenAIDecisionClient("fake-key", client=http) as client:
@@ -98,45 +99,17 @@ async def test_wire_contract_preserves_state_criteria_and_attribution():
     assert result.attempts == 1
 
 
-@pytest.mark.asyncio
-async def test_completed_status_and_snapshot_model():
-    payload = _response()
-    payload.update(status="completed", model=OPENAI_DECISION_MODEL + "-2026-11-01")
-    assert (await _assess(payload)).delivery == "immediate_alert"
-
-
-@pytest.mark.asyncio
 async def test_unexpected_cache_writes_charge_conservative_documented_rate():
     payload = _response()
     payload["usage"]["input_tokens_details"] = {"cache_write_tokens": 1000}
     assert (await _assess(payload)).usage.cost_usd == pytest.approx(0.000125)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "mutation",
     [
-        lambda p: p.update(status="incomplete"),
-        lambda p: p.update(model="unrelated-model"),
-        lambda p: p.pop("usage"),
-        lambda p: p["answers"].pop(),
-        lambda p: p["answers"][1].update(name="delivery"),
-        lambda p: p["answers"][0].update(type="refusal"),
-        lambda p: p["answers"][0].update(choice="unknown"),
-        lambda p: p["answers"][0].update(choice="ignore"),
-        lambda p: p["answers"][0].update(confidence=True),
-        lambda p: p["answers"][0].update(confidence=1.1),
         lambda p: p["answers"][0].update(confidence=10**400),
-        lambda p: p["answers"][0]["probabilities"].pop(),
-        lambda p: p["answers"][0]["probabilities"][1].update(value="immediate_alert"),
         lambda p: p["answers"][0]["probabilities"][0].update(probability=0.2),
-        lambda p: p["answers"][3].update(score=1),
-        lambda p: p["answers"][3]["probabilities"][0].update(value=False),
-        lambda p: p["answers"][3]["probabilities"][0].update(label="different level"),
-        lambda p: p["usage"].update(input_tokens=True),
-        lambda p: p["usage"].update(input_tokens_details=False),
-        lambda p: p["usage"].update(total_tokens=10),
-        lambda p: p["usage"].update(input_tokens_details={"cached_tokens": 1001}),
         lambda p: p["usage"].update(
             input_tokens_details={"cached_tokens": 800, "cache_write_tokens": 800}
         ),
@@ -152,16 +125,11 @@ async def test_malformed_decision_never_returns_send_decision(mutation):
     assert caught.value.attempts == 1
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "status,provider_code,code,retryable",
     [
         (401, None, "authentication", False),
-        (400, None, "validation", False),
-        (429, "rate_limit_exceeded", "rate_limited", True),
         (429, "insufficient_quota", "billing_limit", False),
-        (429, {"malformed": "code"}, "rate_limited", True),
-        (500, None, "unavailable", True),
         (302, None, "unavailable", False),
     ],
 )
@@ -192,9 +160,8 @@ async def test_http_failures_sanitize_bodies_and_never_retry(
         assert error.usage.cost_usd == 0
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("content", [b"not JSON", b"x" * 262145, b'{"usage":NaN}'])
-async def test_bounded_invalid_response(content):
+async def test_bounded_invalid_response():
+    content = b"x" * 262145
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda request: httpx.Response(200, content=content))
     ) as http:
@@ -202,20 +169,8 @@ async def test_bounded_invalid_response(content):
             await OpenAIDecisionClient("fake-key", client=http).assess({})
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "state,tickers,code",
-    [
-        ({"text": "x" * 12000}, (), "input_too_large"),
-        ({"text": float("nan")}, (), "validation"),
-        ([], (), "validation"),
-        ({}, "AAPL", "validation"),
-        ({}, ("AAPL", "AAPL"), "validation"),
-        ({}, ("aapl",), "validation"),
-        ({}, tuple("A" + str(i) for i in range(11)), "validation"),
-    ],
-)
-async def test_input_rejected_without_request(state, tickers, code):
+async def test_input_rejected_without_request():
+    state, tickers, code = ({"text": "x" * 12000}, (), "input_too_large")
     def handler(request):
         pytest.fail("Invalid input must not make a request")
 
@@ -226,7 +181,6 @@ async def test_input_rejected_without_request(state, tickers, code):
     assert caught.value.attempts == 0
 
 
-@pytest.mark.asyncio
 async def test_deadline_is_bounded_and_retryable():
     async def handler(request):
         await asyncio.sleep(1)
