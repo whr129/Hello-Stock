@@ -25,6 +25,7 @@ from news_agent.bot.research_replies import (
     resolve_reply,
 )
 from news_agent.bot.research_status import research_status
+from news_agent.digest import daily_digest
 from news_agent.discovery.delivery import PrivateInbox
 from news_agent.discovery.reports import Report, ReportDateError, ReportRequest, _render, run_report
 from news_agent.ingestion.dedupe import normalize_title
@@ -39,42 +40,23 @@ logger = logging.getLogger(__name__)
 EXPLICIT_SYMBOL = re.compile(r"\$[a-zA-Z]{1,5}(?:[.-][a-zA-Z])?|[A-Z]{1,5}(?:[.-][A-Z])?")
 
 MENU = {
-    "help": "How to test the research bot",
-    "status": "Feed health, collection times and discovery budget",
-    "registry": "Company list, official feeds and discovery keywords",
-    "discovery": "Private leads and latest deduplication counts",
-    "leads": "Unverified discovery pool links observed in seven days",
-    "evidence": "Find public press links by company or topic",
-    "evidence_today": "Today's public market headlines with links",
-    "research": "Daily research or a named company",
-    "weekly": "Weekly research review",
-    "company": "Company milestones and supporting events",
-    "themes": "Approved themes and linked companies",
-    "changes": "Archived V2 research",
-    "timeline": "Archived V2 company timeline",
-    "skills": "Research, sources, memory and administration",
+    "digest": "Read the last 24 hours with links and a possible research lead",
+    "evidence": "Search seven days of public headlines by company or topic",
+    "registry": "Look up a company, alias or official feed",
+    "sourcehealth": "Check which sources refreshed",
+    "help": "How to check a story and reopen its source",
+    "skills": "Sources, runtime, memory and other commands",
 }
 HELP = """Hello Stock · Private research
 
-/status — Check collection and coverage
-/registry [company or keyword] — Inspect the company list and official feeds
-/discovery — Inspect private leads and copies
-/leads [ticker] — Unverified discovery links observed in seven days
-/evidence NVDA — Search seven days of public headlines
-/evidence_today — Today's public market headlines, unverified
+/digest — Last 24 hours of collected news and related stories
+/evidence battery storage — Find links from the past seven days
+/registry NVDA — Check a company or its feed
+/sourcehealth — Check collection gaps
 
-/research — What changed today?
-/weekly — What changed this week?
-/company NVDA — Company research
-/themes — Approved themes
-/theme memory — Investigate one theme
-
-Try “NVDA”, “What happened with NVDA?” or /research yesterday.
-Without a verified roster, current reports show public press and unverified discovery leads.
-Use YYYY-MM-DD for a past date. Reply to a result with “evidence 1” for its exact source.
-
-/changes and /timeline NVDA open the earlier V2 views. /skills lists other commands.
-New research notifications are off."""
+Reply to a result with “evidence 1” to reopen the first source.
+Headlines are unverified. A shared phrase is a research lead, not a prediction.
+/skills lists source, memory and runtime commands."""
 LABELS = {
     "daily-research": "Daily research",
     "weekly-review": "Weekly review",
@@ -89,7 +71,7 @@ CLARIFY = (
 
 
 async def install_menu(bot: Bot, settings: Settings) -> None:
-    if not settings.telegram_owner_user_id or not settings.telegram_research_token:
+    if not settings.telegram_owner_user_id:
         return
     try:
         await bot.set_my_commands(
@@ -269,7 +251,38 @@ async def _press(
 
 async def _prepare(data: dict, owner: int, message, now: datetime):
     text = (message.text or "").strip()
-    factory, settings = data["session_factory"], data["settings"]
+    settings = data["settings"]
+    parts = text.split(maxsplit=1)
+    command = parts[0].split("@")[0].lower() if parts else ""
+    if command in {"/start", "/help", "/skills"}:
+        return HELP + (
+            "\n\n" + skills_response(private_research=True) if command == "/skills" else ""
+        )
+    if command == "/digest":
+        if len(parts) > 1:
+            return "Use /digest on its own, or /evidence followed by a topic."
+        return await daily_digest(data["session_factory"], now)
+    # Legacy reports are a separate opt-in. Plain owner chat must not need a discovery token.
+    discovery = bool(getattr(settings, "telegram_research_token", None))
+    if not discovery:
+        archived = getattr(settings, "v2_telegram_enabled", False) and getattr(
+            settings, "v2_reports_enabled", False
+        )
+        if not archived and text.lower() in {"/research", "what changed today?"}:
+            return await daily_digest(data["session_factory"], now)
+        if command in {"/leads", "/discovery", "/weekly", "/theme"} or (
+            command == "/themes" and not getattr(settings, "v2_telegram_enabled", False)
+        ):
+            return "Try /digest for related stories or /evidence followed by a topic."
+        if command == "/company":
+            text = "/evidence" + (" " + parts[1] if len(parts) > 1 else "")
+        elif command not in {"/evidence", "/evidence_today", "/registry", "/sourcehealth"}:
+            prompt = " ".join(text.rstrip("?.!").split())
+            if not getattr(message, "reply_to_message", None) or not (
+                ITEM_NUMBER.fullmatch(prompt) or GENERAL_REPLY.fullmatch(prompt)
+            ):
+                return None
+    factory = data["session_factory"]
     trading = re.fullmatch(
         r"(?:should|can) I (?:buy|sell|trade) (.+?)(?: today| now)?[?.!]*",
         text,
@@ -291,10 +304,6 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
         return CLARIFY
     parts = text.split(maxsplit=1)
     command = parts[0].split("@")[0].lower() if parts else ""
-    if command in {"/start", "/help", "/skills"}:
-        return HELP + (
-            "\n\n" + skills_response(private_research=True) if command == "/skills" else ""
-        )
     if command in {"/status", "/discovery", "/researchstatus"}:
         status = await research_status(factory, settings, discovery=command == "/discovery")
         if command == "/discovery":
@@ -385,6 +394,8 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
             )
         if isinstance(selected, int):
             return await _press(factory, now, observation_id=selected)
+    if not discovery:
+        return "This saved report needs the original research service. Try /digest."
     if selected is None:
         graph = data["chat_graph"]
         try:
@@ -441,7 +452,7 @@ async def _prepare(data: dict, owner: int, message, now: datetime):
     return selected, report
 
 
-def _pages(req: ReportRequest, report: Report):
+def _pages(req: ReportRequest, report: Report, *, reply_hint: bool = True):
     """Keep each page's numbering, warnings and saved references together."""
     label = LABELS[req.skill]
     pool_only = report.items and all(row.get("pool") for row in report.items)
@@ -452,7 +463,9 @@ def _pages(req: ReportRequest, report: Report):
     )
     if pool_only:
         label = pool_title
-    if req.subject:
+    if req.subject == "Daily digest" and req.skill == "public-news":
+        label = "Daily digest · unverified headlines"
+    elif req.subject:
         label += " · " + " ".join(req.subject.split())[:80]
     stamp = (req.as_of or req.end).astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
     heading = f"{label}\nAs of {stamp}"
@@ -483,7 +496,9 @@ def _pages(req: ReportRequest, report: Report):
             else:
                 reason += "\nTry /discovery for leads or /evidence NVDA for public articles."
         elif report.status == "complete":
-            reason = "No qualifying items in this period."
+            reason = (
+                report.text if req.skill == "public-news" else "No qualifying items in this period."
+            )
             if report.policy == "C":
                 reason = "The agent reviewed the shortlist and selected no items."
         yield heading + "\n" + reason, report
@@ -492,6 +507,8 @@ def _pages(req: ReportRequest, report: Report):
         heading += "\nIncomplete coverage. Corrections only."
     lines, corrections, items = [], [], []
     hint = "\n\nReply with “evidence 1” for the first item's sources."
+    if not reply_hint:
+        hint = ""
     for index, row in enumerate(rows):
         correction = index < len(report.corrections)
         card = _render([] if correction else [row], [row] if correction else [], "complete", False)
@@ -520,8 +537,7 @@ async def handle_research(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     data = context.application.bot_data
     owner = data["settings"].telegram_owner_user_id
     if not (
-        getattr(data["settings"], "telegram_research_token", None)
-        and owner
+        owner
         and update.effective_user.id == owner
         and private_reader(data["settings"], update.effective_chat, update.effective_user)
     ):
@@ -531,7 +547,7 @@ async def handle_research(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         result = await _prepare(data, owner, message, datetime.now(UTC))
     except Exception as exc:
         logger.warning("Private research unavailable (%s)", type(exc).__name__)
-        result = "Research is temporarily unavailable. Try /status or /help."
+        result = "Research is temporarily unavailable. Try /sourcehealth or /help."
     if result is None:
         return False
     if isinstance(result, str):

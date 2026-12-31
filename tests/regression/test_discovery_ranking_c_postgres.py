@@ -66,6 +66,7 @@ async def app(sessions, monkeypatch):
     )
     settings = Settings(
         _env_file=None,
+        telegram_research_token="fictional-opt-in",
         discovery_mode="private",
         change_capture_enabled=True,
         issuer_feeds_enabled=True,

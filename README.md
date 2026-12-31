@@ -1,169 +1,105 @@
 # Hello Stock
 
-A private Telegram research assistant backed by PostgreSQL and pgvector. The
-scheduler collects dated market evidence. Telegram requests research on demand
-through a VPS-local MCP service. Research is informational.
+A personal market research notebook for Telegram and Codex. Ask **what changed
+in my feeds over the last day?** Get up to three dated links, a possible
+connection between them and a question to check next. Reply to reopen the
+source behind a specific item.
 
-**[Telegram owner guide and chat checks](docs/telegram-upgrade.md)** · [Local handoff](docs/local-handoff.md) · [December 29 controls](reports/eval/discovery-controls-20261229.md)
-· [Issuer capture](docs/discovery-engineering.md#issuer-capture-runtime)
-· [Writer handoff](docs/discovery-migration.md#r3-database-writer-fence)
+**Final release · active development has ended.** In a small paired evaluation,
+ordinary Codex with web search and Codex with collected evidence each found a
+new development on **11 of 20** questions. A separate replay found no confirmed
+earlier or exclusive discovery from saved history. That left a useful, smaller
+job for this project — collect once, show the evidence and let the reader judge.
 
-**[Offline discovery results](reports/eval/discovery-verification-20261228.md)** · [Architecture and rollout](docs/discovery-engineering.md) ·
-[Seven MCP tools](docs/discovery-mcp.md) · [Dynamic report skills](docs/discovery-interfaces.md) ·
-[Migration checklist](docs/discovery-migration.md). Historical V2 replies
-retain their original research runs.
+[Experiments and retirement](docs/experiments-and-retirement.md) ·
+[Architecture](docs/architecture.md) · [Tests](tests/README.md)
 
-[Discovery evaluation framework](docs/discovery-evaluation.md) ·
-[Theme outcomes and Telegram reviews](docs/discovery-monitoring.md) ·
-[Run the offline benchmark](tests/evaluation/discovery/README.md)
+## Try it offline
 
-**[V2 architecture and decisions](reports/hello-stock-architecture.html)** ·
-[User guide](reports/hello-stock-architecture.html#alerts) ·
-[Migration report](docs/v2-migration-report.md) ·
-[Evaluation results](reports/eval/v2-evaluation-20261224.md) ·
-[Data infrastructure and operating costs](reports/eval/data-infrastructure-20261225.md) ·
-[Story deduplication and storage](reports/eval/dedup-retention-20261225.md) ·
-[Benchmark](docs/v2-benchmark.md) ·
-[Tradeoffs](reports/eval/v2-tradeoffs-20261224.md) ·
-[Operations](docs/ci-cd.md) · [V1 archive](docs/v1-archive.md)
+Use Python 3.12 from the repository root. After installation the demo needs no
+network, model key, bot token or database.
 
-## V2 deployment
-
-The [company registry](docs/v2-data.md#company-registry) connects headline matching,
-event attribution and private Telegram lookup. Use `/registry`, `/registry NVDA`
-or `/registry HBM`. Migration `0023` keeps existing lists. On a fresh install
-the bot or capture scheduler loads the bundled 100 companies at startup.
-
-The [20 official feeds](docs/v2-data.md#direct-issuer-collection) cover 20 of the
-100 companies. The original nine retain alert review. The other 11 collect evidence only.
-The 100-company discovery pool supplies
-unverified links on request. [Compare B, B2 and headline-aware C before and after company filtering](reports/eval/discovery-attribution-20261230.md).
-
-On-demand research uses the discovery MCP tools. Verified ranking requires
-enrolled evidence. The scheduler no longer creates V2 ranking snapshots.
-Migration `0022` retires the old focused roster and preserves saved replies.
-Keep paid research and new deliveries off pending separate approval.
-Use `python -m news_agent.v2.health` to check collection health.
-
-| Stage | Code and operating instructions |
-| --- | --- |
-| Prepare coverage | [Review issuer sources](docs/issuer-readiness.md) before enabling verified capture. |
-| Collect changes | [Enable capture, then backfill in batches](docs/v2-capture.md). Discovery candidates stay private. |
-| Collect headlines | [Use the built-in company list](docs/v2-data.md#headline-collection). Matching runs locally without model calls or alerts. |
-| Inspect company events | [Read official releases and selected articles](docs/v2-capture.md#selective-article-reading) after migration `0025`. Private extraction and model checks default to off. [Evaluation](reports/eval/reading-pipeline-20261231.md) |
-| Poll issuer news | [Preview or enable direct feeds](docs/v2-data.md#direct-issuer-collection). Each can cover only its own company. |
-| Assess and rank | [Compare rankings against fixed evidence](docs/discovery-evaluation.md). Inspect coverage and [replay recorded data](docs/v2-replay.md). |
-| Share evidence | [Provision the VPS-local MCP reader](docs/v2-mcp.md). Set up Tailscale before testing Codex access. |
-| Deliver reports | [Configure a private destination and verify message replies](docs/v2-telegram.md). Test ambiguous sends before cutover. |
-| Collect ratings | [Enable private feedback](docs/v2-feedback.md). Compare policies offline. |
-
-A fresh installation uses `alembic upgrade head`. Keep synthetic evaluation
-fixtures outside production.
-
-## Local setup
-
-Use Python 3.12 to match CI and Docker, and PostgreSQL with pgvector available.
-From the repository root, create an environment and install the development tools.
-
-```bash
+```sh
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
-test -f .env || cp .env.example .env
+python -m news_agent.digest --demo
+python -m pytest -q tests/unit/test_digest.py
 ```
 
-Edit `.env` and keep it private. Set `TELEGRAM_BOT_TOKEN` and the positive
-`TELEGRAM_OWNER_USER_ID` of the one private operator. Use that same ID for any
-enabled daily report, market alert or runtime notification destination. A conflicting
-destination is blocked. The owner ID alone never enables delivery. Zero disables
-general chat, memory, runtime and source administration. See the
-[single-user access rules](docs/v2-telegram.md) for existing installs. Put API keys in environment
-variables and keep them out of chat. Set
-`OPENAI_API_KEY` for model-backed chat, embeddings, and web search. Provider calls
-can incur charges. Set `DATABASE_URL` to a database the host can reach.
+**Fictional example, March 20, 2026** · Five observations become four story
+groups after one copy is folded. Three headlines share a phrase.
 
-For upgrades, read the [migration and rollback limits](docs/ci-cd.md#failure-and-application-only-rollback)
-before upgrading through `0010_source_articles` and `0011_schema_integrity`.
-Use PostgreSQL 15 or newer with pgvector.
+> **Battery storage** · A port approved a lease, Hill delayed a project until
+> October and Bay connected a site to the grid. A delay can shift the rollout.
+> Which projects still have a firm date?
 
-The [deployment Compose stack](docs/ci-cd.md) keeps PostgreSQL on an internal network.
-It does not expose that port to the host. For a local trial, set
-`DAILY_RESEARCH_REPORT_ENABLED=false` and leave `MARKET_ALERTS_ENABLED=false`
-until you have chosen a destination.
+The actual report shows each headline with its own publication time, first
+observation of that revision, version and link. The demo uses reserved
+`.example` addresses. The question is exploratory. Three sites can repeat one
+announcement. The report establishes neither an independent event count nor a
+validated ranking, prediction or investment recommendation.
 
-```bash
-alembic upgrade head
-alembic check
-news-agent-harness inspect
-```
+## Run a private bot
 
-Start `news-agent` in one activated terminal and `news-agent-scheduler` in another.
-Send `/skills` to the bot, then `/refresh all`. To inspect the stored report without
-sending a Telegram message, run `news-agent-harness research.report --text`.
-This command can check links over the network and save their status.
+For a **fresh installation**, use Docker Compose with PostgreSQL 16 and pgvector.
+Review the [bundled sources](docs/market-research/default-sources.json) and
+their terms before collection. Keep the environment file private.
 
-## Telegram commands
+1. Run `test -f .env || cp .env.example .env`. Set `TELEGRAM_BOT_TOKEN`,
+   `TELEGRAM_OWNER_USER_ID` (your positive numeric user ID) and a strong,
+   random alphanumeric `POSTGRES_PASSWORD`.
+2. Set `CHANGE_CAPTURE_ENABLED=true` and `V2_REPORTS_ENABLED=true`. Together
+   these select the existing scheduled capture path and skip legacy scheduled
+   analysis. Leave model keys blank and delivery switches off. This setup
+   collects in the background and sends a digest only when asked.
+3. Run `docker compose --profile app up -d --build bot scheduler`. Compose
+   starts the database and applies migrations. Allow a refresh cycle, then
+   open the bot in your private chat. Avoid running two pollers on one token.
 
-| Area | Commands |
+| Send | What comes back |
 | --- | --- |
-| [Owner research skills](docs/telegram-upgrade.md) | `/status`, `/discovery`, `/leads [ticker]`, `/evidence <topic>`, `/research`, `/weekly`, `/company <ticker>`, `/themes`, `/theme <name>` |
-| V2 research | `/changes`, `/timeline <ticker>` |
-| Compatibility and source health | `/candidates`, `/signals <ticker>`, `/researchstatus`, `/sourcehealth` |
-| Sources | `/sources`, `/addsource <provider> <target>`, `/sourceconfig <id> <key> <value>`, `/sourcefields <id> <field> <value>`, `/sourcetest <id>`, `/sourcepack [category]`, `/removesource <id>` |
-| Refresh | `/refresh [market_prices\|breaking_resources\|daily_resources\|all]` |
-| Runtime | `/runtime`, `/job <run-id>`, `/refreshreport [run-id]`, `/trace <run-id>`, `/step <run-id> <step-name>`, `/alerts` |
-| Memory | `/memory`, `/forget <memory-id>`, `/resetmemory` |
-| Help | `/start`, `/help`, `/skills`, `/resources` |
+| `/digest` | A rolling 24-hour report. Sparse days show recent links without forcing a theme. Empty days say so. |
+| Reply to that message with `evidence 1` | The first saved source, or an explicit unavailable result if superseded or withdrawn. |
+| `/evidence battery storage` | Search eligible public headlines from the past seven days. |
+| `/registry NVDA` · `/sourcehealth` | Inspect company aliases or check collection gaps. |
 
-`/refresh all` refreshes research without requesting market prices. For evaluation,
-use `/refresh prices` or set a positive `MARKET_PRICE_PIPELINE_INTERVAL_SECONDS`
-for market-hours sampling. Zero disables sampling. MCP and alerts need no prices.
+The scheduler also maintains older collection paths. Only enabled public RSS
+feeds marked `discovery_enabled` contribute to the digest. Coverage depends
+on source availability, filters and collection time. The report considers at
+most 250 recent observations. It never requires a verified issuer roster.
 
-## Daily research report
+## Use the same report in Codex
 
-Delivery defaults off. The schedule defaults to 18:00 America/Toronto. Configure a positive private
-`DAILY_RESEARCH_REPORT_CHAT_ID` before enabling delivery. The renderer switch
-`V2_REPORTS_ENABLED` is independent of `DAILY_RESEARCH_REPORT_ENABLED`.
-Keep the latter off during evaluation. The V2 summary omits inline citations.
-Reply to the message with “source” and the ticker to see its original evidence.
-See [delivery rules](docs/v2-telegram.md).
+For a local smoke test, point a Codex stdio MCP entry at the Python environment
+above. Replace the example path with the absolute path to your interpreter.
 
-## Market news and sentiment alerts
-
-Market alerts start **disabled**. Shadow mode records decisions and can spend money
-without sending immediate alerts. Jev via OpenRouter is the default decision provider.
-OpenAI Decisions is an explicit alternative. Neither provider automatically replaces the other.
-On upgrade, set `MARKET_ALERT_STRICT_SOURCES=true` explicitly if an older
-environment overrides the default. Only immediate decisions can send an alert.
-
-Read the [alert runbook](docs/market-research/alerts.md) for setup, budgets, destination
-selection, and recovery. `/alerts` shows operational alerts and, when enabled, market
-alert activity. `RUNTIME_ALERT_TELEGRAM_CHAT_ID` controls separate operator notifications.
-
-## Development and evaluation
-
-```bash
-PYTHONPATH=src .venv/bin/pytest -q
-PYTHONPATH=src .venv/bin/ruff check .
+```toml
+[mcp_servers.hello_stock]
+command = "/absolute/path/to/Hello-Stock/.venv/bin/python"
+args = ["-m", "news_agent.digest", "--stdio", "--demo"]
 ```
 
-The [test guide](tests/README.md) explains offline checks and the disposable
-PostgreSQL suite. CI exercises migrations, concurrent claims, and delivery recovery
-on a dedicated database. Never point those tests at application data.
+Ask Codex to **call `get_daily_digest`, cite the links and explain what remains
+uncertain**. This single read-only tool has no arguments and opens no network
+listener. The demo stays fictional. Using Codex itself can consume your allowance.
 
-[Live evaluation](docs/market-research/evaluation.md) uses a migrated, populated,
-isolated database. It can call paid APIs and write conversation and runtime data.
+For a real local read, run the server with a restricted read-only `DATABASE_URL`
+for a migrated database. Replace `--demo` with `--feed` and the exact HTTPS URL
+of an enabled feed, repeating the pair for each feed approved for this client.
+Only authorize public headlines and links you may share with the client.
+Keep credentials out of command arguments and source control. Compose keeps
+PostgreSQL internal, so a host client needs its own authorized database path.
 
-```bash
-news-agent-eval --cases tests/evaluation/market_research_cases.jsonl
-```
+## What remains
 
-## Documentation
+The [digest](src/news_agent/digest.py) reuses stored vectors when available
+to find possible copies. Text matching works without embeddings. A shared
+two-word phrase across three distinct titles and link hosts can suggest one
+topic. A human still needs to read the sources and check for contradictions.
 
-- [Discovery engineering plan](docs/discovery-engineering.md) · [Current gaps](docs/discovery-gap-review.md) · [Upgrade checklist](docs/discovery-migration.md) · [Release tests](docs/discovery-verification.md)
-- [Investment discovery product plan](docs/opportunity-discovery.md) · [P0](docs/discovery-p0.md) · [P1](docs/discovery-p1.md) · [Codex and MCP](docs/discovery-mcp.md) · [Evaluation](docs/discovery-evaluation.md)
-- [Architecture and design decisions](docs/architecture.md) and [interactive review](reports/hello-stock-architecture.html)
-- [Harness profiles, CLI, and remote tools](docs/harness.md)
-- [Research behavior and source setup](docs/market-research/index.md) and [evidence rules](docs/market-research/evidence-grounding.md)
-- [Market alerts](docs/market-research/alerts.md) and [CI/CD and deployment](docs/ci-cd.md)
-- [Contributor instructions](AGENTS.md) and [tests](tests/README.md)
+Previous deployments retain migrations, source administration, memory, optional
+web chat and scheduled reports. Older ranking, extraction, theme approval and
+alert experiments stay outside this setup. No extra MCP service, paid model
+or automatic message is required. See [the retrospective](docs/experiments-and-retirement.md)
+for the evidence behind these choices.

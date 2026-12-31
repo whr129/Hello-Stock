@@ -31,7 +31,7 @@ Binary normalized discounted cumulative gain (nDCG) gives less weight to the sec
 
 ## What do archived decisions suggest?
 
-The [offline diagnostic](../../src/news_agent/evaluation/ranking_proxy.py) validates 60 input digests, synthetic case IDs, model and prompt identities, archived decisions and raw responses. These are Jev alert examples from two existing archives. An expected daily-report or immediate-alert route serves as a **proxy** for usefulness. An immediate-alert label serves as an urgency check. Each case fills one slot, including macro cases. These artificial groups cannot estimate production reader satisfaction or the research model's accuracy.
+The [archived diagnostic](https://github.com/whr129/Hello-Stock/blob/b6ac13210c53c8bd155fc5343be74731a5dde636/src/news_agent/evaluation/ranking_proxy.py) validated 60 input digests, synthetic case IDs, model and prompt identities, archived decisions and raw responses. These are Jev alert examples from two existing archives. An expected daily-report or immediate-alert route serves as a **proxy** for usefulness. An immediate-alert label serves as an urgency check. Each case fills one slot, including macro cases. These artificial groups cannot estimate production reader satisfaction or the research model's accuracy.
 
 For the fixed groups, sort case IDs by SHA-256 within each split, then take disjoint groups of six. Use the same order for ties. The development split has 36 cases, 24 proxy-useful and 12 urgent. The holdout has 24 cases, 16 proxy-useful and 8 urgent. Expected level uses P(1) + 2P(2) + 3P(3) from the same archived, rounded distribution as the alternative.
 
@@ -70,8 +70,7 @@ old=$(mktemp -d)
 git archive 09874da src/news_agent | tar -x -C "$old"
 PYTHONPATH="$old/src" .venv/bin/python tests/evaluation/selection_probe.py
 PYTHONPATH=src .venv/bin/python tests/evaluation/selection_probe.py
-PYTHONPATH=src .venv/bin/python -m news_agent.evaluation.ranking_proxy
-PYTHONPATH=src .venv/bin/pytest tests/unit/test_v2_replay*.py tests/unit/test_ranking_proxy.py
+PYTHONPATH=src .venv/bin/pytest tests/unit/test_v2_replay*.py
 ~~~
 
 Follow the [test guide](../../tests/README.md) for the disposable database and the [benchmark protocol](../../docs/v2-benchmark.md) for the next 20 scheduled sessions, archive coverage audit, four blinded weeks and seven reviewed delivery cycles. No live feed audit, Telegram delivery, paid model call, production restore or deployment was performed for this report.

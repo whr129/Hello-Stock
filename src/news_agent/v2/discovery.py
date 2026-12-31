@@ -102,7 +102,7 @@ async def group_captured(session, batch: list[MarketObservation]) -> dict[str, i
         .order_by(MarketObservation.id.in_(fresh).desc(), MarketObservation.id.desc())
         .limit(1000 + len(fresh))
     )).all()
-    dense = await _dense_neighbors(session, rows, cutoff, fresh)
+    dense = await dense_neighbors(session, rows, cutoff, fresh)
     registry = await load_registry(session)
     groups, _ = await asyncio.to_thread(story_matches, rows[::-1], dense, registry, fresh)
     counts = {"exact": 0, "hybrid": 0}
@@ -173,7 +173,7 @@ async def hybrid_search(
     return [rows[key] for key in sorted(ranks, key=lambda k: (-ranks[k], -k))[:limit]]
 
 
-async def _dense_neighbors(
+async def dense_neighbors(
     session, rows, now: datetime, fresh: set[int] | None = None
 ) -> dict[int, list[int]]:
     if fresh is not None and not any(row.embedding_model for row, _ in rows if row.id in fresh):
@@ -236,7 +236,7 @@ async def discover_themes(
             .limit(1000)
         )
     ).all()
-    dense = await _dense_neighbors(session, rows, now)
+    dense = await dense_neighbors(session, rows, now)
     leads, stats = await asyncio.to_thread(
         group_news, rows[::-1], dense, sector_keywords_from_settings(settings)
     )

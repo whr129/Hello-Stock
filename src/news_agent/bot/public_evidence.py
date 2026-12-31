@@ -2,7 +2,7 @@
 
 import re
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from sqlalchemy import and_, or_, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -66,7 +66,10 @@ def display_evidence(title: str, raw_url: str) -> tuple[str, str] | None:
         url = canonicalize_public_url(raw_url)
     except ValueError:
         return None
-    if not url.startswith("https://"):
+    if not url.startswith("https://") or any(
+        re.search(r"token|signat|credential|secret|key|auth|password|session|^sig$", k, re.I)
+        for k, _ in parse_qsl(urlsplit(url).query, keep_blank_values=True)
+    ):
         return None
     title = _plain_text(title, 220)
     title = "".join(c for c in title if c.isprintable())
@@ -84,6 +87,16 @@ def display_evidence(title: str, raw_url: str) -> tuple[str, str] | None:
     return title, url
 
 
+def public_headlines(now: datetime):
+    """Shared visibility boundary for search, saved links and the digest."""
+    return evidence_query(now).where(
+        Source.config["discovery_enabled"].as_boolean().is_(True),
+        MarketObservation.metadata_json["historical_partial"].as_boolean().is_(False),
+        MarketObservation.metadata_json["partial_history"].as_boolean().is_(False),
+        MarketObservation.metadata_json["publication_time_recovered"].as_boolean().is_not(True),
+    )
+
+
 async def public_evidence(
     factory: async_sessionmaker,
     query: str,
@@ -96,12 +109,7 @@ async def public_evidence(
         raise ValueError("Evidence lookup requires an aware cutoff")
     if observation_id is not None and (type(observation_id) is not int or observation_id <= 0):
         raise ValueError("Invalid observation reference")
-    base = evidence_query(now).where(
-        Source.config["discovery_enabled"].as_boolean().is_(True),
-        MarketObservation.metadata_json["historical_partial"].as_boolean().is_(False),
-        MarketObservation.metadata_json["partial_history"].as_boolean().is_(False),
-        MarketObservation.metadata_json["publication_time_recovered"].as_boolean().is_not(True),
-    )
+    base = public_headlines(now)
     if since is not None:
         if (
             observation_id is not None
