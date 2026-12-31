@@ -1,10 +1,15 @@
 """Registry and collection share one prospective company identity."""
 
+import hashlib
+import json
 from datetime import timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.util import load_python_file
+from sqlalchemy import select, text
 from test_alert_storage_postgres import URL, sessions  # noqa: F401
 
 from news_agent.storage.models import Source
@@ -12,10 +17,43 @@ from news_agent.v2.capture import capture_item
 from news_agent.v2.feed_catalog import ISSUER_FEEDS
 from news_agent.v2.headlines import configure_scope
 from news_agent.v2.issuer_feeds import collect_issuer_feeds
-from news_agent.v2.models import EventIssuer, MarketObservation, RegistryVersion
+from news_agent.v2.models import EventIssuer, MarketObservation, RegistryVersion, SourceCursor
 from news_agent.v2.registry import load_registry
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
+
+
+async def test_upgrade_preserves_custom_fingerprint_and_rejects_ambiguous_lists(sessions):  # noqa: F811
+    migration = load_python_file("migrations/versions", "0023_company_registry.py")
+
+    def upgrade(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.upgrade()
+
+    async with sessions() as session:
+        connection = await session.connection()
+        # Rehearse the 0022 schema in this transaction only.
+        await session.execute(text("CREATE SCHEMA registry_rehearsal"))
+        await session.execute(text("SET LOCAL search_path TO registry_rehearsal"))
+        await connection.run_sync(SourceCursor.__table__.create)
+        member = dict(
+            issuer_id="one", name=" Custom Corp ", ticker="ONE", aliases=[], news_names=[]
+        )
+        members = [member, dict(member, issuer_id="two", name="one", ticker="TWO")]
+        cursor = SourceCursor(source_identity="gdelt:discovery", cursor={"members": members})
+        session.add(cursor)
+        await session.flush()
+        with pytest.raises(ValueError, match="company list"):
+            await connection.run_sync(upgrade)
+        digest = hashlib.sha256(json.dumps([member], sort_keys=True).encode()).hexdigest()
+        cursor.cursor = {"members": [member], "scope_id": digest, "latest_feed_time": "prior"}
+        await session.flush()
+        await connection.run_sync(upgrade)
+        await session.refresh(cursor)
+        registry = await load_registry(session)
+        assert registry.manifest()["scope_id"] == digest
+        assert registry.find("Custom Corp").ticker == "ONE"
+        assert cursor.cursor == {"scope_id": digest, "latest_feed_time": "prior"}
 
 
 async def test_registry_links_new_events_without_a_ranking_roster(sessions, monkeypatch):  # noqa: F811

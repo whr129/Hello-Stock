@@ -64,6 +64,8 @@ case "$*" in
   *'migrate alembic heads') echo "${FAKE_SCHEMA:-0007} (head)";;
   *'0011_schema_integrity.py')
     if [[ $mode == missing_values ]]; then exit 43; fi;;
+  *'0023_company_registry.py')
+    if [[ $mode == ambiguous_company ]]; then exit 44; fi;;
   *'run --rm --no-deps migrate')
     if [[ $mode == migration ]]; then exit 42; fi;;
   *' up -d '*)
@@ -256,6 +258,15 @@ def test_failed_mcp_start_stops_the_full_release(deployment, monkeypatch):
     assert (deployment / "commands").read_text().count(
         "--force-recreate bot scheduler research-mcp"
     ) == 2
+
+
+def test_registry_conflict_stops_promotion_before_drain(deployment, monkeypatch):
+    for name in ("FAKE_SCHEMA", "EXPECTED_SCHEMA"):
+        monkeypatch.setenv(name, "0022_retire_focused_roster")
+    assert run(deployment, mode="ambiguous_company").returncode != 0
+    commands = (deployment / "commands").read_text()
+    assert "0023_company_registry.py" in commands
+    assert "stop --timeout" not in commands
 
 
 def test_repeat_promotion_after_alignment_skips_old_index_checks(deployment, monkeypatch):

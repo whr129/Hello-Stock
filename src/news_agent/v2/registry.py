@@ -18,10 +18,11 @@ DEFAULT_REGISTRY = Path(__file__).with_name("companies.json")
 
 
 class Company(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid")
     issuer_id: Name
     ticker: Ticker
-    name: str = Field(min_length=1, max_length=255)
+    # The original headline fingerprint includes the exact stored spelling and spacing.
+    name: str = Field(pattern=r"\S", max_length=255)
     aliases: list[Ticker] = Field(default_factory=list, max_length=32)
     news_names: list[Name] = Field(default_factory=list, max_length=32)
     industry: Name | None = None
@@ -37,7 +38,7 @@ class Company(BaseModel):
 
     @property
     def identifiers(self) -> tuple[str, ...]:
-        return self.ticker, *self.aliases, self.name, *self.news_names
+        return self.ticker, *self.aliases, self.name.strip(), *self.news_names
 
 
 class Registry(BaseModel):

@@ -187,6 +187,12 @@ if [[ "$action" == promote ]]; then
       --profile app run --rm --no-deps --entrypoint python migrate \
       migrations/versions/0011_schema_integrity.py
   fi
+  if [[ "$schema" == 0022_retire_focused_roster ]]; then
+    log "Checking the company list and headline fingerprint before draining writers"
+    docker compose --project-directory "$DEPLOY_DIR" -f "$candidate/docker-compose.yml" \
+      --profile app run --rm --no-deps --entrypoint python migrate \
+      migrations/versions/0023_company_registry.py
+  fi
   bot_id=$(container_id bot)
   scheduler_id=$(container_id scheduler)
   if [[ -n "$bot_id" || -n "$scheduler_id" ]]; then

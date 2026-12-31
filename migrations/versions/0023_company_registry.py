@@ -12,7 +12,27 @@ branch_labels = None
 depends_on = None
 
 
+def preflight(connection: sa.Connection) -> None:
+    from news_agent.v2.registry import Registry
+
+    cursor = connection.scalar(
+        sa.text("SELECT cursor FROM source_cursors WHERE source_identity='gdelt:discovery'")
+    )
+    if cursor is None:
+        return
+    try:
+        registry = Registry(members=cursor.get("members"))
+    except ValueError:
+        raise ValueError(
+            "Check the existing company list for invalid or ambiguous names and symbols"
+        ) from None
+    if registry.manifest()["scope_id"] != cursor.get("scope_id"):
+        raise ValueError("Existing company list does not match the headline fingerprint")
+
+
 def upgrade() -> None:
+    if not op.get_context().as_sql:
+        preflight(op.get_bind())
     op.execute("""
         CREATE TABLE company_registry (
             id SERIAL PRIMARY KEY,
@@ -56,3 +76,12 @@ def downgrade() -> None:
         )) FROM latest WHERE source_identity = 'gdelt:discovery'
     """)
     op.drop_table("company_registry")
+
+
+if __name__ == "__main__":
+    from news_agent.settings import get_settings
+
+    with sa.create_engine(get_settings().sync_database_url).begin() as connection:
+        connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+        preflight(connection)
+    print("Company registry preflight passed")

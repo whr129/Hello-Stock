@@ -319,8 +319,9 @@ async def capture_item(
                 and issuer_release_url(issuer_ticker, url)
             )
         else:
-            matched = len(member.name) > 2 and re.search(
-                r"(?<!\w)" + re.escape(member.name) + r"(?!\w)", content, re.IGNORECASE
+            name = member.name.strip()
+            matched = len(name) > 2 and re.search(
+                r"(?<!\w)" + re.escape(name) + r"(?!\w)", content, re.IGNORECASE
             )
             matched = matched or any(
                 re.search(r"(?<!\w)\$" + re.escape(ticker) + r"(?!\w)", content)

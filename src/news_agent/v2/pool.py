@@ -105,7 +105,9 @@ def _patterns(names: tuple[str, ...], tickers: tuple[str, ...]) -> tuple[re.Patt
 
 
 def headline_mentions(company: Company, title: str) -> bool:
-    patterns = _patterns((company.name, *company.news_names), (company.ticker, *company.aliases))
+    patterns = _patterns(
+        (company.name.strip(), *company.news_names), (company.ticker, *company.aliases)
+    )
     return _involved(title, *patterns)
 
 

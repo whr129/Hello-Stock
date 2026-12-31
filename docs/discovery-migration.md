@@ -7,6 +7,11 @@ before each release. The [offline checks](../tests/evaluation/discovery/README.m
 can run now. Migration 0021 introduced the inventory coverage check. Migration
 0022 closes the [former ranking roster](#remove-the-separate-evaluation-roster).
 0023 moves the existing headline list into the [company registry](v2-data.md#company-registry).
+Before stopping services on 0022, the controller checks that the stored list
+still matches the headline fingerprint and that names and tickers are unambiguous.
+If blocked, review the configured list with the old release. Resolve any name
+that identifies another company's ticker before retrying. A deliberate change
+to matching fields creates a new fingerprint.
 It keeps the same feed progress and matching fingerprint. The first registry
 version takes effect at migration. Existing event links stay unchanged.
 Verify the company count and official feed mappings with `/registry` and check
