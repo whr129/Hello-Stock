@@ -100,6 +100,15 @@ the model receives only bounded derived signals. Keep publisher links,
 article bodies, database keys and saved conversations out of the packet.
 This evaluation has no scheduled or Telegram model path.
 
+**Article-opening priority · offline decision, December 31.**
+The [headline importance benchmark](../reports/eval/headline-importance-20261231.md)
+supports testing a wider local screen followed by one model review per ambiguous
+story. The simulation yielded 184 useful picks from 214 proposed opens versus
+148 from 257 under the existing business screen. Reviewing only the current
+screen lost ten useful picks. Keep low-priority leads searchable and audit
+multilingual misses. Verify real model cost and evidence yield before automatic
+fetching. This decision leaves collection, alerts and billing unchanged.
+
 **Target.** Screen both coverage groups locally. Include NYSE aliases and
 product or industry terms so a lead can lack a ticker. Keep bare headlines
 private. An unclear identity never creates a company link.

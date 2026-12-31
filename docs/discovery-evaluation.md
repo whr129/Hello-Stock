@@ -21,6 +21,7 @@ one unsafe approval behind hundreds of routine successes.
 | [Market replay](discovery-monitoring.md#historical-price-check) | 3 historical proxy baskets, 7 mature windows | Price calculations only. Production had 10 private candidates and zero approved themes at review. |
 | [Hybrid ranking integration](../tests/regression/test_discovery_ranking_c_postgres.py) | Fictional PostgreSQL evidence and mock provider | Verifies daily reordering, weekly support, abstention, exact replies, rights, budget and withdrawal handling. No model quality estimate. |
 | [Real B/B2/C headline comparison](../reports/eval/discovery-attribution-20261230.md) | Historical replay completed | Lead usefulness improved with attribution filtering. Fresh dates and verified-theme quality remain unmeasured. Keep B as the default. |
+| [Article-opening priority](../reports/eval/headline-importance-20261231.md) | 518 blind judgments per reviewer, 84 fictional stress cases | Compare proposed opens and useful picks. Audit skipped leads separately. Live Decisions quality and full-article yield remain unmeasured. |
 
 ## How a run works
 
