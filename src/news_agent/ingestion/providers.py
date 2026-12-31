@@ -13,7 +13,7 @@ from news_agent.ingestion.cleaning import (
     select_article_revision,
 )
 from news_agent.ingestion.errors import ConflictingFeedEntries
-from news_agent.ingestion.feeds import FeedArticle, parse_feed
+from news_agent.ingestion.feeds import FeedArticle, is_census_feed, parse_feed, valid_indicator
 from news_agent.settings import Settings
 from news_agent.storage.models import Source
 
@@ -58,6 +58,7 @@ class RSSIngestProvider:
         return _clean_feed_items(
             [_map_feed_article(source, article) for article in articles],
             normalize_urls=not bool((source.config or {}).get("research_review_kind")),
+            census=is_census_feed(source),
         )
 
 
@@ -78,7 +79,7 @@ class AccountFeedProvider:
 
 
 def _clean_feed_items(
-    items: list[NormalizedIngestItem], *, normalize_urls: bool = True
+    items: list[NormalizedIngestItem], *, normalize_urls: bool = True, census: bool = False
 ) -> FeedItems:
     result = FeedItems()
     records, roots, identities = [], [], {}
@@ -104,6 +105,12 @@ def _clean_feed_items(
             if normalize_urls
             else item.external_id
         )
+        # Census publishes simultaneous indicators on shared landing pages.
+        if census and (
+            not valid_indicator(url, external_id) or external_id != item.raw_payload.get("id")
+        ):
+            result.cleaning_conflicts += 1
+            continue
         metadata = dict(item.metadata)
         if url != item.url:
             metadata["original_url"] = item.url
@@ -133,7 +140,8 @@ def _clean_feed_items(
                 "item": cleaned,
             }
         )
-        for key in (("url", url), ("id", external_id)):
+        keys = (("id", external_id),) if census else (("url", url), ("id", external_id))
+        for key in keys:
             if key in identities:
                 left, right = root(index), root(identities[key])
                 roots[max(left, right)] = min(left, right)

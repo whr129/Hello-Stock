@@ -1,6 +1,6 @@
 # Which headlines deserve a closer look?
 
-31 December 2026 · [Original study](headline-importance-20261231.md) · [Blind labels](headline-importance-20261231.csv) · [Live results](headline-importance-live-20261231.csv) · [Replay](../../tests/evaluation/importance_comparison.py)
+31 December 2026 · [Original study](headline-importance-20261231.md) · [Blind labels](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/headline-importance-20261231.csv) · [Live results](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/headline-importance-live-20261231.csv) · [Replay](../../tests/evaluation/importance_comparison.py)
 
 **Keep the multilingual screen and conservative copy grouping. Keep paid reviews and automatic downloads off in production.** The revised rules surfaced 13 additional useful headlines with the same number of false positives. Repeated coverage of a few incidents makes the gain in distinct business developments uncertain.
 
@@ -59,7 +59,7 @@ The [grouping rule](../../src/news_agent/ingestion/dedupe.py) recognized 1,021 e
 
 All 20 grouped copies in the labeled sample had negative votes from both reviewers. This is limited evidence of safety. The 1,021 removed repeats were already outside the old paid shortlist. **Grouping improved diversity here. It saved zero measured Decisions calls under the old exclusion rule.** New language and incident cues added 152 review candidates across all five days.
 
-A [separate blind audit](headline-importance-additional-20261231.csv) covered the 132 additional candidates outside the paired sample. Both reviewers flagged 125 as useful, 113 of them for one ticker. No extra Decisions calls were made for this check. The additional audit shares the same dates and news cycle. It cannot validate future event-level recall.
+A [separate blind audit](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/headline-importance-additional-20261231.csv) covered the 132 additional candidates outside the paired sample. Both reviewers flagged 125 as useful, 113 of them for one ticker. No extra Decisions calls were made for this check. The additional audit shares the same dates and news cycle. It cannot validate future event-level recall.
 
 The 84 fictional severity controls improved from 21/28 to 26/28 immediate cases reaching the shortlist. Routine ignore cases reaching it also rose from 13/28 to 15/28. Keep urgent alerts independent. No notification or fetch ran.
 

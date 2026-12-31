@@ -79,6 +79,7 @@ def lookup_factory(now, *, saved_root=False):
                 ),
                 author,
                 {},
+                SimpleNamespace(url=f"https://{host}/feed"),
             )
         )
     session = AsyncMock()

@@ -133,6 +133,8 @@ def build_evidence_state(
     rows = []
     for item in latest_evidence(evidence)[-6:]:
         row = item.model_dump(mode="json", exclude={"provider_metadata", "copy_key"})
+        if not item.census_indicator:
+            row.pop("census_indicator")
         row.update(
             text=item.text[:ASSESSMENT_TEXT_LIMIT], title=item.title[:ASSESSMENT_TITLE_LIMIT]
         )
@@ -301,6 +303,7 @@ class MarketAlertService:
                 category=article.category,
                 content_hash=article.content_hash,
                 provider_metadata=article.provider_metadata or {},
+                census_indicator=getattr(article, "feed_item_id", None),
             )
         except (ValidationError, ValueError):
             return None

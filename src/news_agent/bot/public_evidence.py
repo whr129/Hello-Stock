@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.agent.guardrails import contains_financial_advice_terms
 from news_agent.ingestion.dedupe import exact_content_key
+from news_agent.ingestion.feeds import is_census_feed, valid_indicator
 from news_agent.research.extraction import (
     _alias_map_from_settings,
     extract_themes,
@@ -141,7 +142,7 @@ async def public_evidence(
         rows = list(
             await session.execute(
                 base.select_from(MarketObservation)
-                .add_columns(Article.author, Article.provider_metadata)
+                .add_columns(Article.author, Article.provider_metadata, Source)
                 .outerjoin(
                     Article,
                     and_(
@@ -153,16 +154,21 @@ async def public_evidence(
                 .limit(150 if broad else 50)
             )
         )
-    roots = {row.id: row.metadata_json.get("story_root_id", row.id) for row, _, _ in rows}
-    grouped, _ = story_matches([(row, []) for row, _, _ in reversed(rows)], {})
+    roots = {row.id: row.metadata_json.get("story_root_id", row.id) for row, *_ in rows}
+    grouped, _ = story_matches([(row, []) for row, *_ in reversed(rows)], {})
     candidates, urls, copies, stories = [], set(), set(), set()
-    for row, author, metadata in rows:
+    for row, author, metadata, source in rows:
         display = display_evidence(row.title, row.url or "")
         if display is None:
             continue
         title, url = display
         story = roots[grouped[row.id][0] if row.id in grouped else row.id]
-        if url in urls or story in stories:
+        indicator = (
+            row.provider_key
+            if is_census_feed(source) and valid_indicator(url, row.provider_key)
+            else None
+        )
+        if (url, indicator) in urls or story in stories:
             continue
         copy = (
             row.metadata_json.get("copy_key")
@@ -186,7 +192,7 @@ async def public_evidence(
             matches = names or set(extract_themes(title, keywords))
             if not matches:
                 continue
-        urls.add(url)
+        urls.add((url, indicator))
         stories.add(story)
         if copy:
             copies.add(copy)

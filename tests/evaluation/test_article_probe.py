@@ -124,25 +124,22 @@ def test_event_probe_checks_evidence_binding_and_rejects_invalid_choices():
         candidate(request, payload)
 
 
-def test_frozen_live_receipts_reconcile_quality_and_cost():
+@pytest.mark.parametrize(
+    "name,count",
+    zip(
+        ("sources", "holdout", "fresh", "validation", "blind", "lockbox"),
+        (16, 8, 10, 10, 10, 10),
+        strict=True,
+    ),
+)
+def test_article_benchmark_separates_expected_answers_from_download_input(name, count):
     import csv
-    from decimal import Decimal
 
-    from importance_comparison import REPORTS
-
-    with (REPORTS / "article-events-20261231.csv").open() as stream:
+    with probe.SOURCES.open() as stream:
         rows = list(csv.DictReader(stream))
-    assert len(rows) == len({r["request_sha256"] for r in rows}) == 48
-    assert sum(Decimal(r["usd"]) for r in rows) == Decimal("0.0070221")
-    for mode, total in (("five", 19), ("full", 18)):
-        batch = [r for r in rows if r["input"] == mode]
-        assert len(batch) == len({r["id"] for r in batch}) == 24
-        for r in batch:
-            assert Decimal(r["usd"]) == Decimal(r["input_tokens"]) / 10**7
-            pair = r["companies"] == r["gold_companies"] and r["action"] == r["gold_action"]
-            for prefix in ("", "local_"):
-                supported = pair and r[prefix + "paragraph"] in r["gold_paragraphs"].split("|")
-                assert int(r[prefix + "matched"]) == int(supported)
-        assert sum(int(r["matched"]) for r in batch) == 7
-        assert sum(int(r["local_matched"]) for r in batch) == total
-        assert sum(int(r["local_matched"]) for r in batch if r["id"].startswith("B")) == 4
+    assert len(rows) == len({r["id"] for r in rows}) == len({r["url"] for r in rows}) == 64
+    cohort = [r for r in rows if r["cohort"] == name]
+    assert len(cohort) == count
+    assert all(r["gold_action"] and r["gold_names"] and len(r["body_sha256"]) == 64 for r in cohort)
+    for entry, original in zip(probe.sources(name), cohort, strict=True):
+        assert entry == {k: original[k] for k in ("id", "url", "title", "company_hint")}

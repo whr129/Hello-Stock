@@ -1,6 +1,6 @@
 # Discovery pool · Should the agent reorder the leads?
 
-30 December 2026 · Pre-deployment evaluation · [Anonymized paired results](discovery-pool-20261230.csv)
+30 December 2026 · Pre-deployment evaluation · [Anonymized paired results](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/discovery-pool-20261230.csv)
 
 **Keep B for on-demand leads.** On the first five dates, B put six useful
 leads in ten slots and C put five. After tightening the headline filter, B

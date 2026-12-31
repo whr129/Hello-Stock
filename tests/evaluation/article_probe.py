@@ -15,7 +15,7 @@ import httpx
 
 from news_agent.ingestion.cleaning import clean_article_text
 
-SOURCES = Path(__file__).with_name("article_sources.csv")
+SOURCES = Path(__file__).with_name("benchmarks") / "articles.csv"
 LICENCE = "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
 ATTRIBUTION = "Contains public sector information licensed under the Open Government Licence v3.0."
 MAX_BYTES = 512_000
@@ -116,6 +116,16 @@ def download(client: httpx.Client, source: dict, now: datetime) -> dict:
     )
 
 
+def sources(cohort: str) -> list[dict]:
+    # Keep expected actions, citations and body hashes out of the downloader.
+    with SOURCES.open() as stream:
+        return [
+            {k: row[k] for k in ("id", "url", "title", "company_hint")}
+            for row in csv.DictReader(stream)
+            if row["cohort"] == cohort
+        ]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     cohort = parser.add_mutually_exclusive_group()
@@ -124,9 +134,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    sources = SOURCES.with_name(f"article_{args.cohort}.csv") if args.cohort else SOURCES
-    with sources.open() as stream:
-        entries = list(csv.DictReader(stream))
+    entries = sources(args.cohort or "sources")
     results = []
     with httpx.Client(
         timeout=15, headers={"User-Agent": "HelloStock-public-article-evaluation/1"}

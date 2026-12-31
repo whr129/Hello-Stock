@@ -1,6 +1,6 @@
 # Which stories deserve a full article?
 
-31 December 2026 · Offline decision record · [Anonymized votes](headline-importance-20261231.csv) · [Replay](../../tests/evaluation/importance_probe.py)
+31 December 2026 · Offline decision record · [Anonymized votes](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/headline-importance-20261231.csv) · [Replay](../../tests/evaluation/importance_probe.py)
 
 **Test broader discovery followed by selective model review. Keep automatic downloads off.**
 The proposed approach found **36 more useful headlines with 43 fewer proposed opens**
@@ -122,7 +122,7 @@ results. The extra exclusion was chosen after inspecting volumes.
 Run from the repository root with Python 3.12 and the project installed.
 
 ```bash
-PYTHONPATH=src .venv/bin/python tests/evaluation/importance_probe.py score reports/eval/headline-importance-20261231.csv
+PYTHONPATH=src .venv/bin/python tests/evaluation/importance_probe.py score tests/evaluation/benchmarks/headlines.csv
 PYTHONPATH=src .venv/bin/pytest -q tests/evaluation/test_importance_probe.py
 ```
 

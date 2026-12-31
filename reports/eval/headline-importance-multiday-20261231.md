@@ -1,6 +1,6 @@
 # Headline selection across ten dates
 
-31 December 2026 · [Anonymized scores and labels](headline-importance-multiday-20261231.csv) · [Offline replay](../../tests/evaluation/importance_comparison.py) · [Earlier single-day diagnosis](headline-importance-fresh-20261231.md)
+31 December 2026 · [Anonymized scores and labels](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/headline-importance-multiday-20261231.csv) · [Offline replay](../../tests/evaluation/importance_comparison.py) · [Earlier single-day diagnosis](headline-importance-fresh-20261231.md)
 
 **The wider shortlist found more useful stories on all ten dates.** On the three dates held back until the last change, it found 33 additional stories and retained all 25 previously found. The tradeoff was 12 proposed opens without reviewer consensus, up from one. Keep automatic article fetching and delivery off until the additional reading workload is acceptable.
 

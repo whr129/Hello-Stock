@@ -111,6 +111,13 @@ Writers from before 0010 assume a globally unique URL.
 Roll forward with compatible code or reconcile a verified isolated restore. A schema
 downgrade fails atomically when an article URL belongs to multiple sources.
 
+**Migration 0024 separates Census indicators sharing one URL.** Pause all writers
+and verify the database backup before rebuilding article uniqueness. Existing IDs and
+references stay intact. Census rows without a usable indicator ID remain historical
+and lose verified status. Verify the next successful poll and replay it to check for
+revision churn. Once indicators share a stored URL, downgrade to 0023 fails safely.
+Use a compatible application build or restore the verified pre-migration backup.
+
 **Migration 0011 aligns the schema with the Python models.** Plan a maintenance
 window for PostgreSQL to lock and scan 13 tables. From a checkout of the candidate
 release against a database at 0010, the following standalone check is read-only.

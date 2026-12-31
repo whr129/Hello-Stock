@@ -153,7 +153,11 @@ async def capture_item(
         title, text, str(published_at), json.dumps(safe_metadata, sort_keys=True, default=str)
     )
     if prior is not None and prior.fingerprint == digest:
-        return prior
+        # A pre-0024 receipt can still point to the article shared by several indicators.
+        if article is None or not article.feed_item_id or (
+            prior.article_id == article.id and prior.article_revision == article.revision
+        ):
+            return prior
     if prior is not None:
         from news_agent.ingestion.revision_order import stale_rss_revision
 
@@ -236,7 +240,12 @@ async def capture_item(
             .order_by(EventRevision.revision.desc())
             .limit(1)
         )
-    key = previous_event.event_key if previous_event else event_key(metadata, url, title, text)
+    if previous_event:
+        key = previous_event.event_key
+    elif article is not None and article.feed_item_id:
+        key = content_hash("www.census.gov", article.feed_item_id)
+    else:
+        key = event_key(metadata, url, title, text)
     await _lock(session, "event:" + key)
     current = await session.scalar(
         select(EventRevision)

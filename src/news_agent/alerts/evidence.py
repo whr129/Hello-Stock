@@ -40,6 +40,7 @@ class ArticleEvidence(BaseModel):
     primary_source: bool = False
     category: str = ""
     content_hash: str = ""
+    census_indicator: str | None = Field(default=None, pattern="^[a-z][a-z0-9_]{0,63}$")
     copy_key: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
     provider_metadata: dict[str, JsonValue] = Field(default_factory=dict)
 
@@ -84,6 +85,7 @@ def alert_rewrite_key(item: ArticleEvidence) -> str | None:
     # Bounded event and assessment excerpts can differ past the visible text.
     if (
         item.revision != 1
+        or item.census_indicator
         or "provider_metadata" not in item.model_fields_set
         or len(item.text) >= EVENT_TEXT_LIMIT
         or len(item.text) == ASSESSMENT_TEXT_LIMIT
@@ -107,7 +109,7 @@ def alert_rewrite_key(item: ArticleEvidence) -> str | None:
 
 def latest_evidence(evidence: Sequence[ArticleEvidence]) -> list[ArticleEvidence]:
     """Current presentation view; the caller's full revision audit is never mutated."""
-    by_url: dict[str, ArticleEvidence] = {}
+    by_url: dict[tuple[str, str | None], ArticleEvidence] = {}
     revisions: dict[str, int] = {}
     superseded: set[str] = set()
     corrected: dict[str, datetime] = {}
@@ -123,14 +125,15 @@ def latest_evidence(evidence: Sequence[ArticleEvidence]) -> list[ArticleEvidence
                     corrected[rewrite] = item.published_at
             continue
         revisions[item.article_id] = item.revision
-        current = by_url.get(item.url)
+        locator = (item.url, item.census_indicator)
+        current = by_url.get(locator)
         if current is None or (
             item.copy_key
             and item.copy_key == current.copy_key
             and (item.primary_source, item.trust_score)
             > (current.primary_source, current.trust_score)
         ):
-            by_url[item.url] = item
+            by_url[locator] = item
 
     # Choose a whole row so trust, timestamp and citation always belong together.
     representatives: dict[str, ArticleEvidence] = {}
@@ -144,7 +147,11 @@ def latest_evidence(evidence: Sequence[ArticleEvidence]) -> list[ArticleEvidence
         # A stale repost must not reintroduce a claim the primary source corrected.
         if not item.primary_source and item.copy_key in superseded:
             continue
-        key = item.copy_key or item.url
+        key = (
+            "census:" + item.census_indicator
+            if item.census_indicator
+            else item.copy_key or item.url
+        )
         if key in representatives:
             continue
         rewrite = alert_rewrite_key(item)
@@ -220,6 +227,8 @@ def event_identity(evidence: ArticleEvidence) -> EventIdentity:
         if isinstance(evidence.provider_metadata.get(key), (str, int))
         and str(evidence.provider_metadata[key]).strip()
     }
+    if evidence.census_indicator:
+        identifiers["census_indicator"] = evidence.census_indicator
     identity = [scope, event_type, evidence.published_at.date().isoformat(), identifiers, tokens]
     return EventIdentity(
         key=_digest(identity),

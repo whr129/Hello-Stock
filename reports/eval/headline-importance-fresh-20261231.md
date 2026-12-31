@@ -1,6 +1,6 @@
 # Fresh headline validation
 
-31 December 2026 · [Anonymous scores and labels](headline-importance-fresh-20261231.csv) · [Frozen prompts and earlier experiment](headline-importance-prompts-20261231.md) · [Replay checks](../../tests/evaluation/test_importance_decisions.py)
+31 December 2026 · [Anonymous scores and labels](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/headline-importance-fresh-20261231.csv) · [Frozen prompts and earlier experiment](headline-importance-prompts-20261231.md) · [Replay checks](../../tests/evaluation/test_importance_decisions.py)
 
 **Hold deployment.** The revised question found seven more useful headlines but covered one fewer estimated story. The gain came from repeated reporting of one incident. Fix the shortlist and duplicate handling before spending more on prompt changes.
 

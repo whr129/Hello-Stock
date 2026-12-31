@@ -1,6 +1,6 @@
 # Headline review and article extraction
 
-31 December 2026 · Local pre-deployment evaluation · [Headline comparison](headline-importance-all-20261231.md) · [Article results CSV](article-events-20261231.csv)
+31 December 2026 · Local pre-deployment evaluation · [Headline comparison](headline-importance-all-20261231.md) · [Article results CSV](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/article-events-20261231.csv)
 
 [Follow-up on 368 publisher hosts and 64 releases](publisher-grounding-20261231.md) supersedes the download coverage and cost estimates below.
 
@@ -20,7 +20,7 @@ The [collector](../../src/news_agent/v2/headlines.py) cleans, matches companies,
 | Unique model requests | 420 | 0 | 974 |
 | Replay cost at recorded usage | $0.01486 | $0 | $0.03458 |
 
-Of [1,118 labeled headlines](headline-importance-multiday-20261231.csv), attribution and grouping left 975 eligible leads with 974 unique request bodies. The new staging logic selected the same 975 in the archived daily batches. Eighteen calls returned refusals. Local rules selected eight of those, six useful, adding two stories to the 222 covered by valid positive scores. The previous holdout dates improved from 58/105 to 86/105. These dates have already influenced design. This replay reused prior live scores and incurred **$0 in new charges**.
+Of [1,118 labeled headlines](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/headline-importance-multiday-20261231.csv), attribution and grouping left 975 eligible leads with 974 unique request bodies. The new staging logic selected the same 975 in the archived daily batches. Eighteen calls returned refusals. Local rules selected eight of those, six useful, adding two stories to the 222 covered by valid positive scores. The previous holdout dates improved from 58/105 to 86/105. These dates have already influenced design. This replay reused prior live scores and incurred **$0 in new charges**.
 
 Reading priority is a weak indication of event quality. Selected headlines contained 28 incidental company links, up from four. One [Microsoft story](https://torrentfreak.com/microsoft-envisions-a-blockchain-based-bounty-system-to-catch-pirates-210815/) scored 0.76 on December 15, 2026. Its canonical URL matched archived case D21, but the publisher dated it August 15, 2021. Require an original publisher timestamp before treating a lead as fresh.
 
@@ -86,7 +86,7 @@ At the measured response size, 21,134 successful downloads would transfer about 
 
 The isolated PostgreSQL/pgvector suite passed 1,734 tests with one opt-in external source-pack check skipped. Ruff and Alembic schema checks passed. Scheduler integration used a mocked provider, and the article experiment used the live Decisions endpoint.
 
-- [Development URLs](../../tests/evaluation/article_sources.csv) and [fresh URLs](../../tests/evaluation/article_holdout.csv) identify the articles. [Paired results](article-events-20261231.csv) include request and body hashes, independent labels, selected paragraphs, costs and latency. Each article appears twice and was downloaded once.
+- [Development URLs](../../tests/evaluation/benchmarks/articles.csv) and [fresh URLs](../../tests/evaluation/benchmarks/articles.csv) identify the articles. [Paired results](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/article-events-20261231.csv) include request and body hashes, independent labels, selected paragraphs, costs and latency. Each article appears twice and was downloaded once.
 - Run `PYTHONPATH=src .venv/bin/pytest -q tests/evaluation/test_article_probe.py` for the offline checks. To repeat public retrieval, run `PYTHONPATH=src .venv/bin/python tests/evaluation/article_probe.py --output data/new-cma` and repeat with `--holdout --output data/new-cma-confirm`. Compare body hashes before reusing paragraph labels. Neither command sends model requests.
 - [Launch only the headline queue](../../docs/v2-capture.md#headline-reading-queue) after reviewing the production scope, permission window, rate expiry and shared cap. Keep automatic extraction off until independently reviewed pages from actual publishers demonstrate dated, attributable events. Retain existing Telegram ordering and issuer admission rules.
 

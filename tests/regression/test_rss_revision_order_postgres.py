@@ -29,6 +29,95 @@ async def rss_session():
     await engine.dispose()
 
 
+async def test_census_migration_preserves_ids_and_refuses_lossy_downgrade(rss_session):
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.util import load_python_file
+    from sqlalchemy.exc import IntegrityError
+
+    migration = load_python_file("migrations/versions", "0024_census_indicators.py")
+
+    def check(connection):
+        sql = connection.exec_driver_sql
+        sql("CREATE TEMP TABLE sources AS SELECT * FROM public.sources WITH NO DATA")
+        sql("CREATE TEMP TABLE articles AS SELECT * FROM public.articles WITH NO DATA")
+        sql("ALTER TABLE articles DROP COLUMN feed_item_id, "
+            "ADD CONSTRAINT uq_articles_url_source UNIQUE NULLS NOT DISTINCT (url, source_id)")
+        sql("""INSERT INTO sources (id, provider, url) VALUES
+            (1,'rss','https://www.census.gov/economic-indicators/indicator.xml'),
+            (2,'rss','https://example.org/feed')""")
+        sql("""INSERT INTO articles (id, source_id, url, source_verified, provider_metadata) VALUES
+            (10,1,'https://www.census.gov/a',true,'{"provider_key":"adv_mrts"}'),
+            (20,1,'https://www.census.gov/b',true,'{}'),
+            (30,2,'https://www.census.gov/a',true,'{"provider_key":"adv_mrts"}')""")
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.upgrade()
+            rows = sql("SELECT id, feed_item_id, source_verified FROM articles ORDER BY id")
+            assert rows.all() == [(10, "adv_mrts", True), (20, None, False), (30, None, True)]
+            sql("""INSERT INTO articles (id, source_id, url, feed_item_id)
+                VALUES (40,1,'https://www.census.gov/a','adv_mwts')""")
+            with pytest.raises(IntegrityError), connection.begin_nested():
+                migration.downgrade()
+            assert sql("SELECT count(feed_item_id) FROM articles").scalar_one() == 2
+
+    await (await rss_session.connection()).run_sync(check)
+
+
+async def test_census_replay_and_correction_keep_distinct_citations(rss_session):
+    from news_agent.alerts.evidence import (
+        ArticleEvidence,
+        event_identity,
+        latest_evidence,
+        same_event,
+    )
+    from news_agent.alerts.service import MarketAlertService, build_evidence_state
+    from news_agent.settings import Settings
+    from news_agent.storage.models import Article
+
+    feed = "https://www.census.gov/economic-indicators/indicator.xml"
+    link = "https://www.census.gov/econ/indicators/index.html"
+    source = Source(name="Census", provider="rss", url=feed, external_account=feed)
+    rss_session.add(source)
+    await rss_session.flush()
+    service = MarketAlertService(None, Settings(_env_file=None, openai_api_key=""))
+    repo = ArticleRepository(rss_session)
+    published = datetime.now(UTC) - timedelta(hours=2)
+
+    async def record(key, value, when=published):
+        title = "Advance economic indicators"
+        row, changed = await repo.upsert_article(
+            source_id=source.id, url=link, title=title, extracted_text=value,
+            category="macro", published_at=when, content_hash=content_hash(title, value, link),
+            provider_metadata={"provider_key": key},
+        )
+        observation = await capture_article(rss_session, row, source)
+        assert observation.provider_key == key
+        assert (observation.article_id, observation.article_revision) == (row.id, row.revision)
+        return service._evidence(row, source), changed
+
+    a, _ = await record("adv_mrts", "Retail sales rose 2%")
+    # Before 0024 both observations referenced the same article, even with distinct GUIDs.
+    old = await capture_item(
+        rss_session, source, url=link, title=a.title, text="Wholesale sales rose 3%",
+        published_at=published, metadata={"provider_key": "adv_mwts"},
+        article=await rss_session.get(Article, int(a.article_id)),
+    )
+    b, _ = await record("adv_mwts", "Wholesale sales rose 3%")
+    assert old.article_id == int(a.article_id)
+    assert a.article_id != b.article_id
+    assert a.url == b.url == link and a.source_id == b.source_id
+    state = build_evidence_state([a, b])
+    assert len(latest_evidence([ArticleEvidence.model_validate(r) for r in state["evidence"]])) == 2
+    assert not same_event(event_identity(a), event_identity(b))
+    assert await record("adv_mrts", a.text) == (a, False)
+    revised, changed = await record(
+        "adv_mrts", "Retail sales rose 4%", published + timedelta(hours=1)
+    )
+    assert changed and revised.article_id == a.article_id and revised.revision == 2
+    assert await record("adv_mrts", a.text) == (revised, False)
+    assert await record("adv_mwts", b.text) == (b, False)
+
+
 @pytest.mark.parametrize("article_store", [False, True])
 async def test_old_rss_replay_cannot_undo_a_correction(rss_session, article_store):
     session = rss_session

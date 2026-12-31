@@ -7,11 +7,32 @@ from xml.etree import ElementTree
 
 import feedparser
 
+from news_agent.storage.models import Source
+
+CENSUS_FEED = "https://www.census.gov/economic-indicators/indicator.xml"
 H15_FEED = "https://www.federalreserve.gov/feeds/h15.xml"
 BIS_FEEDS = frozenset(
     "https://www.bis.org/doclist/" + name + ".rss"
     for name in ("all_pressrels", "cbspeeches", "all_statistics")
 )
+
+
+def is_census_feed(source: Source) -> bool:
+    return (
+        getattr(source, "url", None) == CENSUS_FEED
+        and source.provider == "rss"
+        and source.owner_user_id is None
+        and ((source.config or {}).get("feed_url") or source.external_account or source.url)
+        == CENSUS_FEED
+    )
+
+
+def valid_indicator(url: str, key: object) -> bool:
+    return (
+        url.startswith("https://www.census.gov/")
+        and isinstance(key, str)
+        and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", key) is not None
+    )
 
 
 def _announcement_dates(url: str, payload: bytes) -> dict[str, str]:
