@@ -341,6 +341,7 @@ class SchedulerNodes:
         due_sources = [
             {
                 "id": source.id,
+                "owner_user_id": source.owner_user_id,
                 "name": source.name,
                 "url": source.url,
                 "provider": source.provider,

@@ -29,17 +29,40 @@ def article(**changes):
     )
 
 
-def fetch(monkeypatch, rows, config=None):
+def fetch(monkeypatch, rows, config=None, *, url="https://example.com/feed"):
     monkeypatch.setattr("news_agent.ingestion.providers.parse_feed", lambda *a, **k: rows)
     source = SimpleNamespace(
         id=1,
+        owner_user_id=None,
         provider="rss",
-        url="https://example.com/feed",
+        url=url,
         external_account="",
         config=config or {},
         field_mapping={},
     )
     return RSSIngestProvider().fetch_items(source, 5)
+
+
+def test_census_shared_links_only_split_on_valid_indicator_ids(monkeypatch):
+    feed = "https://www.census.gov/economic-indicators/indicator.xml"
+    link = "https://www.census.gov/econ/indicators/index.html"
+    retail = article(url=link, title="Retail sales", raw_payload={"id": "adv_mrts"})
+    trade = article(url=link, title="International trade", raw_payload={"id": "adv_intl_trade"})
+    items = fetch(monkeypatch, [retail, trade, retail], url=feed)
+    assert [(row.external_id, row.url) for row in items] == [
+        ("adv_mrts", link), ("adv_intl_trade", link)
+    ]
+    assert (items.cleaning_duplicates, items.cleaning_conflicts) == (1, 0)
+    mixed = fetch(monkeypatch, [
+        retail, replace(retail, summary="Conflicting value"), trade,
+        replace(trade, raw_payload={}), replace(trade, url="https://www.census.gov.evil.org/"),
+    ], url=feed)
+    assert [row.external_id for row in mixed] == ["adv_intl_trade"]
+    assert mixed.cleaning_conflicts == 3
+    ordinary = fetch(
+        monkeypatch, [retail, trade, article()], {"feed_url": "https://other.org/"}, url=feed
+    )
+    assert len(ordinary) == ordinary.cleaning_conflicts == 1
 
 
 def test_cleaning_preserves_financial_symbols_and_discards_markup():

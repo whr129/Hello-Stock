@@ -15,6 +15,12 @@ for support. Each source keeps its citation. Distinct release IDs and merely sim
 stories stay separate. New long observations store a locally computed content hash
 before truncation. Matching prefixes of older truncated excerpts cannot prove equality.
 
+The [Census economic indicators feed](https://www.census.gov/economic-indicators/indicator.xml)
+publishes several indicators on one page. For this public RSS feed only, group revisions
+by the feed's indicator ID. Keep the original page as the citation and count Census as
+one publisher. Missing or invalid IDs and unresolved revisions of the same indicator
+block the poll's success marker. Other valid indicators can still be stored.
+
 Company relationships require explicit company names, configured aliases, or `$TICKER`
 mentions from the dated active universe. Semantic similarity does not attach companies.
 Private sources and credential-bearing article URLs are excluded. Backfill evidence is

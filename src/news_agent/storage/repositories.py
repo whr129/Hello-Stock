@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from news_agent.ingestion.feeds import is_census_feed, valid_indicator
 from news_agent.ingestion.polling import record_poll
 from news_agent.research.analysis import MentionRow, independent_mentions
 from news_agent.research.source_health import update_source_health_metrics
@@ -461,21 +462,35 @@ class ArticleRepository:
         related_tickers: Sequence[str] | None = None,
         provider_metadata: dict | None = None,
     ) -> tuple[Article, bool]:
+        feed_item_id = None
+        if source_id is not None and url.startswith("https://www.census.gov/"):
+            source = await self.session.get(Source, source_id)
+            if source is not None and is_census_feed(source):
+                feed_item_id = (provider_metadata or {}).get("provider_key")
+                if not valid_indicator(url, feed_item_id):
+                    raise ValueError("Missing or invalid Census indicator ID")
         inserted_id = (
             await self.session.execute(
                 insert(Article).values(
-                    source_id=source_id, url=url, title=title, author=author,
+                    source_id=source_id, url=url, feed_item_id=feed_item_id,
+                    title=title, author=author,
                     source_verified=True,
                     published_at=published_at, content_hash=content_hash, category=category,
                     extracted_text=extracted_text,
                     related_tickers=[ticker.upper() for ticker in related_tickers or []],
                     provider_metadata=dict(provider_metadata or {}),
-                ).on_conflict_do_nothing(constraint="uq_articles_url_source").returning(Article.id)
+                ).on_conflict_do_nothing(
+                    constraint="uq_articles_url_source_item"
+                ).returning(Article.id)
             )
         ).scalar_one_or_none()
         article = (
             await self.session.execute(
-                select(Article).where(Article.url == url, Article.source_id == source_id)
+                select(Article).where(
+                    Article.url == url,
+                    Article.source_id == source_id,
+                    Article.feed_item_id == feed_item_id,
+                )
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )

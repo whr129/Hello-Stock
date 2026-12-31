@@ -16,6 +16,37 @@ from news_agent.v2.models import MarketObservation
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
 
 
+async def test_census_indicators_share_a_publisher_but_have_distinct_receipts(sessions):  # noqa: F811
+    from news_agent.ingestion.feeds import CENSUS_FEED
+
+    source = Source(
+        name="Census", url=CENSUS_FEED, provider="rss", external_account=CENSUS_FEED,
+        config={"discovery_enabled": True},
+    )
+    now, tag = datetime.now(UTC), uuid4().hex
+    async with sessions.begin() as session:
+        session.add(source)
+        await session.flush()
+        ids = set()
+        for key, title in (("adv_mrts", "Retail sales"), ("adv_mwts", "Wholesale inventories")):
+            row = await capture_item(
+                session, source, url="https://www.census.gov/econ/indicators/index.html",
+                title=f"{tag} {title}", text=title, published_at=now, observed_at=now,
+                eligible=False, metadata={"provider_key": key},
+            )
+            ids.add(str(row.id))
+    try:
+        items = await public_evidence(sessions, tag, now)
+        assert {item["id"] for item in items} == ids
+        assert {item["publisher"] for item in items} == {"census.gov"}
+    finally:
+        async with sessions.begin() as session:
+            await session.execute(
+                delete(MarketObservation).where(MarketObservation.source_id == source.id)
+            )
+            await session.delete(source)
+
+
 async def test_public_press_lookup_groups_copies_and_never_substitutes_saved_reference(
     sessions,  # noqa: F811
 ):
