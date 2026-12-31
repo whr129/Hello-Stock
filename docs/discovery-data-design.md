@@ -44,7 +44,7 @@ without discarding other evidence or managing a separate fact lifecycle.
 ### Admission and access
 
 - **Companies.** One dated Nasdaq/NYSE roster under 150 US-domiciled operating
-  issuers. Start with [nine subject to verification and 91 discovery only](opportunity-discovery.md#two-production-groups).
+  issuers. Start with [20 subject to verification and 80 without direct feeds](opportunity-discovery.md#two-production-groups).
   Reuse issuer ID, domicile, listing, security, industry and alias validation.
   One vote per issuer across share classes. Version corporate actions, reject
   ambiguous mappings and preserve V2 fingerprints. Label estimates and use

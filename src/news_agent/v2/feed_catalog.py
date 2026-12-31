@@ -18,6 +18,8 @@ import feedparser
 
 HALTS = "https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts"
 GAL = "https://data.gdeltproject.org/gdeltv3/gal/feed.rss"
+# Extending the collection catalog must not expand paid alert assessment.
+ALERT_ISSUERS = frozenset({"AMD", "INTC", "INTU", "KLAC", "MCHP", "MRVL", "TER", "NVDA", "TSLA"})
 # These IR sites publish the same RSS format with a separate page per release.
 PRESS_ROOMS = {
     "AMD": ("ir.amd.com", "0000002488"),
@@ -27,7 +29,13 @@ PRESS_ROOMS = {
     "MCHP": ("ir.microchip.com", "0000827054"),
     "MRVL": ("investor.marvell.com", "0001835632"),
     "TER": ("investors.teradyne.com", "0000097210"),
+    "EQIX": ("investor.equinix.com", "0001101239"),
+    "IDXX": ("ir.idexx.com", "0000874716"),
+    "ODFL": ("ir.odfl.com", "0000878927"),
+    "PAYX": ("investor.paychex.com", "0000723531"),
 }
+NEWSROOMS = {"AXON", "INSM", "SNPS", "WDAY"}
+PAGE_FEEDS = PRESS_ROOMS.keys() | NEWSROOMS | {"CSCO"}
 # Feed, permitted article path, stable issuer identifier. A source proves only its own issuer.
 RELEASES = {
     ticker: (
@@ -43,6 +51,26 @@ RELEASES = {
         "sec-cik-0001045810",
     ),
     "TSLA": ("https://ir.tesla.com/rss.xml", "/", "sec-cik-0001318605"),
+    "AXON": (
+        "https://investor.axon.com/press-releases?pagetemplate=rss", "/", "sec-cik-0001069183",
+    ),
+    "CSCO": (
+        "https://newsroom.cisco.com/c/services/i/servlets/newsroom/rssfeed.json?feed=press-releases",
+        "/c/r/newsroom/en/us/a/", "sec-cik-0000858877",
+    ),
+    "CSX": (
+        "https://csx.com/media/press-releases.rss", "/media/press-releases/", "sec-cik-0000277948",
+    ),
+    "INSM": ("https://investor.insmed.com/releases?pagetemplate=rss", "/", "sec-cik-0001104506"),
+    "MSFT": (
+        "https://news.microsoft.com/source/tag/press-releases/feed/",
+        "/source/", "sec-cik-0000789019",
+    ),
+    "SNPS": ("https://news.synopsys.com/home?pagetemplate=rss", "/", "sec-cik-0000883241"),
+    "WDAY": (
+        "https://newsroom.workday.com/press-releases?pagetemplate=rss",
+        "/", "sec-cik-0001327811",
+    ),
     "AAPL": ("https://www.apple.com/newsroom/rss-feed.rss", "/newsroom/", "sec-cik-0000320193"),
 }
 
@@ -100,13 +128,45 @@ def issuer_release_url(ticker: str, value: str) -> bool:
         or link.query or link.fragment
     ):
         return False
-    pattern = (
-        re.escape(prefix) + r"[0-9]+/[a-zA-Z0-9-]+/?"
-        if ticker in PRESS_ROOMS
-        else r"/news/[a-zA-Z0-9-]+/?" if ticker == "NVDA"
-        else r"/press-release/[a-zA-Z0-9-]+/?"
-    )
-    return re.fullmatch(pattern, link.path) is not None
+    if ticker in PRESS_ROOMS:
+        suffix = r"[0-9]+/[a-zA-Z0-9-]+/?"
+    elif ticker in NEWSROOMS:
+        suffix = r"20[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-zA-Z0-9,-]+"
+    else:
+        suffix = {
+            "CSCO": r"y20[0-9]{2}/m(?:0[1-9]|1[0-2])/[a-z0-9-]+\.html",
+            "CSX": r"[a-z0-9-]+",
+            "NVDA": r"[a-zA-Z0-9-]+/?",
+            "TSLA": r"press-release/[a-zA-Z0-9-]+/?",
+            "MSFT": r"20[0-9]{2}/[0-9]{2}/[0-9]{2}/[a-z0-9-]+/",
+        }[ticker]
+    return re.fullmatch(re.escape(prefix) + suffix, link.path) is not None
+
+
+def release_link(ticker: str, entry: dict) -> str:
+    link = entry.get("link")
+    if not isinstance(link, str):
+        return ""
+    if ticker == "CSCO":
+        return link.removesuffix("?source=rss")
+    return link
+
+
+def release_text(ticker: str, entry: dict) -> str:
+    if ticker == "MSFT":
+        # The WordPress summary only links back to the post.
+        blocks = entry.get("content")
+        if not isinstance(blocks, list) or len(blocks) != 1:
+            return ""
+        block = blocks[0]
+        if not isinstance(block, dict) or block.get("type") != "text/html":
+            return ""
+        value = block.get("value")
+    else:
+        value = entry.get("summary")
+    if not isinstance(value, str):
+        return ""
+    return value.partition("<b>More RSS Feeds:")[0] if ticker == "CSCO" else value
 
 
 def tesla_non_release(entry: dict) -> bool:
@@ -252,7 +312,10 @@ def check_releases(ticker: str, entries: list, now: datetime) -> dict:
     links, dated, complete = set(), {}, set()
     for row in entries:
         try:
-            link = urlsplit(row.get("link", ""))
+            raw_link = release_link(ticker, row)
+            if ticker in ISSUER_FEEDS and not issuer_release_url(ticker, raw_link):
+                continue
+            link = urlsplit(raw_link)
         except ValueError:
             continue
         if (
@@ -275,7 +338,7 @@ def check_releases(ticker: str, entries: list, now: datetime) -> dict:
         if stamp > now:
             continue
         dated[link.path] = stamp
-        body = unescape(re.sub(r"<[^>]*>", " ", row.get("summary") or "")).strip()
+        body = unescape(re.sub(r"<[^>]*>", " ", release_text(ticker, row))).strip()
         if body and body != row["title"].strip():
             complete.add(link.path)
     newest = max(dated.values(), default=None)
@@ -299,7 +362,9 @@ class _ReleasePage(HTMLParser):
         if tag == "meta" and fields.get("property") == "og:description":
             self.description = (fields.get("content") or "").strip()
         if tag == "article":
-            self.in_release = "full-news-article" in (fields.get("class") or "").split()
+            self.in_release = not {"full-news-article", "newsroom-article-body"}.isdisjoint(
+                (fields.get("class") or "").split()
+            )
         if tag in {"script", "style"}:
             self.hidden_text = True
         if not self.in_release or self.hidden_text:
@@ -351,11 +416,9 @@ def _fetch(client, url: str, limit: int) -> bytes:
 
 def check_page(client, ticker: str, entries: list, now: datetime) -> str:
     """Check one original description. Never follow an arbitrary URL supplied by a feed."""
-    host, _ = PRESS_ROOMS[ticker]
-    prefix = f"https://{host}{RELEASES[ticker][1]}"
     for entry in entries:
-        link = entry.get("link", "")
-        if not re.fullmatch(re.escape(prefix) + r"[0-9]+/[a-zA-Z0-9-]+/?", link):
+        link = release_link(ticker, entry)
+        if not issuer_release_url(ticker, link):
             continue
         if not check_releases(ticker, [entry], now)["dated"]:
             continue
@@ -403,7 +466,7 @@ def probe(members: list[dict], *, headlines: bool = False, pages: bool = False) 
                 result = check_releases(key, feed.entries, now)
                 if members:
                     result["candidate_match"] = (key, RELEASES[key][2]) in identities
-                if pages and key in PRESS_ROOMS and not result["with_evidence"]:
+                if pages and key in PAGE_FEEDS and not result["with_evidence"]:
                     try:
                         result["page_check"] = check_page(client, key, feed.entries, now)
                     except (OSError, ValueError) as exc:

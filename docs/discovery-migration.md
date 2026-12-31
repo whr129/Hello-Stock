@@ -6,6 +6,18 @@ This checklist starts from `0013_source_poll_health`. Verify the actual head
 before each release. The [offline checks](../tests/evaluation/discovery/README.md)
 can run now. Migration 0021 introduced the inventory coverage check. Migration
 0022 closes the [former ranking roster](#remove-the-separate-evaluation-roster).
+0023 moves the existing headline list into the [company registry](v2-data.md#company-registry).
+Before stopping services on 0022, the controller checks that the stored list
+still matches the headline fingerprint and that names and tickers are unambiguous.
+If blocked, review the configured list with the old release. Resolve any name
+that identifies another company's ticker before retrying. A deliberate change
+to matching fields creates a new fingerprint.
+It keeps the same feed progress and matching fingerprint. The first registry
+version takes effect at migration. Existing event links stay unchanged.
+Verify the company count and official feed mappings with `/registry` and check
+an old lead receipt. A downgrade restores the latest matching fields to the
+cursor but discards registry version history and custom industry and keyword
+tags. Preserve the backup before any downgrade.
 [Verification](../reports/eval/discovery-verification-20261228.md) used
 disposable databases. The discovery runtime remains disabled. Upgrading to
 0018 retains the coverage view grants. An isolated downgrade from 0018
@@ -23,7 +35,7 @@ is needed to begin.
 | Existing asset | Migration treatment |
 | --- | --- |
 | Sources, articles, V2 observations and event revisions | Reference admitted immutable revisions. Never rewrite existing IDs, source ownership, timestamps or stored evidence. Restricted new inputs must pass rights checks before persistence. |
-| Nine issuer feeds and 100 headline names | Join by stable issuer ID into one roster. Review each direct source for verified status. Headline membership alone stays discovery only. Retire the separate ranking roster and its periodic scoring and projections. Preserve historical replies and independent alert eligibility. |
+| 20 issuer feeds and 100 headline names | Join by stable issuer ID into one roster. Review each direct source for verified status. Headline membership alone stays discovery only. Retire the separate ranking roster and its periodic scoring and projections. Preserve historical replies and independent alert eligibility. |
 | V2 candidates, approved themes and company links | Import as provenance or comparison fixtures only. Require new independence, issuer and vote checks before discovery publication. Mark manual seeds. Never send a backfill notification. |
 | Projection runs, saved replies and older scores | Keep V2 run keys and the five tools intact. Discovery reads use a separate namespace. Link versions by references where verifiable. Do not synthesize historical scores, receipts or checkpoints. |
 | Existing alerts, daily reports, feedback, chat and memory | Preserve routes and settings. Keep paid research and daily delivery paused where already paused. Only one scheduled summary writer per owner and date. Disjoint research feedback keys. |
@@ -152,7 +164,7 @@ The discovery roster and headline scope use separate tables and have no
 
 After a verified backup and promotion, confirm that the old subset is inactive,
 no new `research_projection` tasks start, and an existing receipt still resolves
-to its original revision. Confirm headline collection and all nine official feeds
+to its original revision. Confirm headline collection and all 20 official feeds
 separately. A schema downgrade restores the old active flag only if no replacement
 is active. Keep the writers drained during rollback.
 

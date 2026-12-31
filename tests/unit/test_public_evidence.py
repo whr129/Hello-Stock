@@ -74,6 +74,7 @@ def lookup_factory(now):
             )
         )
     session = AsyncMock()
+    session.scalar.return_value = None
 
     async def execute(statement):
         # Compile real SQL as well as checking selection behavior without a database.
@@ -105,3 +106,21 @@ async def test_weekly_window_accepts_seven_local_days_but_rejects_unbounded_look
     for since in (now - timedelta(days=8), now + timedelta(seconds=1), now.replace(tzinfo=None)):
         with pytest.raises(ValueError, match="Invalid public press window"):
             await public_evidence(lookup_factory(now), "", now, since=since)
+
+
+async def test_daily_press_uses_only_current_registry_aliases(monkeypatch):
+    now = datetime(2026, 12, 29, 12, tzinfo=UTC)
+    factory = lookup_factory(now)
+    session = factory.begin.return_value.__aenter__.return_value
+    monkeypatch.setattr(
+        "news_agent.bot.public_evidence.sector_keywords_from_settings", lambda _: {}
+    )
+    monkeypatch.setattr(
+        "news_agent.bot.public_evidence._alias_map_from_settings", lambda _: {"nvidia": "NVDA"}
+    )
+    companies = [{"issuer_id": "sample", "name": "Synthetic", "ticker": "SYN"}]
+    session.scalar.return_value = companies
+    assert await public_evidence(factory, "", now, since=now - timedelta(days=1)) == []
+    companies[0]["news_names"] = ["Nvidia"]
+    rows = await public_evidence(factory, "", now, since=now - timedelta(days=1))
+    assert len(rows) == 1 and rows[0]["title"].startswith("Nvidia")

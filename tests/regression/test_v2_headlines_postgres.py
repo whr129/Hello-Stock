@@ -1,29 +1,86 @@
 """Configured headline discovery with a fake remote feed and disposable PostgreSQL."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from urllib.error import HTTPError
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 from sqlalchemy import delete, func, select
 from test_alert_storage_postgres import URL, sessions  # noqa: F401
 
+from news_agent.bot.company_registry import registry_response
 from news_agent.settings import Settings
 from news_agent.storage.models import Source
 from news_agent.v2 import headlines
 from news_agent.v2.health import health_report
-from news_agent.v2.models import EventEvidence, MarketObservation, SourceCursor
+from news_agent.v2.models import EventEvidence, MarketObservation, RegistryVersion, SourceCursor
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
 
 
-async def test_discovery_capture_retries_and_ownership(sessions, monkeypatch):  # noqa: F811
-    now = datetime.now(UTC)
+@pytest_asyncio.fixture(autouse=True)
+async def restore_registry(sessions):  # noqa: F811
+    # These tests commit changes to the shared company list across separate connections.
+    async with sessions() as session:
+        latest = await session.scalar(select(func.max(RegistryVersion.id))) or 0
+        prior = await session.get(SourceCursor, headlines.IDENTITY)
+    yield
     async with sessions.begin() as session:
+        await session.execute(delete(RegistryVersion).where(RegistryVersion.id > latest))
         await session.execute(
             delete(SourceCursor).where(SourceCursor.source_identity == headlines.IDENTITY)
         )
-    assert await headlines.collect_headlines(sessions, now=now) == {"configured": 0, "failed": 0}
+        if prior is not None:
+            await session.merge(prior)
+
+
+async def test_first_start_installs_one_registry_before_the_first_poll(sessions, monkeypatch):  # noqa: F811
+    now = datetime.now(UTC)
+    url = f"https://example.com/{uuid4().hex}"
+    calls = []
+
+    def fetch():
+        calls.append(1)
+        return now, [{"title": "Nvidia announces a new chip", "link": url}]
+
+    monkeypatch.setattr(headlines, "fetch_headlines", fetch)
+    await asyncio.gather(
+        headlines.initialize_registry(sessions), headlines.initialize_registry(sessions)
+    )
+    assert not calls
+    assert "100 companies" in await registry_response(sessions, "")
+    assert "NVDA" in await registry_response(sessions, "Nvidia")
+    first = await headlines.collect_headlines(sessions, now=now)
+    assert first["configured_members"] == 100 and first["saved"] == 1
+    await headlines.initialize_registry(sessions)
+    assert (await headlines.collect_headlines(sessions, now=now))["waiting"] == 1
+    assert len(calls) == 1
+    async with sessions.begin() as session:
+        assert await session.scalar(select(func.count()).select_from(RegistryVersion)) == 1
+        observation = await session.scalar(
+            select(MarketObservation).where(MarketObservation.url == url)
+        )
+        assert observation.metadata_json["tickers"] == ["NVDA"]
+        assert observation.eligible is False
+        await session.delete(observation)
+
+
+async def test_existing_receipts_cannot_be_reassigned_to_defaults(sessions, monkeypatch):  # noqa: F811
+    progress = {"scope_id": "previous-list", "latest_feed_time": "2026-01-01T00:00:00Z"}
+    async with sessions.begin() as session:
+        session.add(SourceCursor(source_identity=headlines.IDENTITY, cursor=progress))
+    monkeypatch.setattr(headlines, "fetch_headlines", lambda: pytest.fail("unexpected fetch"))
+    await headlines.initialize_registry(sessions)
+    assert (await headlines.collect_headlines(sessions))["registry_mismatch"] == 1
+    async with sessions() as session:
+        assert await headlines.load_registry(session) is None
+        assert (await session.get(SourceCursor, headlines.IDENTITY)).cursor == progress
+
+
+async def test_discovery_capture_retries_and_ownership(sessions, monkeypatch):  # noqa: F811
+    now = datetime.now(UTC)
     scope = {
         "members": [
             {
@@ -37,6 +94,8 @@ async def test_discovery_capture_retries_and_ownership(sessions, monkeypatch):  
     }
     async with sessions.begin() as session:
         await headlines.configure_scope(session, scope)
+    await headlines.initialize_registry(sessions)
+    assert "Synthetic Corporation" in await registry_response(sessions, "TEST")
     title = "Synthetic Corporation announces product " + uuid4().hex
     url = "https://example.com/" + uuid4().hex
     entry = {"title": title, "link": url}
@@ -108,6 +167,7 @@ async def test_discovery_capture_retries_and_ownership(sessions, monkeypatch):  
         assert source.poll_health["events"][-1]["error"] is None
         assert source.last_error is None
         source.enabled = False
+    await headlines.initialize_registry(sessions)
     async with sessions.begin() as session:
         with pytest.raises(ValueError, match="disabled"):
             await headlines.configure_scope(session, scope)

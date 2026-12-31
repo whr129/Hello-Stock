@@ -16,12 +16,18 @@ New Telegram notifications are pending. See the [owner guide](telegram-upgrade.m
 
 ```mermaid
 flowchart TD
-    Issuers[9 issuer feeds] --> Verify[Check owner, URL, publication time and text]
+    Defaults[Bundled 100 companies] -->|First start with no existing list| Registry[(Company registry)]
+    Registry -->|Issuer ID and ticker| Verify
+    Registry -->|Dated aliases| Attribution[Event attribution]
+    Store --> Attribution
+    Registry -->|Names and symbols| Leads
+    Registry -->|Private lookup| Chat
+    Issuers[20 issuer feeds] --> Verify[Check owner, URL, publication time and text]
     Public[Public news and macro feeds] --> Store[(PostgreSQL · articles and evidence revisions)]
     Verify --> Store
     Store -->|Opted-in news only| Match[Hourly hybrid copy check]
     Match -->|Three distinct news hosts| Candidates[(Private theme candidates)]
-    Store --> Gate{Fresh approved evidence?}
+    Store --> Gate{Fresh alert evidence? 9 eligible issuer feeds}
     Gate -->|Yes| Group[Group by event and remove copies]
     Group -->|New facts| Decide[Alert decision and budget check]
     Decide -->|Immediate| Guard{Delivery checks pass?}
@@ -37,14 +43,15 @@ flowchart TD
     Bot --> Chat
     Price[Historical prices] --> Replay[Offline evaluation]
     Runs --> Replay
-    Leads[GDELT · 100 companies] --> Discovery[(Observed links)]
+    Leads[GDELT headline matching] --> Discovery[(Observed links)]
     Discovery --> Filter[Local ranking B or B2 and deduplication]
     Filter -->|Owner request · unverified section| Chat
 ```
 
 | Component | Job | Boundary |
 | --- | --- | --- |
-| [Collection](v2-data.md) | Preserve dated source evidence and corrections. Check issuer ownership against nine fixed feeds. | A headline match alone proves nothing about an issuer. |
+| [Company registry](v2-data.md#company-registry) | Share one dated list across collection and Telegram. | Industry and keyword hints never confer source rights or verified coverage. |
+| [Collection](v2-data.md) | Preserve dated source evidence and corrections. Match each release to its issuing company. The [20 feeds](v2-data.md#direct-issuer-collection) include 11 for collection only. | A headline match alone proves nothing about an issuer. |
 | [Alerts](market-research/alerts.md) | Decide whether a new event warrants an interruption. | Independent of roster membership, price data and report schedule. |
 | [Historical research](v2-scoring.md) | Preserve completed research runs and their references. | No scheduled scoring or snapshot generation. |
 | [Search](v2-capture.md) | Combine text and optional vector results for research and theme review. | Similarity alone cannot establish ownership or change a score. |
@@ -100,6 +107,9 @@ memory and shared tables remain supported independently.
 
 ### Data sources and evidence access
 
+- **Automatic company expansion** is future work. Keep new names from headlines
+  as leads until issuer identity, ticker and aliases can be validated. Preserve
+  the 149-company limit and keep source permissions separate.
 - Use the 100-company discovery pool to identify missing direct feeds in a future
   review. Keep current matches as leads only. Validate ownership, timestamps,
   text quality and duplicates before adding a publisher.

@@ -13,7 +13,7 @@ from test_alert_storage_postgres import URL, safe_url
 
 from news_agent.evaluation.discovery import v2_history
 from news_agent.storage.models import Source
-from news_agent.v2.feed_catalog import ISSUER_FEEDS
+from news_agent.v2.feed_catalog import ISSUER_FEEDS, NEWSROOMS, issuer_release_url
 from news_agent.v2.models import MarketObservation
 
 FEED, PREFIX, ISSUER = ISSUER_FEEDS["AMD"]
@@ -213,8 +213,16 @@ def test_capture_audit_tracks_fixed_issuer_bindings_and_omits_private_feeds(conn
         if ticker == "AMD":
             continue
         host = urlsplit(feed).hostname
-        detail = {"NVDA": "", "TSLA": "press-release/"}.get(ticker, "1/")
-        url = f"https://{host}{prefix}{detail}fictional"
+        if ticker in NEWSROOMS:
+            detail = "2026-12-01-fictional"
+        else:
+            detail = {
+                "NVDA": "fictional", "TSLA": "press-release/fictional",
+                "MSFT": "2026/12/01/fictional/",
+                "CSCO": "y2026/m12/fictional.html", "CSX": "fictional",
+            }.get(ticker, "1/fictional")
+        url = f"https://{host}{prefix}{detail}"
+        assert issuer_release_url(ticker, url)
         conn.execute(
             Source.__table__.insert().values(
                 id=index,

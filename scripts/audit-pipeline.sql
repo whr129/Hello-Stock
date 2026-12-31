@@ -33,7 +33,9 @@ FROM public_sources s LEFT JOIN market_observations o
 GROUP BY s.kind ORDER BY s.kind;
 
 WITH scope AS (
-    SELECT cursor->>'scope_id' AS id, jsonb_array_length(cursor->'members') AS companies
+    SELECT cursor->>'scope_id' AS id,
+           (SELECT jsonb_array_length(members) FROM company_registry ORDER BY id DESC LIMIT 1)
+               AS companies
     FROM source_cursors WHERE source_identity = 'gdelt:discovery'
 ), leads AS (
     SELECT o.id, o.origin, lower(trim(o.title)) AS headline, o.metadata_json->'tickers' AS tickers,
@@ -56,7 +58,7 @@ SELECT workflow, status, count(*) AS runs,
 FROM runtime_runs
 WHERE trigger = 'scheduler' AND started_at BETWEEN now()-interval '1 day' AND now()
   AND workflow IN ('market_alert_assess','market_alert_deliver','market_alert_collect',
-                   'issuer_releases','headline_discovery')
+                   'issuer_releases', 'issuer_collection','headline_discovery')
 GROUP BY workflow,status ORDER BY workflow,status;
 
 -- One partially successful cycle can contain several failed requests.

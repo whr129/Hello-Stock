@@ -302,3 +302,38 @@ async def test_cleanup_compacts_only_polls_before_general_runtime_expiry(monkeyp
         "compact_poll_counters", "delete_started_before"
     ]
     session.commit.assert_awaited_once()
+
+
+async def test_new_feeds_poll_separately_from_the_original_alert_sources(monkeypatch):
+    from news_agent.scheduler.jobs import _collect_issuers
+    from news_agent.v2 import issuer_feeds
+
+    factory = SimpleNamespace(begin=lambda: nullcontext(object()))
+    calls = []
+
+    async def poll(session, *, tickers, limit):
+        ticker, = tickers
+        calls.append(ticker)
+        return {ticker: {"observations_processed": 1}}
+
+    monkeypatch.setattr(issuer_feeds, "collect_issuer_feeds", poll)
+    await _collect_issuers(factory)
+    assert sorted(calls) == "AMD INTC INTU KLAC MCHP MRVL NVDA TER TSLA".split()
+    await _collect_issuers(factory, collection_only=True)
+    assert sorted(calls) == sorted(issuer_feeds.ISSUER_FEEDS)
+
+
+async def test_shutdown_finishes_only_the_current_issuer(monkeypatch):
+    from news_agent.scheduler.jobs import _collect_issuers
+    from news_agent.v2 import issuer_feeds
+
+    stop = asyncio.Event()
+    factory = SimpleNamespace(begin=Mock(side_effect=lambda: nullcontext(object())))
+
+    async def poll(session, *, tickers, limit):
+        stop.set()
+        return {tickers[0]: {"observations_processed": 1}}
+
+    monkeypatch.setattr(issuer_feeds, "collect_issuer_feeds", poll)
+    result = await _collect_issuers(factory, collection_only=True, stop=stop)
+    assert factory.begin.call_count == result["sources"] == 1

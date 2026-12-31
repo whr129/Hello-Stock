@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -11,8 +10,8 @@ from time import perf_counter
 from urllib.request import build_opener
 
 import feedparser
-from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from news_agent.ingestion.errors import error_code, retry_after
 from news_agent.ingestion.polling import poll_paused, record_poll
@@ -21,47 +20,10 @@ from news_agent.storage.models import Source
 from news_agent.v2.capture import _lock, capture_item, source_identity
 from news_agent.v2.feed_catalog import GAL, _fetch, _NoRedirect, matched_headlines
 from news_agent.v2.models import MarketObservation, SourceCursor
-from news_agent.v2.universe import Name, Ticker
+from news_agent.v2.registry import DEFAULT_REGISTRY, Registry, load_registry, save_registry
 
 IDENTITY = "gdelt:discovery"
 CONFIG = {"alert_enabled": False, "research_enabled": False, "pipeline_tier": "v2_discovery"}
-
-
-class Member(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    issuer_id: Name
-    ticker: Ticker
-    name: str = Field(min_length=1, max_length=255)
-    aliases: list[Ticker] = Field(default_factory=list, max_length=32)
-    news_names: list[Name] = Field(default_factory=list, max_length=32)
-
-
-class Scope(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    members: list[Member] = Field(min_length=1, max_length=149)
-
-    def manifest(self) -> dict:
-        members = sorted((m.model_dump() for m in self.members), key=lambda m: m["issuer_id"])
-        digest = hashlib.sha256(json.dumps(members, sort_keys=True).encode()).hexdigest()
-        return {"members": members, "scope_id": digest}
-
-    @model_validator(mode="after")
-    def identities(self):
-        issuers, symbols, names = set(), set(), {}
-        for member in self.members:
-            if member.issuer_id in issuers:
-                raise ValueError("Duplicate issuer")
-            issuers.add(member.issuer_id)
-            for symbol in (member.ticker, *member.aliases):
-                if symbol in symbols:
-                    raise ValueError("Ambiguous ticker or alias")
-                symbols.add(symbol)
-            for name in (member.name, *member.news_names):
-                key = name.strip().casefold()
-                if not key or names.get(key, member.issuer_id) != member.issuer_id:
-                    raise ValueError("Ambiguous company name")
-                names[key] = member.issuer_id
-        return self
 
 
 def valid_source(source: Source) -> bool:
@@ -75,11 +37,29 @@ def valid_source(source: Source) -> bool:
     )
 
 
-async def configure_scope(session, raw: dict) -> dict:
-    manifest = Scope.model_validate(raw).manifest()
-    await _lock(session, IDENTITY)
+async def _load_or_seed(session: AsyncSession, cursor: SourceCursor | None) -> Registry | None:
+    # Never substitute defaults for a missing list behind existing headline receipts.
+    registry = await load_registry(session)
+    if registry is None and cursor is None:
+        registry = Registry.model_validate_json(DEFAULT_REGISTRY.read_bytes())
+        await save_registry(session, registry)
+    return registry
+
+
+async def initialize_registry(factory: async_sessionmaker[AsyncSession]) -> None:
+    """Make identities available before Telegram or issuer capture starts, without polling."""
+    async with factory.begin() as session:
+        # A restart with an existing list need not wait for a network poll holding the lock.
+        if await load_registry(session) is not None:
+            return
+        await _lock(session, IDENTITY)
+        cursor = await session.get(SourceCursor, IDENTITY)
+        await _load_or_seed(session, cursor)
+
+
+async def _headline_source(session: AsyncSession, *, create: bool) -> Source | None:
     source = await session.scalar(select(Source).where(Source.url == GAL))
-    if source is None:
+    if source is None and create:
         source = Source(
             name="GDELT public headline discovery",
             url=GAL,
@@ -91,13 +71,22 @@ async def configure_scope(session, raw: dict) -> dict:
             config=dict(CONFIG),
         )
         session.add(source)
-    elif not valid_source(source):
+        await session.flush()
+    return source if source and valid_source(source) else None
+
+
+async def configure_scope(session, raw: dict) -> dict:
+    registry = Registry.model_validate(raw)
+    manifest = registry.manifest()
+    await _lock(session, IDENTITY)
+    if await _headline_source(session, create=True) is None:
         raise ValueError("Discovery source is disabled or conflicts with collector ownership")
     cursor = await session.get(SourceCursor, IDENTITY)
     if cursor is None:
         cursor = SourceCursor(source_identity=IDENTITY, cursor={})
         session.add(cursor)
-    cursor.cursor = {**cursor.cursor, **manifest}
+    await save_registry(session, registry)
+    cursor.cursor = {**cursor.cursor, "scope_id": manifest["scope_id"]}
     await session.flush()
     return {"configured_members": len(manifest["members"]), "scope_id": manifest["scope_id"]}
 
@@ -129,13 +118,21 @@ async def collect_headlines(factory, *, now: datetime | None = None) -> dict:
     async with factory.begin() as session:
         await _lock(session, IDENTITY)
         cursor = await session.get(SourceCursor, IDENTITY)
-        if cursor is None:
-            return {"configured": 0, "failed": 0}
-        state = dict(cursor.cursor)
-        scope = Scope.model_validate({"members": state.get("members")})
-        source = await session.scalar(select(Source).where(Source.url == GAL))
-        if source is None or not valid_source(source):
+        scope = await _load_or_seed(session, cursor)
+        if scope is None:
+            return {"registry_mismatch": 1, "failed": 1}
+        manifest = scope.manifest()
+        if cursor is not None and cursor.cursor.get("scope_id") != manifest["scope_id"]:
+            return {"registry_mismatch": 1, "failed": 1}
+        source = await _headline_source(session, create=cursor is None)
+        if source is None:
             return {"source_unavailable": 1, "failed": 1}
+        if cursor is None:
+            cursor = SourceCursor(
+                source_identity=IDENTITY, cursor={"scope_id": manifest["scope_id"]}
+            )
+            session.add(cursor)
+        state = dict(cursor.cursor)
         next_poll = timestamp(state.get("next_poll_at"))
         if (next_poll and next_poll > now) or poll_paused(source, now):
             return {"waiting": 1, "configured_members": len(scope.members), "failed": 0}
@@ -172,7 +169,7 @@ async def collect_headlines(factory, *, now: datetime | None = None) -> dict:
             return {"repeated_window": 1, "failed": 0}
         saved = duplicates = matched = 0
         seen = set()
-        for title, url, tickers in matched_headlines(entries, state["members"]):
+        for title, url, tickers in matched_headlines(entries, manifest["members"]):
             if url in seen or "\x00" in title or "\x00" in url:
                 continue
             try:
@@ -255,6 +252,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options = parser.add_mutually_exclusive_group(required=True)
     options.add_argument("--configure", type=Path)
+    options.add_argument(
+        "--configure-defaults",
+        dest="configure",
+        action="store_const",
+        const=DEFAULT_REGISTRY,
+        help="Replace the current list with the bundled 100 companies",
+    )
     options.add_argument("--once", action="store_true")
     args = parser.parse_args()
     try:

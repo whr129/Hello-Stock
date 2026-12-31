@@ -8,8 +8,8 @@ import pytest
 from news_agent.discovery.coverage import Policy
 from news_agent.evaluation.discovery.pool import GAL_TERMS, pool_request
 from news_agent.v2.feed_catalog import GAL
-from news_agent.v2.headlines import Member
 from news_agent.v2.pool import attributed_leads, rank_leads, rank_leads_b2
+from news_agent.v2.registry import Company
 from news_agent.v2.scoring import input_digest
 
 
@@ -65,7 +65,7 @@ def test_attribution_filters_individual_mentions_and_preserves_involved_parties(
         "AAA": ["Acme"],
     }
     members = [
-        Member(issuer_id=t, ticker=t, name=aliases[0], news_names=aliases[1:])
+        Company(issuer_id=t, ticker=t, name=aliases[0], news_names=aliases[1:])
         for t, aliases in names.items()
     ]
     row = dict(lead(1, title), tickers=tickers)

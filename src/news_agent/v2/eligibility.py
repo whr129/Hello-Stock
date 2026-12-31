@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 from news_agent.ingestion.polling import poll_time
 from news_agent.storage.models import Source
 from news_agent.v2.feed_catalog import (
+    ALERT_ISSUERS,
     ISSUER_FEEDS,
     ISSUER_FRESHNESS,
     issuer_release_url,
@@ -199,6 +200,8 @@ def article_review_eligibility(
 
 def alert_article_eligibility(source: Source, article: object, now: datetime) -> Eligibility:
     """Official alert coverage is independent of the evaluation roster."""
+    if source.provider == "issuer_rss" and issuer_source_ticker(source) not in ALERT_ISSUERS:
+        return Eligibility(False, "outside_alert_coverage")
     if (
         getattr(article, "source_verified", False) is not True
         or (getattr(article, "provider_metadata", None) or {}).get("publication_time_recovered")

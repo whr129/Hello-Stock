@@ -19,6 +19,8 @@ from news_agent.settings import get_settings
 from news_agent.storage.models import Article, Source
 from news_agent.v2.discovery import evidence_query
 from news_agent.v2.models import MarketObservation
+from news_agent.v2.pool import headline_mentions
+from news_agent.v2.registry import load_registry
 from news_agent.v2.telegram import _plain_text
 
 
@@ -106,29 +108,35 @@ async def public_evidence(
         ):
             raise ValueError("Invalid public press window")
         base = base.where(MarketObservation.published_at >= since)
-    broad = since is not None and not query
-    if broad:
-        settings = get_settings()
-        aliases = _alias_map_from_settings(settings)
-        keywords = sector_keywords_from_settings(settings)
-    elif observation_id is not None:
-        base = base.where(MarketObservation.id == observation_id)
-    else:
-        query = " ".join(query.split()).strip("$")
-        if not query or len(query) > 128 or not re.fullmatch(r"[\w .+-]+", query):
-            return []
-        aliases = _alias_map_from_settings(get_settings())
-        ticker = aliases.get(query.lower(), query.upper())
-        terms = {query, *(name for name, symbol in aliases.items() if symbol == ticker)}
-        if ticker in aliases.values():
-            terms.add(ticker)
-        base = base.where(
-            MarketObservation.published_at >= now - timedelta(days=7),
-            or_(*(MarketObservation.title.op("~*")(rf"\m{re.escape(term)}\M") for term in terms)),
-        )
     async with factory.begin() as session:
         await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         await session.execute(text("SET LOCAL statement_timeout='10s'"))
+        broad = since is not None and not query
+        settings = get_settings()
+        registry = await load_registry(session) if observation_id is None else None
+        aliases = {} if registry else _alias_map_from_settings(settings)
+        if broad:
+            keywords = sector_keywords_from_settings(settings)
+        elif observation_id is not None:
+            base = base.where(MarketObservation.id == observation_id)
+        else:
+            query = " ".join(query.split()).strip("$")
+            if not query or len(query) > 128 or not re.fullmatch(r"[\w .+-]+", query):
+                return []
+            company = registry.find(query) if registry else None
+            if company:
+                terms = set(company.identifiers)
+            else:
+                ticker = aliases.get(query.lower(), query.upper())
+                terms = {query, *(name for name, symbol in aliases.items() if symbol == ticker)}
+                if ticker in aliases.values():
+                    terms.add(ticker)
+            base = base.where(
+                MarketObservation.published_at >= now - timedelta(days=7),
+                or_(*(
+                    MarketObservation.title.op("~*")(rf"\m{re.escape(term)}\M") for term in terms
+                )),
+            )
         rows = list(
             await session.execute(
                 base.select_from(MarketObservation)
@@ -162,12 +170,15 @@ async def public_evidence(
         matches = set()
         if broad:
             # Diversify explicit headline lookups without asserting issuer exposure.
-            names = {
-                ticker
-                for name, ticker in aliases.items()
-                if re.search(rf"\b{re.escape(name)}\b", title, re.I)
-                or re.search(rf"\b{re.escape(ticker)}\b", title)
-            }
+            if registry:
+                names = {m.ticker for m in registry.members if headline_mentions(m, title)}
+            else:
+                names = {
+                    ticker
+                    for name, ticker in aliases.items()
+                    if re.search(rf"\b{re.escape(name)}\b", title, re.I)
+                    or re.search(rf"\b{re.escape(ticker)}\b", title)
+                }
             matches = names or set(extract_themes(title, keywords))
             if not matches:
                 continue

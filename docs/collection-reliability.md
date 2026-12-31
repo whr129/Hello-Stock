@@ -120,7 +120,7 @@ sample size and uncertainty without a fixed trial duration.
 
 | Priority | Change to test | Decision metric |
 | --- | --- | --- |
-| Correctness | Reconcile the nine issuer feeds against dated press-room archives. Test a bounded catch-up after an outage when the three-item limit is reached. | Missing releases and corrections, wrong issuer matches and duplicate sends. Investigate every miss. |
+| Correctness | Reconcile the 20 issuer feeds against dated press-room archives. Test a bounded catch-up after an outage when the three-item limit is reached. | Missing releases and corrections, wrong issuer matches and duplicate sends. Investigate every miss. |
 | Latency | Record publication, first capture, decision and delivery separately. Test conditional requests and two-minute polling on two issuers. | Compare p50 and p95 at each step. Aim for capture p95 below five minutes without more throttling. |
-| Source breadth | Use discovery gaps to choose five additional investor-relations feeds from the existing 100 companies. | New verified releases per 1,000 requests and companies with primary coverage. Keep discovery leads separate. |
+| Source breadth | Measure the [11 additional feeds](v2-data.md#free-official-feed-checks) before expanding further. | New verified releases per 1,000 requests and companies with primary coverage. Keep discovery leads separate. |
 | Storage | Measure weekly growth by table, cleanup duration and read latency after compaction. | Introduce a separate analytical archive only when retained data creates a measurable cost or latency problem. |

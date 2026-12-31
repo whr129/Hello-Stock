@@ -103,7 +103,8 @@ async def health_report(
         collection = source_collection_health(sources, now)
         discovery = await row("""
             WITH scope AS (
-              SELECT jsonb_array_length(cursor->'members') AS companies,
+              SELECT (SELECT jsonb_array_length(members) FROM company_registry
+                      ORDER BY id DESC LIMIT 1) AS companies,
                 cursor->>'latest_feed_time' AS latest_feed_time, cursor->>'scope_id' AS scope_id
               FROM source_cursors WHERE source_identity='gdelt:discovery'
             )

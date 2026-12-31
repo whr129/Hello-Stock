@@ -338,6 +338,118 @@
     }
   },
   {
+    "name": "Investor's Business Daily - Markets",
+    "provider": "rss",
+    "feed_url": "https://www.investors.com/feed/",
+    "category": "market_news",
+    "trust_score": 0.62,
+    "config": {
+      "max_items": 25,
+      "max_item_age_hours": 72,
+      "fetch_interval_seconds": 1800,
+      "pipeline_tier": "breaking_resources",
+      "discovery_enabled": true,
+      "alert_enabled": false,
+      "research_enabled": false
+    }
+  },
+  {
+    "name": "MarketWatch - Top Stories",
+    "provider": "rss",
+    "feed_url": "https://feeds.content.dowjones.io/public/rss/mw_topstories",
+    "category": "market_news",
+    "trust_score": 0.62,
+    "config": {
+      "max_items": 25,
+      "max_item_age_hours": 72,
+      "fetch_interval_seconds": 1800,
+      "pipeline_tier": "breaking_resources",
+      "discovery_enabled": true,
+      "alert_enabled": false,
+      "research_enabled": false
+    }
+  },
+  {
+    "name": "CBS News - MoneyWatch",
+    "provider": "rss",
+    "feed_url": "https://www.cbsnews.com/latest/rss/moneywatch",
+    "category": "market_news",
+    "trust_score": 0.62,
+    "config": {
+      "max_items": 25,
+      "max_item_age_hours": 72,
+      "fetch_interval_seconds": 1800,
+      "pipeline_tier": "breaking_resources",
+      "discovery_enabled": true,
+      "alert_enabled": false,
+      "research_enabled": false
+    }
+  },
+  {
+    "name": "TheStreet - Markets",
+    "provider": "rss",
+    "feed_url": "https://www.thestreet.com/.rss/feed/a4a58455-5a41-4dfa-899c-86c49b653ed8.xml",
+    "category": "market_news",
+    "trust_score": 0.62,
+    "config": {
+      "max_items": 25,
+      "max_item_age_hours": 72,
+      "fetch_interval_seconds": 1800,
+      "pipeline_tier": "breaking_resources",
+      "discovery_enabled": true,
+      "alert_enabled": false,
+      "research_enabled": false
+    }
+  },
+  {
+    "name": "The Guardian - US Business",
+    "provider": "rss",
+    "feed_url": "https://www.theguardian.com/us/business/rss",
+    "category": "market_news",
+    "trust_score": 0.62,
+    "config": {
+      "max_items": 25,
+      "max_item_age_hours": 72,
+      "fetch_interval_seconds": 1800,
+      "pipeline_tier": "breaking_resources",
+      "discovery_enabled": true,
+      "alert_enabled": false,
+      "research_enabled": false
+    }
+  },
+  {
+    "name": "TechCrunch - Technology",
+    "provider": "rss",
+    "feed_url": "https://techcrunch.com/feed/",
+    "category": "market_news",
+    "trust_score": 0.62,
+    "config": {
+      "max_items": 25,
+      "max_item_age_hours": 72,
+      "fetch_interval_seconds": 1800,
+      "pipeline_tier": "breaking_resources",
+      "discovery_enabled": true,
+      "alert_enabled": false,
+      "research_enabled": false
+    }
+  },
+  {
+    "name": "Semiconductor Engineering - Industry",
+    "provider": "rss",
+    "feed_url": "https://semiengineering.com/feed/",
+    "category": "tech",
+    "trust_score": 0.62,
+    "config": {
+      "max_items": 25,
+      "max_item_age_hours": 72,
+      "fetch_interval_seconds": 1800,
+      "pipeline_tier": "breaking_resources",
+      "discovery_enabled": true,
+      "alert_enabled": false,
+      "research_enabled": false
+    }
+  },
+  {
     "name": "Nasdaq - Markets",
     "provider": "rss",
     "feed_url": "https://www.nasdaq.com/feed/rssoutbound?category=Markets",
