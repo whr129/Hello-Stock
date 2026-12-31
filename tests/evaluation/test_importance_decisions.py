@@ -3,7 +3,13 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from importance_comparison import REPORTS, compare, paired_rows, prompt_comparison
+from importance_comparison import (
+    REPORTS,
+    compare,
+    multiday_comparison,
+    paired_rows,
+    prompt_comparison,
+)
 from importance_probe import route
 
 from news_agent.discovery.coverage import Policy
@@ -11,12 +17,15 @@ from news_agent.evaluation.discovery.importance import (
     OPENAI_DECISION_MODEL,
     assessment,
     probability,
+    reading_shortlist,
     reported_result,
     reservation,
     usage_cost,
 )
 from news_agent.evaluation.discovery.pool import GAL_TERMS
 from news_agent.v2.feed_catalog import GAL
+from news_agent.v2.pool import attributed_leads, rank_leads
+from news_agent.v2.registry import Company
 from news_agent.v2.scoring import input_digest
 
 
@@ -132,6 +141,38 @@ def test_reported_results_keep_concrete_changes_and_exclude_speculation():
     assert route(dict(row, tickers=[]), expanded=True, direct_results=True) == "keep"
 
 
+def test_batch_review_rescues_company_led_claims_without_admitting_them_as_facts():
+    company = Company(issuer_id="orion", ticker="OCOR", name="Orion")
+    titles = [
+        "Orion obtendrá acceso exclusivo al puerto regional",
+        "Orion收紧了海外研究团队的使用权限",
+        "Orion AI Code Stolen By Hacker | Magic 93.7",
+        "Orion AI Code Stolen By Hacker | NewsRadio 600 WMT",
+        "Orion reports new quarterly results",
+        "Orion launches science fiction drama today",
+        "Orion will announce a new policy?",
+        "Orion obtendrá acceso exclusivo al puerto...",
+        "Orion ofrece trucos para conseguir un descuento",
+        "Orion Q1 2019 revenue jumped 60%",
+        "An essay about a former manager of Orion",
+    ]
+    rows = [
+        dict(
+            id=str(i),
+            title=title,
+            tickers=["OCOR"],
+            observed_at=datetime(2026, 12, 31, tzinfo=UTC),
+            url=f"https://example.org/{i}",
+        )
+        for i, title in enumerate(titles)
+    ]
+    leads = attributed_leads(rows, [company])
+    expected = {"0": "extra", "1": "extra", "3": "extra", "4": "high"}
+    assert reading_shortlist(leads) == reading_shortlist(leads[::-1]) == expected
+    assert not rank_leads(leads[:2])
+    assert not any("topics" in r or "company_led" in r for r in rows)
+
+
 def test_fresh_decisions_receipts_separate_audit_calls_from_routed_picks():
     with (REPORTS / "headline-importance-fresh-20261231.csv").open() as stream:
         rows = list(csv.DictReader(stream))
@@ -159,3 +200,19 @@ def test_fresh_decisions_receipts_separate_audit_calls_from_routed_picks():
             sum(not r[f"{version}_p"] for r in rows),
             sum(int(r[f"{version}_inputs"]) for r in rows),
         ) == expected
+
+
+def test_multiday_replay_counts_distinct_stories_and_charges_each_live_request_once():
+    results = multiday_comparison()
+    assert (results["audit_calls"], results["audit_inputs"]) == (1042, 370097)
+    for group, before, after, total in (
+        ("all", 71, 158, 275),
+        ("holdout", 25, 58, 105),
+        ("non_english", 9, 73, 172),
+    ):
+        trial = results[group]
+        assert trial["before"]["stories"] == trial["after"]["stories"] == total
+        assert (trial["before"]["covered"], trial["after"]["covered"]) == (before, after)
+    assert results["all"]["before"]["inputs"] == 28095
+    assert results["all"]["after"]["inputs"] == 148595
+    assert results["all"]["after"]["refused"] == 8

@@ -4,14 +4,14 @@ import argparse
 import csv
 import hashlib
 import json
-import re
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from news_agent.bot.public_evidence import display_evidence
-from news_agent.evaluation.discovery.importance import reported_result
+from news_agent.evaluation.discovery.importance import reading_shortlist, reported_result
+from news_agent.ingestion.business_cues import _EXTRA, MEDIA
 from news_agent.ingestion.cleaning import clean_article_text
 from news_agent.ingestion.dedupe import normalize_title
 from news_agent.v2.models import MarketObservation
@@ -30,18 +30,6 @@ POLICIES = {
     "tiered": ({"high"}, {"review", "extra"}),
     "review_all": (set(), {"high", "review", "extra"}),
 }
-EXTRA = re.compile(
-    r"\b(?:bankrupt\w*|chapter 11|defaulted|insolvency|delist\w*|ransomware|"
-    r"resigns?|steps down|appoints?|ousted|clinical trial|fda|fraud|doj|ftc|"
-    r"probes?|investigat\w+|sues?|sued|bans?|waivers?|tariffs?|licen[sc]es?|"
-    r"fined|settles?|strikes? deal|spin[- ]?off|job cuts?|laying off|"
-    r"cancels?|suspends?|recall\w*|halts?|guidance|margin warning|"
-    r"capex|write[- ]?down|downgrad\w* debt|profit warnings?|raises? prices?)\b",
-    re.I,
-)
-
-
-MEDIA = re.compile(r"\bcancels?\b.{0,60}\b(?:shows?|seasons?|episodes?|series)\b", re.I)
 
 
 def route(row: dict, *, expanded: bool = False, direct_results: bool = False) -> str:
@@ -57,7 +45,7 @@ def route(row: dict, *, expanded: bool = False, direct_results: bool = False) ->
         return "review"
     if baseline and expanded:
         return "extra"
-    if EXTRA.search(title) and not _NOISE.search(title) and "?" not in title:
+    if _EXTRA.search(title) and not _NOISE.search(title) and "?" not in title:
         return "extra"
     return "keep"
 
@@ -151,14 +139,13 @@ def freeze(path: Path, start: date, end: date, folder: Path) -> None:
         leads, funnel = daily_titles(raw, registry)
         surviving, _ = day_leads(raw, registry)
         remaining = {row["id"] for row in surviving}
+        batch = reading_shortlist(surviving)
         strata = defaultdict(list)
         for row in leads:
             digest = hashlib.sha256(("importance-v1/" + row["id"]).encode()).hexdigest()
             strata[route(row)].append((digest, row))
-            band = route(row, expanded=True) if row["id"] in remaining else "copy"
-            if band == "extra" and MEDIA.search(row["title"]):
-                band = "media"
-            updated[row["id"]] = band
+            key = row["id"]
+            updated[key] = batch.get(key, "keep" if key in remaining else "copy")
         print(day, funnel, {k: len(v) for k, v in strata.items()})
         print(day, "after", dict(Counter(updated[r["id"]] for r in leads)))
         for band, cases in strata.items():
@@ -185,7 +172,7 @@ def freeze(path: Path, start: date, end: date, folder: Path) -> None:
         print("id,after,reported_result", file=routes)
         for i, (*_, row) in enumerate(sample, 1):
             band = updated[row["id"]]
-            direct = band == "review" and route(row, expanded=True, direct_results=True) == "high"
+            direct = band == "high" and reported_result(row["title"])
             print(i, band, int(direct), sep=",", file=routes)
     with (folder / "blind.tsv").open("x") as blind, (folder / "design.csv").open("x") as design:
         writer = csv.writer(design, lineterminator="\n")

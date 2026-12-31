@@ -54,7 +54,9 @@ _PUBLISHER_NAMES = frozenset(
     }
 )
 # Require a station frequency and a full label made up of station names or call signs.
-_FREQUENCY = re.compile(r"(?<!\d)(?:8[89]|9\d|10[0-8])(?:[.-]\d)?(?!\d)|\b(?:[5-9]\d0|1[0-6]\d0)\b")
+_FREQUENCY = re.compile(
+    r"(?<!\d)(?:8[89]|9\d|10[0-8])(?:[.-]\d)?(?!\d)|\b(?:AM)?(?:[5-9]\d0|1[0-6]\d0)\b"
+)
 _STATION_WORD = re.compile(
     r"[KW][A-Z]{2,3}|[A-Z]{1,2}|"
     r"(?i:radio|newsradio|newstalk|powertalk|station|am|fm|news|talk|real|the|and|"
@@ -63,37 +65,44 @@ _STATION_WORD = re.compile(
 )
 
 
-def _station_label(label: str, url: str | None) -> bool:
-    if not re.fullmatch(r"[A-Za-z0-9.'’&/ -]{2,64}", label):
+def _publisher_credit(label: str, url: str | None) -> bool:
+    if normalize_title(label) in _PUBLISHER_NAMES:
+        return True
+    if not re.fullmatch(r"[A-Za-z0-9.'’&/ |\-]{2,64}", label):
         return False
     if url:
         try:
             host = urlsplit(url).hostname
         except ValueError:
             return False
+        if host and "." in label and label.lower() == host.removeprefix("www."):
+            return True
         # Some stations use only their brand. Require an exact match to the network subdomain.
         slug = re.sub(r"[^a-z0-9]", "", label.lower())
-        if len(slug) >= 4 and host == f"{slug}.iheart.com":
+        if "|" not in label and len(slug) >= 4 and host == f"{slug}.iheart.com":
             return True
     if not _FREQUENCY.search(label):
         return False
-    words = re.split(r"[ &/-]+", _FREQUENCY.sub(" ", label).strip(" &/-"))
+    words = re.split(r"[ &/|-]+", _FREQUENCY.sub(" ", label).strip(" &/|-"))
     return len(words) <= 7 and all(_STATION_WORD.fullmatch(word) for word in words)
 
 
 def syndication_key(title: str, url: str | None = None) -> str | None:
     """Group repeated reading leads while retaining the full, unchanged headline claim."""
-    if REVISION.search(title.lower()) or any(mark in title for mark in ("?", "...", "…")):
+    if REVISION.search(title.lower()) or any(mark in title for mark in ("?", "？", "...", "…")):
         return None
     headline, separator, suffix = title.partition(" | ")
-    # shortcut: unfamiliar publisher labels stay separate until reviewed.
-    if (
-        separator
-        and normalize_title(suffix) not in _PUBLISHER_NAMES
-        and not _station_label(suffix, url)
-    ):
-        return None
-    if "|" in headline or len(headline) < 50 or len(headline.split()) < 8:
+    if separator:
+        if not _publisher_credit(suffix, url):
+            return None
+    else:
+        # A dash is also ordinary prose. Keep unknown suffixes in the claim.
+        parts = re.split(r" [-–—] ", title)
+        if len(parts) == 2 and _publisher_credit(parts[1], url):
+            headline, separator = parts
+    # Short claims need a recognized credit. Repeated bare titles can be independent reports.
+    min_chars, min_words = (26, 5) if separator else (50, 8)
+    if "|" in headline or len(headline) < min_chars or len(headline.split()) < min_words:
         return None
     return normalize_title(headline)
 

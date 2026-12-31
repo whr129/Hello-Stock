@@ -3,9 +3,28 @@
 import re
 import unicodedata
 
+# A repeated service interruption can share one reading slot. A new status cannot.
+OUTAGE = re.compile(
+    r"\b(?:outages?|down (?:for|worldwide|across)|hors service|non funzionano|"
+    r"erisim sorunu|au picat|dau erori|gangguan massal|gestort|ausfalle|storing|"
+    r"vypadek|sufren caidas|не працюють)\b",
+    re.I,
+)
+_STATUS_CHANGE = re.compile(
+    r"\d|[?？…]|\b(?:no|not|den\w*|false|again|second|partial\w*|resolv\w*|recover\w*|"
+    r"restor\w*|back|resume\w*|ends?|fixed|caused|blame\w*|confirms?|breach|attack|"
+    r"statements?|acknowledg\w*|responds?|apologi\w*|investigat\w*|denies|says|"
+    r"wieder|behoben|resolu\w*|retour|riprovat\w*|ripristin\w*|restablec\w*|"
+    r"vuelven|normal\w*|berakhir|kembali|duzeld\w*|віднов\w*)\b"
+)
+
 # Match concepts independently of company names. Case/diacritic folding handles feed variants.
 _WORDS = {
     "operations": (
+        r"hack(?:ed|ers?|ing)?|data leak|(?:lose|loses|lost|deny|denies|cut off) access to|"
+        r"stolen (?:source )?code|smuggl\w+|employees? (?:exit|leave|depart|resign)|"
+        r"cyberattaque\w*|piratage|hackeo|ataque hacker|"
+        r"кибератак\w*|взлом\w*|отключил\w*|κυβερνοεπιθεση|"
         r"cyberattacks?|ransomware|data theft|(?:source )?code (?:stolen|theft)|"
         r"source code.{0,35}(?:stolen|theft)|unauthorized (?:access|use)|"
         r"penggodam|curi kod|siber guvenlik|sau may tinh|"
@@ -29,6 +48,12 @@ _WORDS = {
         r"ceo.{0,25}(?:istifa|demisie|rezygnuje|rezignuje|vertrekt|tu chuc|mundur)"
     ),
     "regulation": (
+        r"senate|congress(?:ional)?|testif(?:y|ies|ied)|oversight|"
+        r"congresso|congres|senado|kontroll\w*|controle\w* (?:de |a la )?export\w*|"
+        r"(?:judge|court) (?:rejects|blocks|orders|rules)|grants? (?:\w+ ){0,3}licen[sc]es?|"
+        r"gericht\w*|klage|amende\w*|tribunal\w*|sanction\w*|mahkeme\w*|"
+        r"(?:obtient|recibe|obtem) (?:une? |una |uma )?licen[cs]\w*|"
+        r"investigacao|condenad[oa]\w*|multad[oa]\w*|расследовани\w*|"
         r"injunction\w*|export restrictions?|patent (?:ruling|loss)|faces scrutiny|"
         r"export(?:verbot|beschrankung|fessel|gesetz)\w*|kartell(?:verfahren|ermittlung)\w*|"
         r"cere aprobarea|подозревают в навязывании|kullanimini kisitla\w*|"
@@ -52,6 +77,8 @@ _WORDS = {
         r"pha san|vo no|kepailitan|gagal bayar"
     ),
     "financial results": (
+        r"(?:quarterly|annual|record) (?:sales|profit)|chiffre d'affaires|"
+        r"umsatz\w*|beneficio neto|lucro liquido|resultats? trimestriels?|выручк\w*|"
         r"profit warnings?|margin warning|abschreibung\w*|gewinnwarnung\w*|"
         r"umsatzprognose|gewinnprognose|prevision de (?:ingresos|beneficios)|"
         r"avertissement sur resultats|previsioni (?:di ricavi|sugli utili)|"
@@ -62,7 +89,9 @@ _WORDS = {
         r"(?:reduce|baja|sube|aumenta).{0,20}precios|"
         r"(?:aumenta|riduce).{0,20}prezzi|fiyat\w*.{0,20}(?:artir|dusur)\w*"
     ),
+    "acquisition": r"rachat de|acquisition de|uebernahme\w*|ubernahme\w*|seeks to buy|sold to",
     "commercial agreement": (
+        r"(?:signe|remporte) (?:un |le )?contrat|acordo com|соглашени\w*|"
         r"(?:ends?|suspends?|breaks off) talks with|grossauftrag\w*|liefervertrag\w*|"
         r"(?:firma|gana|adjudica).{0,25}contrato|"
         r"(?:firma|ottiene).{0,25}contratto|tedarik anlasma\w*|"
@@ -72,6 +101,9 @@ _WORDS = {
         r"ky (?:ket )?hop dong|menandatangani kontrak"
     ),
     "launch": (
+        r"plans? to (?:extend|expand|build|introduce)|"
+        r"lance (?:un|une|son|sa)|presenta (?:su|el|un)|"
+        r"kuendigt.{1,40} an|kundigt.{1,40} an|запуска\w*|разрабатыва\w*|"
         r"(?:pivotal|phase [123]|clinical) trial (?:results?|success|failure)|"
         r"(?:erfolg|ergebnisse).{0,25}klinisch\w* studie|"
         r"resultados del ensayo clinico|risultati dello studio clinico|"
@@ -90,7 +122,18 @@ _WORDS = {
     ),
 }
 _CUES = [(topic, re.compile(rf"\b(?:{words})\b")) for topic, words in _WORDS.items()]
-_CHINESE = (
+# Match unspaced phrases before diacritic folding, which decomposes Hangul syllables.
+_UNSPACED = (
+    (
+        "operations",
+        re.compile(r"裁员|裁員|无法使用|無法使用|サイバー攻撃|情報流出|해킹|서비스 중단"),
+    ),
+    ("regulation", re.compile(r"提起诉讼|提起訴訟|罚款|罰款|行政処分|提訴|과징금|反垄断|反壟斷")),
+    ("acquisition", re.compile(r"宣布收购|宣布收購|買収|인수합병")),
+    ("financial results", re.compile(r"公布[季度年]?财报|公布[季度年]?財報|増益|減益|영업이익")),
+    ("capacity", re.compile(r"工場建設|新工厂|新工廠|공장 건설")),
+    ("production", re.compile(r"生産停止|생산 중단|量产|量產")),
+    ("launch", re.compile(r"发布新品|發布新品|を発表|新製品|신제품 출시")),
     (
         "operations",
         re.compile(r"网络攻击|網絡攻擊|数据泄露|資料外洩|源代码.{0,12}被盗|原始碼.{0,12}遭竊"),
@@ -108,15 +151,60 @@ _GUIDE = re.compile(
 )
 
 
-def additional_topic(title: str) -> str | None:
-    """Return a review hint without establishing attribution, truth or urgency."""
-    folded = "".join(
+def _fold(title: str) -> str:
+    return "".join(
         c for c in unicodedata.normalize("NFKD", title.casefold()) if not unicodedata.combining(c)
     ).translate(str.maketrans({"ı": "i", "ł": "l", "đ": "d"}))
+
+
+def additional_topic(title: str) -> str | None:
+    """Return a review hint without establishing attribution, truth or urgency."""
+    folded = _fold(title)
     if _GUIDE.search(folded):
         return None
-    # shortcut: bounded concept vocabulary misses other languages; expand using fresh miss audits.
-    return next(
-        (topic for topic, pattern in (*_CUES, *_CHINESE) if pattern.search(folded)),
-        None,
+    if OUTAGE.search(folded):
+        return "operations"
+    for topic, pattern in _UNSPACED:
+        if pattern.search(title):
+            return topic
+    return next((topic for topic, pattern in _CUES if pattern.search(folded)), None)
+
+
+def outage_notice(title: str) -> bool:
+    text = _fold(title)
+    return bool(OUTAGE.search(text) and not _STATUS_CHANGE.search(text))
+
+
+_EXTRA = re.compile(
+    r"\b(?:bankrupt\w*|chapter 11|defaulted|insolvency|delist\w*|ransomware|"
+    r"resigns?|steps down|appoints?|ousted|clinical trial|fda|fraud|doj|ftc|"
+    r"probes?|investigat\w+|sues?|sued|bans?|waivers?|tariffs?|licen[sc]es?|"
+    r"fined|settles?|strikes? deal|spin[- ]?off|job cuts?|laying off|"
+    r"cancels?|suspends?|recall\w*|halts?|guidance|margin warning|"
+    r"capex|write[- ]?down|downgrad\w* debt|profit warnings?|raises? prices?)\b",
+    re.I,
+)
+MEDIA = re.compile(
+    r"\b(?:cancels?|launches|premieres)\b.{0,60}\b(?:shows?|seasons?|episodes?|series|drama|film)\b",
+    re.I,
+)
+_READ_NOISE = re.compile(
+    r"\b(?:horoscope|doodle|memes?|messages|stock forecast|best stocks?|stock to buy|"
+    r"predictions?|for sale|unlocked|trailer|episodes?|seasons?|movies?|tv series|streaming now|"
+    r"tipps|trucos|consejos|angebote|descuento|ofertas?|promocao|cours de bourse)\b",
+    re.I,
+)
+
+
+def review_candidate(title: str, *, prominent: bool) -> bool:
+    """Backstop for ambiguous developments. No topic or automatic selection is implied."""
+    folded = _fold(title)
+    if _GUIDE.search(folded) or _READ_NOISE.search(folded):
+        return False
+    if _EXTRA.search(title):
+        return True
+    # Count the claim without the station credit. Han and kana need no word spaces.
+    text = title.partition(" | ")[0]
+    return prominent and (
+        len(text.split()) >= 5 or len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff]", text)) >= 8
     )

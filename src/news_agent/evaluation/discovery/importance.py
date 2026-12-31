@@ -11,7 +11,9 @@ from news_agent.discovery.budget import Attempt
 from news_agent.discovery.coverage import Policy
 from news_agent.discovery.proposal_contracts import Request, _billable
 from news_agent.evaluation.discovery.pool import GAL_TERMS
+from news_agent.ingestion.business_cues import MEDIA
 from news_agent.v2.feed_catalog import GAL
+from news_agent.v2.pool import _ACTION, _OPINION, _origin, _screen
 from news_agent.v2.scoring import input_digest
 
 QUESTION = (
@@ -49,6 +51,24 @@ _RESULT = re.compile(
 def reported_result(title: str) -> bool:
     """Prioritize an already shortlisted result for reading. It still needs verification."""
     return bool(_RESULT.search(title) and not _FORECAST.search(title))
+
+
+def reading_shortlist(rows: list[dict]) -> dict[str, str]:
+    """Screen an attributed batch once. Only explicit business cues can bypass review."""
+    result = {}
+    for row in _screen(rows, prefer_source=True, for_review=True):
+        title = row["title"]
+        if MEDIA.search(title) and (not row["topics"] or row["topics"] == ["launch"]):
+            continue
+        if row["supplemental"]:
+            result[row["id"]] = "extra"
+            continue
+        specific = _ACTION.search(title) or (row["quantified"] and _origin(row)[0])
+        direct = reported_result(title) or (
+            specific and not row["tentative"] and not _OPINION.search(title)
+        )
+        result[row["id"]] = "high" if direct else "review"
+    return result
 
 
 def assessment(

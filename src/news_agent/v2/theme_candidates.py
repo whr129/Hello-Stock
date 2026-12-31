@@ -195,7 +195,10 @@ def story_matches(
                     key
                     for key in syndicated[syndicated_content]
                     if _compatible(row, anchors[key][0])
-                    and (" | " in row.title or " | " in anchors[key][0].title)
+                    and (
+                        normalize_title(row.title) != syndication
+                        or normalize_title(anchors[key][0].title) != syndication
+                    )
                 ),
                 None,
             )

@@ -134,6 +134,60 @@ def prompt_comparison() -> dict:
     return results
 
 
+def multiday_comparison() -> dict:
+    """Compare the same live receipts under different queues, counting stories once per day."""
+    with (REPORTS / "headline-importance-multiday-20261231.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    receipts, days = {}, {}
+    for row in rows:
+        score = row["p"]
+        if score and not 0 <= float(score) <= 1:
+            raise ValueError("Invalid score")
+        receipt = score, int(row["inputs"])
+        if (
+            row["result"] != ("ok" if score else "refusal")
+            or receipt[1] <= 0
+            or receipts.setdefault(row["request"], receipt) != receipt
+            or days.setdefault(row["story"], row["day"]) != row["day"]
+        ):
+            raise ValueError("Inconsistent receipt or story")
+
+    def metrics(batch, phase):
+        useful = {r["id"] for r in batch if r["a"] == r["b"] == "M" and int(r["agreed"])}
+        direct, review = POLICIES["tiered"]
+        calls = {r["request"] for r in batch if r[phase] in review}
+        picked = [
+            r
+            for r in batch
+            if r[phase] in direct or (r[phase] in review and r["p"] and float(r["p"]) >= 0.5)
+        ]
+        hits = [r for r in picked if r["id"] in useful and int(r[phase + "_correct"])]
+        return dict(
+            useful=len(useful),
+            stories=len({r["story"] for r in batch if r["id"] in useful}),
+            opens=len(picked),
+            hits=len(hits),
+            covered=len({r["story"] for r in hits}),
+            calls=len(calls),
+            refused=sum(not receipts[k][0] for k in calls),
+            inputs=sum(receipts[k][1] for k in calls),
+        )
+
+    batches = {
+        "all": rows,
+        "holdout": [r for r in rows if r["id"].startswith("H")],
+        "non_english": [r for r in rows if r["lang"] not in {"en", "un"}],
+    }
+    return {
+        "audit_calls": len(receipts),
+        "audit_inputs": sum(n for _, n in receipts.values()),
+        **{
+            name: {v: metrics(batch, v) for v in ("before", "after")}
+            for name, batch in batches.items()
+        },
+    }
+
+
 if __name__ == "__main__":
     rows = paired_rows()
     print(json.dumps(compare(rows), indent=2))
@@ -141,3 +195,4 @@ if __name__ == "__main__":
     for expanded in (False, True):
         print("Stress controls", json.dumps(alert_stress(expanded=expanded)))
     print("Prompt comparison", json.dumps(prompt_comparison(), indent=2))
+    print("Multi-day comparison", json.dumps(multiday_comparison(), indent=2))

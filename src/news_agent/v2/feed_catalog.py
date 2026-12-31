@@ -226,8 +226,9 @@ def tesla_non_release(entry: dict) -> bool:
 
 
 def company_term(pattern: str) -> str:
-    # A Latin company name can touch Han text on either side without spaces.
-    return rf"(?<![^\W\u3400-\u9fff])(?:{pattern})(?![^\W\u3400-\u9fff])"
+    # Latin names can adjoin Han, kana or Hangul particles without a space.
+    boundary = r"[^\W\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]"
+    return rf"(?<!{boundary})(?:{pattern})(?!{boundary})"
 
 
 def matched_headlines(

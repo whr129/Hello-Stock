@@ -68,8 +68,21 @@ The two collections never supply matches for each other. Exact copies need a
 body. A title alone can group a narrow set of guidance, dividend or buyback
 leads when the registered company and ordered, quantified claim agree after
 normalization. A different amount, sign, period or correction stays separate.
+Syndicated headlines can also share a display group when the claim and excerpt
+match after removing a recognized station, publisher or matching domain credit.
+Unknown suffixes stay in the claim or prevent grouping.
 The stored `story_root_id` and `story_match` describe display groups only.
 An exact Telegram reference still resolves its own authorized receipt.
+
+The [lead screen](../src/news_agent/v2/pool.py) removes incidental companies before
+ranking. It recognizes business changes across languages. Repeated outage notices
+with the same issuer and set of at least two registered services share a reading
+slot for six hours. This rule never writes a story root. Revisions, figures and
+recognized status changes keep separate slots.
+
+Only the [article-priority evaluation](../reports/eval/headline-importance-multiday-20261231.md)
+also tests ambiguous company-led, multi-company or quantified claims with Decisions.
+A weak match alone cannot enter B/B2, trigger a fetch or send a notification.
 
 The hourly [candidate worker](../src/news_agent/v2/theme_candidates.py) reuses these groups.
 
@@ -81,7 +94,8 @@ The hourly [candidate worker](../src/news_agent/v2/theme_candidates.py) reuses t
    selects up to ten prior originals to check. Only explicit financial aliases are normalized.
 3. Require a matching full-body and editorial title variant or a supported same-issuer,
    same-publisher rewrite, compatible context and publication times within 36 hours.
-   A truncated prefix, headline or vector alone cannot merge stories. Keep every source row.
+   Use the narrow headline exceptions above for display. A truncated prefix or vector
+   similarity alone cannot merge stories. Keep every source row.
 4. Find repeated two-word phrases or a configured sector with a shared business action.
    Require three distinct hosts, headlines and content witnesses. Skip known labels and
    write up to 20 new private candidates with evidence IDs. This limit applies to review

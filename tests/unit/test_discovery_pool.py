@@ -74,6 +74,20 @@ def test_multilingual_leads_through_collection_attribution_and_both_rankers():
         ("New order from Nvidia boosts Acme production", ["NVDA", "AAA"], ["NVDA", "AAA"]),
         ("Acme launches data center with Google Cloud", ["AAA", "GOOGL"], ["AAA", "GOOGL"]),
         ("Acme launches on Facebook as Facebook reports an outage", ["META"], ["META"]),
+        ("Acme sees attacks around the same time as Google breach", ["AAA", "GOOGL"], ["AAA"]),
+        ("After Google's AI breach, Acme reports blocked attacks", ["GOOGL", "AAA"], ["AAA"]),
+        ("After Google breach, Google reports customer impact", ["GOOGL"], ["GOOGL"]),
+        ("After Google's breach, regulator imposes a $10 million fine", ["GOOGL"], ["GOOGL"]),
+        ("Following Google's outage, customers sue the company", ["GOOGL"], ["GOOGL"]),
+        ("Google faces probe after breach", ["GOOGL"], ["GOOGL"]),
+        ("Researchers report data theft at Google", ["GOOGL"], ["GOOGL"]),
+        ("Acme shares news on Instagram", ["AAA", "META"], ["AAA"]),
+        ("Acme alcança milhões de seguidores no Instagram", ["AAA", "META"], ["AAA"]),
+        ("Sur Instagram, Acme présente sa nouvelle campagne", ["AAA", "META"], ["AAA"]),
+        ("Facebook, Acme sign strategic licensing agreement", ["META", "AAA"], ["META", "AAA"]),
+        ("Usuarios denuncian una caída en Instagram", ["META"], ["META"]),
+        ("Ad regulator imposes restrictions on Facebook", ["META"], ["META"]),
+        ("Acme y su rival Google firman un contrato", ["AAA", "GOOGL"], ["AAA", "GOOGL"]),
         ("$NVDA issues earnings guidance", ["NVDA"], ["NVDA"]),
         ("Unrelated firm announces earnings", ["NVDA"], []),
     ],
@@ -111,6 +125,71 @@ def test_leads_prioritize_specific_changes_and_diversity_without_promoting_evide
     assert rank_leads(rows[::-1], limit=2) == ordered[:2]
     assert ordered[-1]["tentative"] and ordered[-1]["quantified"]
     assert not any(r["eligible"] for r in rows + ordered)
+
+
+def test_company_boundaries_and_business_events_with_no_english_trigger():
+    company = Company(issuer_id="orion", ticker="OCOR", name="Orion")
+    titles = [
+        "Orionが新たな工場建設を発表",
+        "Orion은 반도체 생산 중단을 발표했다",
+        "Gericht weist Klage von Orion ab",
+        "Orion obtient une licence de télécommunications",
+        "Orion employees lose access to a critical service",
+        "SubOrionが新たな工場建設を発表",
+        "OrionPlus obtient une licence de télécommunications",
+        "Orion公布财报？",
+    ]
+    entries = [dict(title=t, link=f"https://example.org/{i}") for i, t in enumerate(titles)]
+    hits = list(matched_headlines(entries, [company.model_dump()]))
+    assert [t for t, _, _ in hits] == titles[:5] + titles[-1:]
+    rows = [lead(i, t, symbol) for i, (t, _, (symbol,)) in enumerate(hits)]
+    selected = rank_leads(attributed_leads(rows, [company]))
+    assert {r["title"] for r in selected} == set(titles[:5])
+
+
+def test_launch_nouns_and_parent_announcements_keep_the_actual_issuer():
+    parent = Company(issuer_id="p", ticker="OCOR", name="Orion Holdings", news_names=["Nova"])
+    titles = [
+        "Orion launches new Nova permissions",
+        "Fuel leak halts launch countdown for Nova",
+        "Competitor launches a new app for Nova",
+        "Police recover stolen Nova chips in truck",
+        "Nova reports a theft at its chip factory",
+        "Partner, Orion launch new Nova permissions",
+    ]
+    rows = [lead(i, title, "OCOR") for i, title in enumerate(titles)]
+    assert [r["id"] for r in attributed_leads(rows, [parent])] == ["0", "1", "4", "5"]
+
+
+def test_multilingual_outage_burst_shares_one_reading_slot_and_preserves_updates():
+    from news_agent.evaluation.discovery.importance import reading_shortlist
+
+    company = Company(
+        issuer_id="p", ticker="OCOR", name="Orion Holdings", news_names=["Nova", "Vela", "Oriel"]
+    )
+    rows = [
+        lead(i, title, "OCOR")
+        for i, title in enumerate(
+            [
+                "Nova, Vela suffer worldwide outage",
+                "Vela et Nova hors service",
+                "Vela and Nova recover after outage",
+                "Update: Nova and Vela outage affects 300 customers",
+                "Nova and Oriel experience an outage",
+                "Nova and Vela outage confirmed",
+                "Correction: Nova and Vela outage",
+                "Vela and Nova suffer an outage",
+                "Orion issues a statement after Nova and Vela outage",
+            ]
+        )
+    ]
+    rows[5]["revision"] = 2
+    rows[7]["observed_at"] += timedelta(hours=7)
+    leads = attributed_leads(rows, [company])
+    assert len(leads) == len(rows)
+    expected = {str(i) for i in range(1, len(rows))}
+    assert set(reading_shortlist(leads)) == expected
+    assert {row["id"] for row in rank_leads(leads)} == expected
 
 
 def test_ambiguous_cancellation_and_reminiscence_do_not_count_as_business_corrections():
