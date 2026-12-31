@@ -70,12 +70,24 @@ create revisions. No article fetch, embedding, event, model call or alert follow
 
 **Owner reads.** [The pool reader](../src/news_agent/bot/pool_evidence.py) checks
 the enabled collector, current scope and latest revision on every request.
-It samples the newest 40 matches per UTC hour after applying the requested
-window and ticker. [Company attribution](../src/news_agent/v2/pool.py) then
+It takes the latest link per saved story per UTC hour before applying the
+40-story hourly limit. Exact observation lookups bypass that sample.
+[Company attribution](../src/news_agent/v2/pool.py) then
 checks each stored ticker hint against the displayed headline. It drops
 incidental platform, product and supplier mentions, keeps separately involved
 companies and rechecks the requested ticker. This can only narrow the set
 of hints. Stored observations and the collection scope stay intact.
+
+Collection and attribution recognize registered names next to Han characters.
+[Additional business cues](../src/news_agent/ingestion/business_cues.py)
+cover selected international reports of incidents, regulation, financing,
+contracts and other business changes. A cue can surface an unverified lead.
+It confers no rights, issuer vote or alert priority.
+
+For syndication, require the same complete headline after stripping a known
+publisher credit, compatible company and revision context, matching body
+when present and a direct match within 36 hours. Keep unknown publisher labels
+separate. All original observation IDs remain available for permitted follow-ups.
 
 Local screening keeps business cues, suppresses obvious consumer and investment commentary, and
 orders leads with B's event comparator. A figure or correction earns priority
@@ -100,14 +112,13 @@ the model receives only bounded derived signals. Keep publisher links,
 article bodies, database keys and saved conversations out of the packet.
 This evaluation has no scheduled or Telegram model path.
 
-**Article-opening priority · offline decision, December 31.**
-The [headline importance benchmark](../reports/eval/headline-importance-20261231.md)
-supports testing a wider local screen followed by one model review per ambiguous
-story. The simulation yielded 184 useful picks from 214 proposed opens versus
-148 from 257 under the existing business screen. Reviewing only the current
-screen lost ten useful picks. Keep low-priority leads searchable and audit
-multilingual misses. Verify real model cost and evidence yield before automatic
-fetching. This decision leaves collection, alerts and billing unchanged.
+**Article-opening priority · evaluation only.**
+The [live Decisions replay](../reports/eval/headline-importance-live-20261231.md)
+on the [original sample](../reports/eval/headline-importance-20261231.md)
+found 173 useful leads after expanding the rules, up from 160 with the same
+model. Keep clear business actions on the direct path and review ambiguous
+stories selectively. Keep skipped leads searchable. Review distinct incidents
+on fresh dates before activating paid reviews or automatic fetching.
 
 **Target.** Screen both coverage groups locally. Include NYSE aliases and
 product or industry terms so a lead can lack a ticker. Keep bare headlines

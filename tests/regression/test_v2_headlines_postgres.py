@@ -390,6 +390,17 @@ async def test_pool_sampling_preserves_each_utc_hour_and_current_scope_hash(sess
         assert (await reader.pool_evidence(sessions, now, observation_id=ids[40]))[0]["id"] == str(
             ids[40]
         )
+        # Forty mirrors inside one hour must leave a slot for the distinct 41st story.
+        async with sessions.begin() as session:
+            mirrors = await session.scalars(
+                select(MarketObservation).where(MarketObservation.id.in_(ids[1:40]))
+            )
+            for mirror in mirrors:
+                mirror.metadata_json = {**mirror.metadata_json, "story_root_id": ids[0]}
+        await reader.pool_evidence(sessions, now, since=now - timedelta(minutes=5))
+        assert [r["id"] for r in cohorts[-1]] == [str(ids[0]), str(ids[40])]
+        (receipt,) = await reader.pool_evidence(sessions, now, observation_id=ids[1])
+        assert receipt["id"] == str(ids[1])
         async with sessions.begin() as session:
             cursor = await session.get(SourceCursor, headlines.IDENTITY)
             cursor.cursor = {**cursor.cursor, "scope_id": "mismatched"}

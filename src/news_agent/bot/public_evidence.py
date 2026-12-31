@@ -22,6 +22,7 @@ from news_agent.v2.models import MarketObservation
 from news_agent.v2.pool import headline_mentions
 from news_agent.v2.registry import load_registry
 from news_agent.v2.telegram import _plain_text
+from news_agent.v2.theme_candidates import story_matches
 
 
 def _publisher(
@@ -152,13 +153,15 @@ async def public_evidence(
                 .limit(150 if broad else 50)
             )
         )
+    roots = {row.id: row.metadata_json.get("story_root_id", row.id) for row, _, _ in rows}
+    grouped, _ = story_matches([(row, []) for row, _, _ in reversed(rows)], {})
     candidates, urls, copies, stories = [], set(), set(), set()
     for row, author, metadata in rows:
         display = display_evidence(row.title, row.url or "")
         if display is None:
             continue
         title, url = display
-        story = row.metadata_json.get("story_root_id", row.id)
+        story = roots[grouped[row.id][0] if row.id in grouped else row.id]
         if url in urls or story in stories:
             continue
         copy = (

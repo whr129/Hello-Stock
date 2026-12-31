@@ -225,6 +225,11 @@ def tesla_non_release(entry: dict) -> bool:
     )
 
 
+def company_term(pattern: str) -> str:
+    # A Latin company name can touch Han text on either side without spaces.
+    return rf"(?<![^\W\u3400-\u9fff])(?:{pattern})(?![^\W\u3400-\u9fff])"
+
+
 def matched_headlines(
     entries: Iterable[dict], members: list[dict]
 ) -> Iterator[tuple[str, str, list[str]]]:
@@ -243,8 +248,8 @@ def matched_headlines(
             if name.strip():
                 names.setdefault(name.casefold().strip(), set()).add(ticker)
     terms = [re.escape(k) for k, owners in names.items() if len(owners) == 1]
-    pattern = re.compile(r"(?<!\w)(?:" + "|".join(terms) + r")(?!\w)") if terms else None
-    marked = re.compile(r"(?<!\w)(?:\$|NASDAQ:\s*)([A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)*)(?!\w)")
+    pattern = re.compile(company_term("|".join(terms))) if terms else None
+    marked = re.compile(company_term(r"(?:\$|NASDAQ:\s*)([A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)*)"))
     for entry in entries:
         title, url = entry.get("title"), entry.get("link")
         if not isinstance(title, str) or not isinstance(url, str) or len(url) > 2048:

@@ -43,21 +43,23 @@ EXTRA = re.compile(
 MEDIA = re.compile(r"\bcancels?\b.{0,60}\b(?:shows?|seasons?|episodes?|series)\b", re.I)
 
 
-def route(row: dict) -> str:
+def route(row: dict, *, expanded: bool = False) -> str:
     """A frozen proposal for comparing policies. A route never grants source rights."""
     title = row["title"]
     baseline = next(_screen([row]), None)
-    if baseline:
+    if baseline and not baseline["supplemental"]:
         specific = _ACTION.search(title) or (baseline["quantified"] and _origin(row)[0])
         if specific and not baseline["tentative"] and not _OPINION.search(title):
             return "high"
         return "review"
+    if baseline and expanded:
+        return "extra"
     if EXTRA.search(title) and not _NOISE.search(title) and "?" not in title:
         return "extra"
     return "keep"
 
 
-def day_leads(raw: list[dict], registry: Registry) -> tuple[list[dict], dict]:
+def daily_titles(raw: list[dict], registry: Registry) -> tuple[list[dict], dict]:
     latest = {}
     for row in raw:
         key = row["key"]
@@ -75,6 +77,17 @@ def day_leads(raw: list[dict], registry: Registry) -> tuple[list[dict], dict]:
     unique = {}
     for row in sorted(attributed, key=lambda r: (r["observed_at"], int(r["id"]))):
         unique.setdefault((normalize_title(row["title"]), tuple(sorted(row["tickers"]))), row)
+    return list(unique.values()), dict(
+        raw=len(raw),
+        latest=len(latest),
+        safe=len(safe),
+        attributed=len(attributed),
+        unique=len(unique),
+    )
+
+
+def day_leads(raw: list[dict], registry: Registry) -> tuple[list[dict], dict]:
+    titles, funnel = daily_titles(raw, registry)
     # The archive has no full URLs, PostgreSQL lexemes or embeddings. Replay the local channel.
     observations = [
         (
@@ -83,22 +96,16 @@ def day_leads(raw: list[dict], registry: Registry) -> tuple[list[dict], dict]:
                 observed_at=r["observed_at"],
                 revision=r["revision"],
                 title=r["title"],
+                url=r["url"],
                 metadata_json={"tickers": r["tickers"]},
             ),
             [],
         )
-        for r in unique.values()
+        for r in titles
     ]
     groups, _ = story_matches(observations, {}, registry)
-    leads = [r for r in unique.values() if int(r["id"]) not in groups]
-    return leads, dict(
-        raw=len(raw),
-        latest=len(latest),
-        safe=len(safe),
-        attributed=len(attributed),
-        unique=len(unique),
-        leads=len(leads),
-    )
+    leads = [r for r in titles if int(r["id"]) not in groups]
+    return leads, dict(funnel, leads=len(leads))
 
 
 def freeze(path: Path, start: date, end: date, folder: Path) -> None:
@@ -135,13 +142,22 @@ def freeze(path: Path, start: date, end: date, folder: Path) -> None:
     if len(days) != (end - start).days:
         raise ValueError("Missing dates")
     sample, supplement = [], []
+    updated = {}
     for day, raw in sorted(days.items()):
-        leads, funnel = day_leads(raw, registry)
+        # Freeze the original strata before new grouping. The v1 vector pass found zero copies.
+        leads, funnel = daily_titles(raw, registry)
+        surviving, _ = day_leads(raw, registry)
+        remaining = {row["id"] for row in surviving}
         strata = defaultdict(list)
         for row in leads:
             digest = hashlib.sha256(("importance-v1/" + row["id"]).encode()).hexdigest()
             strata[route(row)].append((digest, row))
+            band = route(row, expanded=True) if row["id"] in remaining else "copy"
+            if band == "extra" and MEDIA.search(row["title"]):
+                band = "media"
+            updated[row["id"]] = band
         print(day, funnel, {k: len(v) for k, v in strata.items()})
+        print(day, "after", dict(Counter(updated[r["id"]] for r in leads)))
         for band, cases in strata.items():
             # Complete the candidate census after a syndication burst filled one sample.
             media = [r for _, r in cases if band == "extra" and MEDIA.search(r["title"])]
@@ -162,6 +178,10 @@ def freeze(path: Path, start: date, end: date, folder: Path) -> None:
                 elif group not in ("keep", "media"):
                     supplement.append((digest, day, group, count, row))
     sample = sorted(sample) + sorted(supplement)
+    with (folder / "routes.csv").open("x") as routes:
+        print("id,after", file=routes)
+        for i, (*_, row) in enumerate(sample, 1):
+            print(i, updated[row["id"]], sep=",", file=routes)
     with (folder / "blind.tsv").open("x") as blind, (folder / "design.csv").open("x") as design:
         writer = csv.writer(design, lineterminator="\n")
         writer.writerow(["id", "day", "band", "population"])
@@ -229,7 +249,7 @@ def score(rows: list[dict]) -> dict:
     )
 
 
-def alert_stress() -> dict:
+def alert_stress(*, expanded: bool = False) -> dict:
     """Fictional severity controls. Delivery classes are not training labels for reading."""
     counts = defaultdict(Counter)
     for path in sorted(Path(__file__).parent.glob("market_alert*cases.jsonl")):
@@ -238,7 +258,7 @@ def alert_stress() -> dict:
             (evidence,) = case["state"]["evidence"]
             at = datetime.fromisoformat(case["state"]["as_of"])
             row = dict(evidence, id=case["id"], tickers=case["tickers"], observed_at=at)
-            counts[case["expected_delivery"]][route(row)] += 1
+            counts[case["expected_delivery"]][route(row, expanded=expanded)] += 1
     return counts
 
 

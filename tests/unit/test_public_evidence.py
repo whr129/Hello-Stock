@@ -48,7 +48,7 @@ def test_publisher_requires_explicit_attribution(url, author, metadata, excerpt,
     assert _publisher(url, author, metadata, excerpt) == expected
 
 
-def lookup_factory(now):
+def lookup_factory(now, *, saved_root=False):
     rows = []
     for index, (host, author) in enumerate(
         [
@@ -63,10 +63,18 @@ def lookup_factory(now):
             (
                 SimpleNamespace(
                     id=index,
-                    title=f"Nvidia shipment update {index}",
-                    excerpt=f"New shipment details {index}.",
+                    revision=1,
+                    title=(
+                        "Nvidia Announces New Chip Factory After Winning A Large Contract | "
+                        + ("CNBC", "Magic 93.7", "Reuters", "Nasdaq")[index - 1]
+                        if saved_root
+                        else f"Nvidia shipment update {index}"
+                    ),
+                    excerpt=None if saved_root else f"New shipment details {index}.",
                     url=f"https://{host}/article-{index}",
-                    metadata_json={},
+                    metadata_json={"story_root_id": 99, "story_match": "hybrid"}
+                    if saved_root
+                    else {},
                     published_at=now - timedelta(hours=1),
                 ),
                 author,
@@ -85,6 +93,12 @@ def lookup_factory(now):
     factory = MagicMock()
     factory.begin.return_value.__aenter__.return_value = session
     return factory
+
+
+async def test_syndicated_results_keep_one_receipt_when_saved_root_is_outside_window():
+    now = datetime(2026, 12, 29, tzinfo=UTC)
+    result = await public_evidence(lookup_factory(now, saved_root=True), "NVDA", now)
+    assert [item["refs"] for item in result] == [["news:1"]]
 
 
 async def test_public_evidence_prefers_publishers_then_fills_three_relevant_rows():

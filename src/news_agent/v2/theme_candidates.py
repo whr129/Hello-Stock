@@ -14,6 +14,7 @@ from news_agent.ingestion.dedupe import (
     fuse_ranks,
     normalize_title,
     rewrite_key,
+    syndication_key,
 )
 from news_agent.research.extraction import extract_sectors
 from news_agent.v2.models import MarketObservation
@@ -73,6 +74,7 @@ def _context(row: MarketObservation) -> tuple:
                 "filing_form",
                 "filing_items",
                 "tickers",
+                "scope_id",
             )
         ),
     )
@@ -156,6 +158,7 @@ def story_matches(
     }
     lexical, postings = defaultdict(list), defaultdict(list)
     anchors, copies, groups = {}, defaultdict(list), {}
+    syndicated = defaultdict(list)
     stats = dict(
         observations=len(rows),
         local_vectors=0,
@@ -183,6 +186,21 @@ def story_matches(
             root = next((key for key in copies[exact] if _compatible(row, anchors[key][0])), None)
             if root is not None:
                 groups[row.id] = (root, "exact")
+                continue
+        syndication = syndication_key(row.title, row.url) if len(row.excerpt or "") < 8000 else None
+        syndicated_content = syndication, normalize_title(row.excerpt or "")
+        if compare and syndication:
+            root = next(
+                (
+                    key
+                    for key in syndicated[syndicated_content]
+                    if _compatible(row, anchors[key][0])
+                    and (" | " in row.title or " | " in anchors[key][0].title)
+                ),
+                None,
+            )
+            if root is not None:
+                groups[row.id] = (root, "hybrid")
                 continue
         norm = math.hypot(*weights.values())
         for word in weights:
@@ -224,6 +242,8 @@ def story_matches(
             if row.id in groups:
                 continue
         anchors[row.id] = row, editorial, rewrite, claim
+        if syndication:
+            syndicated[syndicated_content].append(row.id)
         if exact:
             copies[exact].append(row.id)
         for term in terms:

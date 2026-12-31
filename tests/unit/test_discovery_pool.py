@@ -7,7 +7,7 @@ import pytest
 
 from news_agent.discovery.coverage import Policy
 from news_agent.evaluation.discovery.pool import GAL_TERMS, pool_request
-from news_agent.v2.feed_catalog import GAL
+from news_agent.v2.feed_catalog import GAL, matched_headlines
 from news_agent.v2.pool import attributed_leads, rank_leads, rank_leads_b2
 from news_agent.v2.registry import Company
 from news_agent.v2.scoring import input_digest
@@ -22,6 +22,29 @@ def lead(key, title, ticker="AAA"):
         "tickers": [ticker],
         "eligible": False,
     }
+
+
+def test_multilingual_leads_through_collection_attribution_and_both_rankers():
+    company = Company(issuer_id="orion", ticker="OCOR", name="Orion")
+    titles = [
+        "厂商Orion暂停生产",
+        "传$OCOR获得出口禁令豁免？",
+        "Orion bestätigt Cyberangriff",
+        "SuperOrion暂停生产",
+        "Otra firma confirma la quiebra de OrionPlus",
+    ]
+    entries = [dict(title=t, link=f"https://example.org/{i}") for i, t in enumerate(titles)]
+    hits = list(matched_headlines(entries, [company.model_dump()]))
+    assert [t for t, _, _ in hits] == titles[:3]
+    rows = [lead(i, t, symbol) for i, (t, _, (symbol,)) in enumerate(hits)]
+    leads = attributed_leads(rows, [company])
+    assert len(leads) == 3
+    for picked in (
+        rank_leads(leads),
+        rank_leads_b2(leads, since=rows[0]["observed_at"], now=rows[-1]["observed_at"]),
+    ):
+        assert {r["title"] for r in picked} == {titles[0], titles[2]}
+        assert all(r["supplemental"] and not r["eligible"] for r in picked)
 
 
 @pytest.mark.parametrize(
@@ -188,3 +211,50 @@ def test_pool_model_packet_binds_exact_gal_title_scope_and_current_permission():
     ):
         with pytest.raises(ValueError):
             candidate(dict(row, **change), permission=None)
+
+
+@pytest.mark.parametrize("ranking", ["B", "B2"])
+def test_historical_syndication_uses_one_slot_without_hiding_revisions(ranking):
+    title = "AAA Announces New Chip Factory After Winning A $5 Billion Contract"
+    base = lead(1, title + " | Magic 93.7")
+    mirror = lead(2, title + " | News/Talk 1130 WISN")
+    revision = dict(lead(3, title + " | CNBC"), revision=2)
+    amount = lead(4, title.replace("$5", "$6") + " | X101.5")
+    other_company = lead(5, title + " | 93.7 NOW", "BBB")
+    old = dict(
+        lead(6, title + " | KIIX AM 1410"), observed_at=base["observed_at"] - timedelta(hours=37)
+    )
+    rows = [base, mirror, revision, amount, other_company, old]
+
+    def select(items):
+        if ranking == "B":
+            return rank_leads(items)
+        return rank_leads_b2(items, since=old["observed_at"], now=other_company["observed_at"])
+
+    result = select(rows)
+    assert {r["id"] for r in result} == {"2", "3", "4", "5", "6"}
+    assert result == select(list(reversed(rows)))
+    assert all("| " in r["title"] for r in result)
+    assert len(rows) == 6
+
+
+def test_syndicated_prior_day_repeat_penalty_does_not_penalize_a_revision():
+    title = "AAA Announces New Chip Factory After Winning A $5 Billion Contract"
+    old = lead(-1, title + " | Magic 93.7")
+    current = lead(1, title + " | CNBC")
+    start = lead(0, "")["observed_at"]
+    now = current["observed_at"]
+    (repeated,) = rank_leads_b2([old, current], since=start, now=now)
+    (revision,) = rank_leads_b2([old, dict(current, revision=2)], since=start, now=now)
+    assert revision["lead_score"] == repeated["lead_score"] + 3
+
+
+def test_b2_keeps_original_reporting_and_distinct_revisions():
+    title = "AAA Announces New Chip Factory After Winning A Large Contract"
+    original = dict(lead(1, title + " | Reuters"), url="https://reuters.com/story")
+    mirror = lead(2, title + " | CNBC")
+    revision = dict(lead(0, original["title"]), revision=2)
+    selected = rank_leads_b2(
+        [mirror, original, revision], since=revision["observed_at"], now=mirror["observed_at"]
+    )
+    assert {r["id"] for r in selected} == {"1", "0"}

@@ -9,8 +9,9 @@ from urllib.parse import urlsplit
 
 from news_agent.discovery.extraction import PROSPECTIVE, UNCERTAIN
 from news_agent.discovery.ranking import rank_research
-from news_agent.ingestion.dedupe import normalize_title
-from news_agent.v2.feed_catalog import ISSUER_FEEDS
+from news_agent.ingestion.business_cues import additional_topic
+from news_agent.ingestion.dedupe import REWRITE_WINDOW, normalize_title, syndication_key
+from news_agent.v2.feed_catalog import ISSUER_FEEDS, company_term
 from news_agent.v2.registry import Company
 
 # A category is a retrieval hint only. It cannot establish direction or attribution.
@@ -99,8 +100,8 @@ def _patterns(names: tuple[str, ...], tickers: tuple[str, ...]) -> tuple[re.Patt
     names_pattern = "|".join(map(re.escape, sorted(set(names), key=len, reverse=True)))
     symbols = "|".join(map(re.escape, tickers))
     return (
-        re.compile(rf"(?<!\w)(?:{names_pattern})(?!\w)", re.I),
-        re.compile(rf"(?<!\w)(?:\$|NASDAQ:\s*)?(?:{symbols})(?!\w)"),
+        re.compile(company_term(names_pattern), re.I),
+        re.compile(company_term(rf"(?:\$|NASDAQ:\s*)?(?:{symbols})")),
     )
 
 
@@ -129,26 +130,50 @@ def attributed_leads(
     return result
 
 
-def _screen(rows: Iterable[dict]) -> Iterator[dict]:
+def _screen(rows: Iterable[dict], *, prefer_source: bool = False) -> Iterator[dict]:
+    def order(row: dict) -> tuple:
+        return (_origin(row)[0] if prefer_source else 0, row["observed_at"], row["id"])
+
     stories = set()
-    for row in rows:
+    syndicated = defaultdict(list)
+    for row in sorted(rows, key=order, reverse=True):
         story = row.get("story_id", row["id"])
         if story in stories:
             continue
         title = row["title"]
         # A truncated lead can hide the only mention of the matched company.
-        if not row["tickers"] or _NOISE.search(title) or "?" in title or title.endswith("…"):
+        if (
+            not row["tickers"]
+            or _NOISE.search(title)
+            or re.search("[?？]", title)
+            or title.endswith("…")
+        ):
             continue
         topics = [topic for topic, cue in _CUES if cue.search(title)]
-        if not topics:
-            continue
+        supplemental = not topics
+        if supplemental:
+            if not (hint := additional_topic(title)):
+                continue
+            topics = [hint]
         period = _PERIOD.search(title)
         if period and int(period[1]) < row["observed_at"].year - 1:
             continue
+        prefix = syndication_key(title, row.get("url")) if row.get("revision", 1) == 1 else None
+        if prefix:
+            key = prefix, tuple(sorted(row["tickers"])), row.get("scope_id")
+            if any(abs(row["observed_at"] - stamp) <= REWRITE_WINDOW for stamp in syndicated[key]):
+                continue
+            syndicated[key].append(row["observed_at"])
         tentative = any(rule.search(title) for rule in (UNCERTAIN, PROSPECTIVE, _TENTATIVE))
         quantified = bool(_FIGURE.search(title))
         stories.add(story)
-        yield dict(row, topics=topics, tentative=tentative, quantified=quantified)
+        yield dict(
+            row,
+            topics=topics,
+            tentative=tentative,
+            quantified=quantified,
+            supplemental=supplemental,
+        )
 
 
 def rank_leads(rows: Sequence[dict], *, limit: int = 10) -> list[dict]:
@@ -179,6 +204,8 @@ def _diverse(ordered: Iterable[dict], limit: int) -> list[dict]:
     first, rest = [], []
     for row in ordered:
         title = normalize_title(row["title"])
+        if row.get("revision", 1) > 1:
+            title = (title, row["id"])
         if title in seen_titles or row["url"] in seen_urls:
             continue
         seen_titles.add(title)
@@ -239,12 +266,20 @@ def rank_leads_b2(
         if since <= row["observed_at"] <= now:
             current.append(row)
         elif since - timedelta(days=1) <= row["observed_at"] < since:
-            prior.add(_CREDIT.sub("", normalize_title(row["title"])))
+            prior.add(
+                (
+                    syndication_key(row["title"], row["url"])
+                    or _CREDIT.sub("", normalize_title(row["title"])),
+                    tuple(sorted(row["tickers"])),
+                )
+            )
 
     ranked = []
     origins = defaultdict(set)
-    for row in _screen(current):
-        title = _CREDIT.sub("", normalize_title(row["title"]))
+    for row in _screen(current, prefer_source=True):
+        title = syndication_key(row["title"], row["url"]) or _CREDIT.sub(
+            "", normalize_title(row["title"])
+        )
         quality, source = _origin(row)
         age = (now - row["observed_at"]).total_seconds() / 3600
         action = _ACTION.search(title)
@@ -262,7 +297,7 @@ def rank_leads_b2(
             + quality
             + 2 ** (1 - age / 24)
             - 2 * row["tentative"]
-            - 3 * (title in prior)
+            - 3 * (row.get("revision", 1) == 1 and (title, tuple(sorted(row["tickers"]))) in prior)
             - 2 * bool(_OPINION.search(title))
         )
         ranked.append((row, points, key, source, title))
