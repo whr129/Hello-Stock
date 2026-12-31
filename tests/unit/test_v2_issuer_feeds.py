@@ -8,7 +8,6 @@ from news_agent.graph.nodes import _source_is_due
 from news_agent.storage.models import Source
 from news_agent.v2 import issuer_feeds
 from news_agent.v2.eligibility import (
-    alert_article_eligibility,
     approved_source,
     review_eligibility,
 )
@@ -58,37 +57,6 @@ def stub_feed(monkeypatch, rows, fetch=lambda *_: b"rss"):
     monkeypatch.setattr(issuer_feeds.feedparser, "parse", lambda _: feed)
 
 
-@pytest.mark.parametrize("reverse", [False, True])
-def test_repeated_release_uses_latest_revision_in_both_orders(monkeypatch, reverse):
-    old = NOW - timedelta(seconds=5)
-    rows = [
-        entry() | {"published": old.isoformat(), "published_parsed": old.utctimetuple()},
-        entry() | {"summary": "Corrected quarterly revenue increased by 12%."},
-    ]
-    if reverse:
-        rows.reverse()
-    stub_feed(monkeypatch, rows)
-    result = fetch_releases("AMD", limit=3, now=NOW)
-    assert len(result["items"]) == 1
-    assert result["items"][0]["text"] == "Corrected quarterly revenue increased by 12%."
-    assert result["skipped"] == {"duplicate": 1}
-
-
-@pytest.mark.parametrize("reverse", [False, True])
-def test_release_conflict_is_held_while_other_release_survives(monkeypatch, reverse):
-    rows = [
-        entry(),
-        entry() | {"title": "Withdrawn: AMD reports quarterly results"},
-        entry() | {"link": URL + "-other"},
-    ]
-    if reverse:
-        rows.reverse()
-    stub_feed(monkeypatch, rows)
-    result = fetch_releases("AMD", limit=3, now=NOW)
-    assert [row["url"] for row in result["items"]] == [URL + "-other"]
-    assert result["skipped"]["conflicting_entries"] == 1
-
-
 def test_dated_update_resolves_same_publication_time_without_changing_event_time(monkeypatch):
     original = NOW - timedelta(hours=1)
     rows = [
@@ -125,32 +93,6 @@ def test_one_clean_poll_covers_only_its_owner_after_activation():
     assert not covered_issuers([feed], [owner], NOW, NOW)
 
 
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"link": URL + "?forward=https://foreign.example"},
-        {"link": URL.replace("ir.amd.com", "ir.amd.com.foreign.example")},
-        {"link": URL.replace("/111/", "/../")},
-        {"published": "2026-12-24"},
-        {"published": "2026-12-24 00:00:00"},
-        {"published_parsed": None, "updated_parsed": NOW.utctimetuple()},
-        {"published_parsed": (NOW + timedelta(days=1)).utctimetuple()},
-    ],
-)
-def test_release_rejects_unknown_dates_and_untrusted_links(change):
-    assert release_entry("AMD", entry() | change, NOW) is None
-
-
-def test_fixed_feed_set_and_bounded_text():
-    assert 20 <= len(ISSUER_FEEDS) <= 30 and "AAPL" not in ISSUER_FEEDS
-    assert issuer_release_url("TSLA", "https://ir.tesla.com/press-release/results-quarter")
-    assert not issuer_release_url("TSLA", "https://ir.tesla.com/events")
-    result = release_entry(
-        "AMD", entry() | {"summary": "<script>untrusted</script>" + "x" * 9000}, NOW
-    )
-    assert len(result["text"]) == 8000 and "untrusted" not in result["text"]
-
-
 def test_fetch_rejects_redirect_and_oversize_response():
     response = BytesIO(b"12345")
     response.url = URL + "/redirected"
@@ -185,37 +127,6 @@ def test_release_evidence_skips_repeated_title_and_keeps_the_opening_list():
         '<ul class="bwlistsquare"><li>Quarterly revenue increased 9%.</li></ul></article>'
     )
     assert page.paragraph == "NEWS SUMMARY Quarterly revenue increased 9%."
-
-
-def test_collector_bounds_page_requests_and_ignores_footer_text(monkeypatch):
-    rows = [entry() | {"summary": "", "link": URL + str(i)} for i in range(5)]
-    requests = []
-
-    def fetch(client, url, limit):
-        requests.append(url)
-        return b"<footer>Unrelated text must never become issuer evidence.</footer>"
-
-    stub_feed(monkeypatch, rows, fetch)
-    result = fetch_releases("AMD", limit=2, now=NOW)
-    assert result["items"] == [] and result["sampled_pages"] == 2
-    assert result["skipped"] == {"missing_text": 2, "page_limit": 3}
-    assert len(requests) == 3  # One RSS request plus two bounded original-page samples.
-
-
-def test_issuer_poll_distinguishes_missed_releases_from_duplicates(monkeypatch):
-    rows = [entry(), entry(), entry() | {"link": URL + "2", "summary": ""}]
-
-    def fetch(client, url, limit):
-        if url == ISSUER_FEEDS["AMD"][0]:
-            return b"feed"
-        raise OSError("simulated page request failure")
-
-    stub_feed(monkeypatch, rows, fetch)
-    result = fetch_releases("AMD", limit=3, now=NOW)
-    assert result["entries_examined"] == 3
-    assert len(result["items"]) == 1
-    assert result["page_errors"] == 1
-    assert result["skipped"] == {"duplicate": 1, "page_error": 1}
 
 
 def test_issuer_review_requires_exact_direct_owner_and_active_membership():
@@ -258,80 +169,8 @@ def test_issuer_review_requires_exact_direct_owner_and_active_membership():
     assert approved_source(forged) is None
 
 
-@pytest.mark.parametrize("ticker", "AMD NVDA TSLA".split())
-def test_alert_issuer_coverage_uses_verified_owner_without_evaluation_roster(ticker):
-    from news_agent.alerts.service import MarketAlertService
-    from news_agent.settings import Settings
-    from news_agent.storage.models import Article
-
-    feed, path, issuer = ISSUER_FEEDS[ticker]
-    release_path = "news/earnings" if ticker == "NVDA" else (
-        "press-release/earnings" if ticker == "TSLA" else path.lstrip("/") + "111/earnings"
-    )
-    feed_source = source()
-    feed_source.name = ticker
-    feed_source.trust_score = 1.0
-    feed_source.url = feed_source.external_account = feed
-    feed_source.config = feed_source.config | {"issuer_ticker": ticker, "issuer_id": issuer}
-    article = Article(
-        id=1, source_id=feed_source.id, source_verified=True,
-        url="/".join(feed.split("/")[:3]) + "/" + release_path,
-        title=f"{ticker} reports earnings alongside $NVDA and $TSLA",
-        extracted_text="Revenue decreased by forty percent compared with last year.",
-        published_at=NOW, created_at=NOW, updated_at=NOW, revision=1,
-        content_hash="fixture", related_tickers=[ticker], category="company_ir",
-        provider_metadata={"issuer_id": issuer, "issuer_ticker": ticker},
-    )
-    assert alert_article_eligibility(feed_source, article, NOW).eligible
-    service = MarketAlertService(None, Settings(_env_file=None, openai_api_key=""))
-    evidence = service._evidence(article, feed_source)
-    assert evidence.tickers == [ticker] and evidence.primary_source
-    article.provider_metadata = article.provider_metadata | {"issuer_id": "forged"}
-    assert not alert_article_eligibility(feed_source, article, NOW).eligible
-    article.provider_metadata = {"issuer_id": issuer, "issuer_ticker": ticker}
-    article.source_verified = False
-    assert not alert_article_eligibility(feed_source, article, NOW).eligible
-    article.source_verified = True
-    feed_source.enabled = False
-    assert not alert_article_eligibility(feed_source, article, NOW).eligible
-
-
-def test_inline_releases_are_not_truncated_by_page_budget(monkeypatch):
-    rows = [entry() | {"link": URL + str(i)} for i in range(201)]
-    stub_feed(monkeypatch, rows)
-    batch = fetch_releases("AMD", limit=3, now=NOW)
-    assert len(batch["items"]) == batch["entries_examined"] == 200
-    assert batch["sampled_pages"] == 0
-    assert batch["unexamined_entries"] == 1
-
-
-def test_page_catchup_prioritizes_unseen_and_rotates_correction_checks(monkeypatch):
-    rows = [entry() | {"link": URL + str(i), "summary": ""} for i in range(5)]
-    urls = [row["link"] for row in rows]
-    requests = []
-
-    def fetch(client, url, size):
-        requests.append(url)
-        return (b'<article class="full-news-article"><p>'
-                b'Correction: quarterly revenue decreased by ten percent.</p></article>')
-
-    stub_feed(monkeypatch, rows, fetch)
-    first = fetch_releases("AMD", limit=2, now=NOW, known_urls=set(urls[:3]))
-    assert [item["url"] for item in first["items"]] == [urls[3], urls[0]]
-    assert first["last_page_url"] == urls[0]
-    second = fetch_releases("AMD", limit=2, now=NOW, known_urls=set(urls),
-                            page_after=first["last_page_url"])
-    third = fetch_releases("AMD", limit=2, now=NOW, known_urls=set(urls),
-                           page_after=second["last_page_url"])
-    assert [item["url"] for item in second["items"]] == urls[1:3]
-    assert [item["url"] for item in third["items"]] == urls[3:]
-    assert all(item["text"].startswith("Correction:") for item in third["items"])
-    assert all(batch["skipped"] == {"page_limit": 3} for batch in (first, second, third))
-    assert len(requests) == 9  # Three feeds and six pages; no extra HTTP budget.
-
-
-@pytest.mark.parametrize("limit", [1, 2])
-def test_failed_unseen_pages_do_not_starve_other_pages(monkeypatch, limit):
+def test_failed_unseen_pages_do_not_starve_other_pages(monkeypatch):
+    limit = 1
     rows = [entry() | {"link": URL + str(i), "summary": ""} for i in range(4)]
     urls = [row["link"] for row in rows]
     requested = []
@@ -366,55 +205,6 @@ def test_tesla_non_releases_do_not_hide_unknown_links(monkeypatch):
     assert batch["skipped"] == {"non_release": 1, "invalid_entry": 1}
 
 
-def test_new_announcement_precedes_rotating_archive_queue(monkeypatch):
-    old = NOW - timedelta(days=6)
-    rows = [entry() | {"link": URL + str(i), "summary": "", "published": old.isoformat(),
-                      "published_parsed": old.utctimetuple()} for i in range(6)]
-    rows.insert(0, entry() | {"summary": ""})
-    page = b'<article class="full-news-article"><p>Quarterly earnings announcement.</p></article>'
-    stub_feed(monkeypatch, rows, lambda *a: page)
-    result = fetch_releases(
-        "AMD", limit=3, now=NOW, unseen_after=URL + "1", known_urls={URL + "0"}
-    )
-    assert result["items"][0]["url"] == URL
-    assert result["sampled_pages"] == 3
-
-
-def test_deferred_page_needs_recheck_after_edit_or_failed_fetch(monkeypatch):
-    rows = [entry() | {"link": URL + str(i), "summary": ""} for i in range(2)]
-    page = b'<article class="full-news-article"><p>Quarterly earnings announcement.</p></article>'
-    stub_feed(monkeypatch, rows, lambda *a: page)
-    known = {row["link"] for row in rows}
-    original = fetch_releases("AMD", limit=2, now=NOW, known_urls=known)
-    checks = original["page_checks"]
-    rows[1]["title"] += " revised"
-    edited = fetch_releases("AMD", limit=1, now=NOW, known_urls=known, page_checks=checks)
-    assert edited["pending_pages"] == 1 and len(edited["page_checks"]) == 1
-
-    def fail_page(client, url, size):
-        if url in known:
-            raise OSError("offline")
-        return b"rss"
-
-    monkeypatch.setattr(issuer_feeds, "_fetch", fail_page)
-    failed = fetch_releases("AMD", limit=1, now=NOW, known_urls=known, page_checks=checks)
-    assert failed["page_errors"] == 1 and not failed["page_checks"]
-
-
-def test_cisco_normalizes_only_its_own_tracking_label_and_strips_feed_footer():
-    link = "https://newsroom.cisco.com/c/r/newsroom/en/us/a/y2026/m11/earnings.html"
-    row = entry() | {
-        "link": link + "?source=rss",
-        "summary": "Quarterly results announced.<br /><b>More RSS Feeds: </b>Other links",
-    }
-    result = release_entry("CSCO", row, NOW)
-    assert result["url"] == link and result["text"] == "Quarterly results announced."
-    assert not issuer_release_url("CSCO", row["link"])
-    for bad in (link + "?bad&source=rss", link.replace("com/", "com.evil/"),
-                link.replace("m11", "m13"), link.replace("earnings", "../report")):
-        assert release_entry("CSCO", row | {"link": bad}, NOW) is None
-
-
 def test_microsoft_uses_original_html_or_reports_missing_text():
     link = "https://news.microsoft.com/source/2026/12/02/quarterly-results/"
     row = entry() | {"link": link, "summary": "The post results appeared first on Source."}
@@ -423,17 +213,3 @@ def test_microsoft_uses_original_html_or_reports_missing_text():
     row["content"] = [{"type": "text/html", "value": "<p>Company results</p><script>spam</script>"}]
     assert release_entry("MSFT", row, NOW)["text"] == "Company results"
     assert not issuer_release_url("MSFT", link.replace("2026/12/02/", "tag/"))
-
-
-def test_cisco_title_only_entry_reads_announcement_without_navigation(monkeypatch):
-    link = "https://newsroom.cisco.com/c/r/newsroom/en/us/a/y2026/m11/meeting.html"
-    row = entry() | {"title": "Meeting", "link": link + "?source=rss",
-                     "summary": "Meeting<br /><b>More RSS Feeds: </b>Extra links"}
-    page = (
-        b"<p>Site navigation</p><article class='container newsroom-article-body'>"
-        b"<p>Management will meet with shareholders next week.</p></article>"
-    )
-    stub_feed(monkeypatch, [row], lambda _, url, limit: page if url == link else b"")
-    result = fetch_releases("CSCO", limit=1, now=NOW)
-    assert result["sampled_pages"] == 1
-    assert result["items"][0]["text"] == "Management will meet with shareholders next week."

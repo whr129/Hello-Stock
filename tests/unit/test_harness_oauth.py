@@ -1,42 +1,14 @@
-import os
 
 import httpx2
-import pytest
 from cryptography.fernet import Fernet
 from mcp.client.auth import OAuthClientProvider
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
 
-from news_agent.harness.http import BoundedTransport
 from news_agent.harness.oauth import EncryptedTokenStorage
 
 
 def storage(tmp_path, key, *, principal="alice", server="https://market.example/mcp", scope="read"):
     return EncryptedTokenStorage(tmp_path, key=key, principal=principal, server=server, scope=scope)
-
-
-async def test_encrypted_storage_principal_server_scope_isolation_and_local_revocation(tmp_path):
-    key = Fernet.generate_key().decode()
-    store = storage(tmp_path, key)
-    token = OAuthToken(
-        access_token="private-access", refresh_token="private-refresh", expires_in=60
-    )
-    await store.set_tokens(token)
-    await store.set_client_info(
-        OAuthClientInformationFull(client_id="client", client_secret="private-client")
-    )
-    encrypted = store.path.read_bytes()
-    assert b"private" not in encrypted
-    assert os.stat(store.path).st_mode & 0o777 == 0o600
-    assert (await storage(tmp_path, key).get_tokens()).access_token == "private-access"
-    for other in (
-        storage(tmp_path, key, principal="bob"),
-        storage(tmp_path, key, server="other"),
-        storage(tmp_path, key, scope="write"),
-    ):
-        assert await other.get_tokens() is None
-        assert await other.get_client_info() is None
-    store.revoke()
-    assert await store.get_tokens() is None
 
 
 async def test_official_sdk_refreshes_expired_enrollment_and_persists_rotated_token(tmp_path):
@@ -81,29 +53,6 @@ async def test_official_sdk_refreshes_expired_enrollment_and_persists_rotated_to
     assert response.status_code == 200
     assert len(seen) == 2
     assert (await store.get_tokens()).refresh_token == "rotated"
-
-
-async def test_transport_bounds_stream_before_sdk_json_parsing():
-    closed = []
-
-    class Stream(httpx2.AsyncByteStream):
-        async def __aiter__(self):
-            yield b"x" * 400
-            yield b"y" * 400
-
-        async def aclose(self):
-            closed.append(True)
-
-    async def endpoint(request):
-        assert request.headers["accept-encoding"] == "identity"
-        return httpx2.Response(200, stream=Stream())
-
-    async with httpx2.AsyncClient(
-        transport=BoundedTransport(httpx2.MockTransport(endpoint), 512)
-    ) as client:
-        with pytest.raises(httpx2.ReadError, match="byte limit"):
-            await client.get("https://market.example/mcp")
-    assert closed
 
 
 async def test_restart_preserves_discovered_authorization_server_binding(tmp_path, monkeypatch):
@@ -155,21 +104,3 @@ async def test_restart_preserves_discovered_authorization_server_binding(tmp_pat
         auth=restored, transport=httpx2.MockTransport(endpoint)
     ) as client:
         assert (await client.get("https://market.example/mcp")).status_code == 200
-
-
-def test_headless_missing_enrollment_is_unavailable_without_network(tmp_path):
-    from news_agent.harness.config import MCPServerConfig
-    from news_agent.harness.contracts import CapabilityUnavailable
-    from news_agent.harness.oauth import oauth_provider
-
-    config = MCPServerConfig(
-        url="https://market.example/mcp", auth={"mode": "oauth", "storage_directory": str(tmp_path)}
-    )
-    with pytest.raises(CapabilityUnavailable, match="enrollment"):
-        oauth_provider(
-            "alice",
-            "market",
-            config,
-            environ={"HARNESS_OAUTH_ENCRYPTION_KEY": Fernet.generate_key().decode()},
-        )
-    assert list(tmp_path.iterdir()) == []

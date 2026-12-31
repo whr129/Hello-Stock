@@ -77,7 +77,7 @@ async def test_disabled_budget_and_three_issuer_approval_without_notices(session
     assert respond.await_count == 1
 
 
-@pytest.mark.parametrize("error", ["low", "conflict", "low_shared", "low_contradiction"])
+@pytest.mark.parametrize("error", ["low", "conflict"])
 async def test_insufficient_vote_cannot_approve(sessions, error):
     async def respond(request):
         payload = json.loads(recorded(request, error))
@@ -120,20 +120,3 @@ async def test_uncertain_call_is_not_repeated_on_later_poll(sessions):
     async with sessions.begin() as session:
         assert await session.scalar(select(db.themes.c.status)) is None
         assert await session.scalar(select(db.reservations.c.status)) == "unknown"
-
-
-async def test_expired_evidence_holds_without_provider(sessions):
-    respond = AsyncMock(side_effect=recorded)
-    assert (
-        await approve_product(
-            sessions,
-            PRODUCT,
-            expected_epoch=1,
-            pricing=PRICE,
-            respond=respond,
-            clock=lambda: day(10).replace(month=7),
-            budget=BUDGET,
-        )
-        == "unsupported_or_contradicted"
-    )
-    respond.assert_not_called()

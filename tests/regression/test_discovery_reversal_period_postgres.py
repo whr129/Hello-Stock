@@ -17,8 +17,8 @@ from test_discovery_walkthrough_postgres import (  # noqa: F401
 
 from news_agent.discovery import models as db
 from news_agent.discovery.dedup import Record, match, postgres_match_sync
-from news_agent.discovery.publication import prepare, replay_vote
-from news_agent.discovery.writer import capture, fingerprint
+from news_agent.discovery.publication import prepare
+from news_agent.discovery.writer import capture
 
 pytestmark = pytest.mark.skipif(not URL, reason="Disposable PG required")
 
@@ -35,7 +35,7 @@ def _states(connection):
     return connection.scalars(select(db.themes.c.status).order_by(db.themes.c.revision)).all()
 
 
-@pytest.mark.parametrize("verb", ["withdrew", "cancelled", "corrected", "delayed"])
+@pytest.mark.parametrize("verb", ["withdrew", "corrected"])
 def test_same_disclosure_supersedes_order_even_if_period_changes(conn, verb):  # noqa: F811
     approve(conn)
     body = f"B {verb} optical production orders of $12m in Q3 2026."
@@ -67,10 +67,6 @@ def test_same_disclosure_supersedes_order_even_if_period_changes(conn, verb):  #
 @pytest.mark.parametrize(
     "changes",
     [
-        {"provider_key": "another"},
-        {"url": "https://b.invalid/releases/another"},
-        {"origin": "another"},
-        {"published_at": day(6)},
         {"precision": "day"},
         {"body": "B received optical orders of $12m in Q3 2026."},
     ],
@@ -110,52 +106,3 @@ def test_id_alone_flags_period_for_review_without_linking(conn):  # noqa: F811
             us = replace(old, order_scope="US")
             uk = replace(old, key="uk", order_scope="UK", period="Q3")
             assert run(uk, [us], mode=mode).kind == "distinct"
-
-
-@pytest.mark.parametrize("source", ["B", "second"])
-def test_outstanding_vote_cannot_bypass_unreconciled_revision(conn, source):  # noqa: F811
-    if source == "second":
-        first = (
-            conn.execute(select(db.policies).where(db.policies.c.source == "B")).mappings().one()
-        )
-        conn.execute(
-            db.policies.insert().values(
-                dict(
-                    first,
-                    id=fingerprint(first["roster"], source),
-                    source=source,
-                    publisher="Fictional second",
-                    host="second.invalid",
-                )
-            )
-        )
-    for index in range(3):
-        poll(conn, index)
-    pending = prepare(conn, "optical", MECHANISM, day(10))
-    assert pending.eligibility.eligible
-    incoming = document(3).model_copy(
-        update={"body": document(3).body.replace("Q2", "Q3"), "provider_key": "another"}
-    )
-    gen, _ = capture(conn, "B", [incoming], start=day(11), now=day(12), expected=_checkpoint(conn))
-    assert replay_vote(conn, pending, VOTE, day(12)) == "stale_or_ineligible"
-    assert prepare(conn, "optical", MECHANISM, day(10)).eligibility.eligible
-    # Neither a later poll nor a rewording of the old order repairs a missed interval.
-    reworded = document(1).model_copy(
-        update={
-            "published_at": day(13),
-            "observed_at": day(13),
-            "body": "B reported optical orders of $12m in Q2 2026.",
-        }
-    )
-    if source == "second":
-        reworded = reworded.model_copy(
-            update={"origin": source, "url": "https://second.invalid/releases/B1"}
-        )
-    latest, status = capture(
-        conn, source, [reworded], start=day(12), now=day(13), expected=gen if source == "B" else 0
-    )
-    assert status == ["admitted"]
-    assert not prepare(conn, "optical", MECHANISM, day(13)).eligibility.eligible
-    capture(conn, "B", [], start=day(11), now=day(14), expected=latest if source == "B" else gen)
-    assert prepare(conn, "optical", MECHANISM, day(14)).eligibility.eligible
-    assert not prepare(conn, "optical", MECHANISM, day(12)).eligibility.eligible

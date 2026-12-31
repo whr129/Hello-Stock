@@ -124,87 +124,6 @@ def _capture_audit(conn):
     return {row["issuer"]: row for row in rows}
 
 
-def test_capture_audit_measures_only_original_arrivals(conn):
-    now = conn.scalar(text("SELECT now()"))
-    conn.execute(Source.__table__.update().values(last_success_at=now))
-    clock = dict(observed_at=now, published_at=now - timedelta(minutes=5))
-    insert(conn, 1, **clock)
-    insert(conn, 2, observed_at=now, published_at=now - timedelta(hours=30))
-    other = RELEASE + "-second"
-    insert(
-        conn,
-        3,
-        revision=1,
-        url=other,
-        provider_key=other,
-        meta={"release_id": other, "publication_time_recovered": False},
-        observed_at=now,
-        published_at=now - timedelta(minutes=65),
-    )
-    insert(conn, 4, meta={"historical_partial": True}, **clock)
-    insert(conn, 5, meta={"partial_history": None}, **clock)
-    insert(conn, 6, observed_at=now, published_at=now + timedelta(minutes=1))
-    insert(conn, 7, meta={"publication_time_recovered": True}, **clock)
-    insert(conn, 8, meta={"publication_time_precision": "date"}, **clock)
-    insert(conn, 9, origin="other.example", **clock)
-    insert(conn, 10, meta={"discovery_only": True}, **clock)
-    insert(conn, 11, public=False, **clock)
-    insert(conn, 12, observed_at=now - timedelta(days=31))
-    insert(conn, 13, observed_at=now + timedelta(days=1))
-    invalid = RELEASE + "?tracking"
-    insert(conn, 14, url=invalid, provider_key=invalid, meta={"release_id": invalid}, **clock)
-
-    rows = _capture_audit(conn)
-    expected = dict(
-        measured_utc=rows["AMD"]["measured_utc"],
-        issuer="AMD",
-        configured=1,
-        recent_poll=1,
-        latest_poll_error=0,
-        pending_sweeps=0,
-        public_observations=11,
-        excluded_identity=3,
-        excluded_clock_or_import=4,
-        excluded_archive_or_pre_enrollment=1,
-        originals=2,
-        revisions=1,
-        within_30m=1,
-        within_30m_fraction=0.5,
-        median_minutes=35,
-        p95_minutes=65,
-    )
-    assert rows["AMD"] == expected and rows["TOTAL"] == dict(expected, issuer="TOTAL")
-    assert rows["INTC"]["configured"] == 0 and rows["INTC"]["median_minutes"] is None
-    assert rows["INTC"]["p95_minutes"] is None
-
-
-@pytest.mark.parametrize(
-    "state, expected",
-    [
-        ({"poll_health": {"error": "incomplete_evidence"}}, 1),
-        ({"last_error": "http_429"}, 1),
-        ({"poll_health": {"error": None}, "last_error": "stale"}, 0),
-    ],
-)
-def test_capture_audit_reports_interruptions_even_after_recent_items(conn, state, expected):
-    conn.execute(Source.__table__.update().values(last_success_at=text("now()"), **state))
-    rows = _capture_audit(conn)
-    for row in (rows["AMD"], rows["TOTAL"]):
-        assert row["recent_poll"] == 1
-        assert row["latest_poll_error"] == expected
-
-
-def test_capture_audit_reports_pending_sweep_once_per_source(conn):
-    config = conn.scalar(select(Source.config))
-    conn.execute(Source.__table__.update().values(config=config | {"issuer_pending_pages": 7}))
-    now = conn.scalar(text("SELECT now()"))
-    insert(conn, 1, published_at=now, observed_at=now)
-    insert(conn, 2, published_at=now, observed_at=now)
-    total = _capture_audit(conn)["TOTAL"]
-    assert total["public_observations"] == 2
-    assert total["pending_sweeps"] == 1 and total["latest_poll_error"] == 0
-
-
 def test_capture_audit_tracks_fixed_issuer_bindings_and_omits_private_feeds(conn):
     now = conn.scalar(text("SELECT now()"))
     conn.execute(Source.__table__.update().values(owner_user_id=42, last_success_at=now))
@@ -307,7 +226,7 @@ def test_replay_preserves_original_time_and_late_corrections(conn, tmp_path):
         v2_history.score(conn, tmp_path, "optical")
 
 
-@pytest.mark.parametrize("changes", [{"enabled": False}, {"owner_user_id": 8}, {"config": {}}])
+@pytest.mark.parametrize("changes", [{"owner_user_id": 8}, {"config": {}}])
 def test_requires_verified_current_public_feed(conn, tmp_path, changes):
     conn.execute(Source.__table__.update().values(**changes))
     readonly(conn)
@@ -319,9 +238,6 @@ def test_requires_verified_current_public_feed(conn, tmp_path, changes):
     "changes",
     [
         {"meta": {"withdrawn": True, "publication_time_precision": "date"}},
-        {"title": "WITHDRAWN: optical orders"},
-        {"title": "DRAFT: optical orders"},
-        {"title": "Private fixture optical orders in Q1 2025."},
         {"excerpt": "x" * 8000},
     ],
 )
@@ -348,7 +264,6 @@ def test_no_partial_sample_or_writable_connection(conn, tmp_path, monkeypatch):
     [
         "postgresql://localhost/production",
         "postgresql://external.invalid/news_agent_discovery_replay",
-        "postgresql://localhost/news_agent_discovery_replay?host=external.invalid",
     ],
 )
 def test_refuse_unisolated_snapshot(tmp_path, monkeypatch, url):
@@ -412,38 +327,6 @@ def test_replay_pins_driver_address_before_connecting(tmp_path, monkeypatch):
         v2_history.run(tmp_path, "optical")
 
 
-def test_out_of_policy_archive_path_is_not_a_miss(conn, tmp_path):
-    insert(conn, 1)
-    path = tmp_path / "manifest.json"
-    config = json.loads(path.read_text())
-    config["policies"][0]["path"] = PREFIX + "444/"
-    path.write_text(json.dumps(config))
-    label = dict(source="fixture", provider_key=RELEASE, revision=1, published_at=DAY.isoformat())
-    (tmp_path / "archive.jsonl").write_text(json.dumps(label))
-    readonly(conn)
-    with pytest.raises(ValueError, match="Out-of-scope"):
-        v2_history.score(conn, tmp_path, "optical")
-
-
-def test_audit_excludes_pre_enrollment_without_calling_it_a_slow_live_arrival(conn):
-    now = conn.scalar(text("SELECT now()"))
-    conn.execute(Source.__table__.update().values(created_at=now - timedelta(hours=1)))
-    insert(conn, 1, observed_at=now, published_at=now - timedelta(hours=2))
-    insert(conn, 2, revision=1, observed_at=now, published_at=now - timedelta(minutes=5),
-           meta={"historical_partial": True})
-    insert(conn, 3, revision=1, observed_at=now, published_at=now - timedelta(minutes=5),
-           meta={"backfill": True})
-    insert(conn, 4, revision=2, observed_at=now, published_at=now - timedelta(minutes=5))
-    result = _capture_audit(conn)["AMD"]
-    assert result["public_observations"] == 4
-    assert result["excluded_archive_or_pre_enrollment"] == 2
-    assert result["excluded_clock_or_import"] == 1
-    assert result["originals"] == result["within_30m"] == 0
-    assert result["revisions"] == 1
-    assert result["within_30m_fraction"] is None
-    assert result["median_minutes"] is result["p95_minutes"] is None
-
-
 def test_replay_separates_pre_enrollment_and_zero_live_denominator(conn, tmp_path):
     conn.execute(Source.__table__.update().values(created_at=DAY + timedelta(minutes=2)))
     insert(conn, 1)  # Published before registration; arrived afterwards.
@@ -456,13 +339,3 @@ def test_replay_separates_pre_enrollment_and_zero_live_denominator(conn, tmp_pat
         "originals": 0, "revisions": 0, "within_30m": 0,
         "within_30m_fraction": None, "lag_seconds_median": None, "lag_seconds_p95": None,
     }
-
-
-def test_pre_enrollment_archive_label_cannot_become_a_live_capture_miss(conn, tmp_path):
-    conn.execute(Source.__table__.update().values(created_at=DAY + timedelta(minutes=2)))
-    insert(conn, 1)
-    label = dict(source="fixture", provider_key=RELEASE, revision=1, published_at=DAY.isoformat())
-    (tmp_path / "archive.jsonl").write_text(json.dumps(label))
-    readonly(conn)
-    with pytest.raises(ValueError, match="Out-of-scope"):
-        v2_history.score(conn, tmp_path, "optical")

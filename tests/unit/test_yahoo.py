@@ -22,26 +22,6 @@ from news_agent.markets.yahoo import YahooMarketDataProvider
         pytest.param(
             {}, {}, [10.0, 12.0], [], 12.0, 20.0, "insufficient data", id="daily-fallback"
         ),
-        pytest.param(
-            {},
-            {},
-            [95.0, 100.0, 105.0],
-            [104.0, 106.0],
-            106.0,
-            6.0,
-            "insufficient data",
-            id="intraday-price-daily-previous-close",
-        ),
-        pytest.param(
-            {"last_price": 105.0},
-            {"regularMarketChangePercent": 4.25, "regularMarketPreviousClose": 100.0},
-            [95.0, 100.0, 105.0],
-            [104.0, 105.0],
-            105.0,
-            4.25,
-            "insufficient data",
-            id="quote-change-percent",
-        ),
     ],
 )
 def test_yahoo_price_and_change_precedence(

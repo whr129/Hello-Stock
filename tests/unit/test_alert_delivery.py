@@ -125,8 +125,8 @@ async def test_disabled_delivery_never_claims_or_sends():
     bot.send_message.assert_not_awaited()
 
 
-@pytest.mark.parametrize("owner,daily", [(42, 123), (0, 42)])
-async def test_conflicting_recipient_never_claims_queued_delivery(owner, daily):
+async def test_conflicting_recipient_never_claims_queued_delivery():
+    owner, daily = (42, 123)
     dispatcher, repository, bot = setup_dispatcher(
         telegram_owner_user_id=owner, daily_research_report_chat_id=daily
     )

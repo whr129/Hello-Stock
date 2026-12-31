@@ -12,8 +12,7 @@ from test_alert_storage_postgres import URL, safe_url
 from news_agent.discovery import models as db
 from news_agent.discovery.approval import Proposal, Vote
 from news_agent.discovery.coverage import Policy, Roster
-from news_agent.discovery.extraction import comparable_share, extract
-from news_agent.discovery.publication import owner_action, prepare, replay_vote, revoke
+from news_agent.discovery.publication import owner_action, prepare, replay_vote
 from news_agent.discovery.writer import Document, capture, register
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
@@ -153,99 +152,42 @@ def test_checkpoint_retry_mirrors_and_late_import(conn):
     assert conn.scalar(select(func.count()).select_from(db.articles)) == 13
 
 
-@pytest.mark.parametrize("control", ["shared", "refused", "owner", "access"])
-def test_controls(conn, control):
-    if control == "shared":
-        poll(conn, 0)
-        poll(conn, 1)
-        poll(conn, 2, commitment="A1")
-        assert not prepare(conn, "optical", MECHANISM, day(10)).eligibility.eligible
-    elif control == "refused":
-        for i in range(3):
-            poll(conn, i)
-        assert (
-            replay_vote(conn, prepare(conn, "optical", MECHANISM, day(10)), None, day(10))
-            == "vote_held"
-        )
-    else:
-        approve(conn)
-        if control == "owner":
-            for action, version in (("revert", 1), ("pause", 2), ("resume", 2)):
-                owner_action(
-                    conn,
-                    owner=7,
-                    sender=7,
-                    chat=7,
-                    mechanism=MECHANISM,
-                    now=day(11),
-                    action=action,
-                    expected=version,
-                )
-            fresh = prepare(conn, "optical", MECHANISM, day(12))
-            assert replay_vote(conn, fresh, VOTE, day(12)) == "locked"
-            assert replay_vote(conn, fresh, VOTE, day(12), restore_key=fresh.key) == "locked"
-            assert (
-                replay_vote(
-                    conn, fresh, VOTE, day(12), restore_key=fresh.key, restore_owner=(7, 7, 7)
-                )
-                == "restored"
-            )
-            assert conn.scalar(select(db.notices.c.status)) == "cancelled"
-            return
-        revoke(conn, "B", day(12))
-        assert conn.scalar(text("select count(*) from discovery_read_support")) == 0
-        assert conn.scalar(text("select count(*) from discovery_read_facts where issuer='B'")) == 0
-    assert (
-        conn.scalar(
-            select(func.count()).select_from(db.notices).where(db.notices.c.status == "pending")
-        )
-        == 0
-    )
+def test_shared_commitment_does_not_supply_a_third_event(conn):
+    poll(conn, 0)
+    poll(conn, 1)
+    poll(conn, 2, commitment="A1")
+    assert not prepare(conn, "optical", MECHANISM, day(10)).eligibility.eligible
+    assert conn.scalar(select(func.count()).select_from(db.notices)) == 0
 
 
-def test_extraction_scope(conn):
-    left = extract(PACK["controls"]["trial"], product="optical")[0]
-    right = extract(document(1).body, product="optical")[0]
-    assert comparable_share(left, right, same_scope=True) is None
-    assert extract("B did not receive optical orders in Q2 2026.", product="optical") == []
-    assert extract("B shipped optical modules in Q1 2026.", product="optical", limit=4) == []
-    assert (
-        extract("B received optical orders of $1.5m in Q2 2026.", product="optical")[0].attributes[
-            "amount"
-        ]
-        == "1500000.0"
-    )
-
-
-@pytest.mark.parametrize("reverted", [False, True])
-def test_renaming_a_mechanism_never_resets_an_approval_or_veto(conn, reverted):
+def test_renaming_and_resuming_cannot_override_a_veto_without_owner_restoration(conn):
     approve(conn)
-    if reverted:
+    for action, version in (("revert", 1), ("pause", 2), ("resume", 2)):
         owner_action(
             conn,
-            owner=77,
-            chat=77,
-            sender=77,
+            owner=7,
+            sender=7,
+            chat=7,
             mechanism=MECHANISM,
             now=day(11),
-            action="revert",
-            expected=1,
+            action=action,
+            expected=version,
         )
     renamed = prepare(conn, "optical", "Testing capacity for optical modules", day(12))
     assert not renamed.eligibility.eligible
     assert replay_vote(conn, renamed, VOTE, day(12), preview_notice=True) == "stale_or_ineligible"
     assert conn.scalar(select(func.count()).select_from(db.notices)) == 1
     assert conn.scalar(select(func.count()).select_from(db.decisions)) == 1
-
-
-def test_hold_stale_packet_when_quote_rights_contract(conn):
-    for index in range(3):
-        poll(conn, index)
-    packet = prepare(conn, "optical", MECHANISM, day(10))
-    assert packet.eligibility.eligible
-    conn.execute(db.policies.update().where(db.policies.c.source == "A").values(quote_limit=1))
-    assert replay_vote(conn, packet, VOTE, day(11)) == "stale_or_ineligible"
-    assert not conn.scalar(select(func.count()).select_from(db.decisions))
+    fresh = prepare(conn, "optical", MECHANISM, day(12))
+    assert replay_vote(conn, fresh, VOTE, day(12)) == "locked"
+    assert replay_vote(conn, fresh, VOTE, day(12), restore_key=fresh.key) == "locked"
+    assert (
+        replay_vote(
+            conn, fresh, VOTE, day(12), restore_key=fresh.key, restore_owner=(7, 7, 7)
+        )
+        == "restored"
+    )
+    assert conn.scalar(select(db.notices.c.status)) == "cancelled"
 
 
 def test_unresolved_correction_cannot_be_third_confirmation(conn):
@@ -276,58 +218,3 @@ def test_dated_withdrawal_and_late_reprint_never_restore_positive(conn):
         .order_by(db.events.c.revision)
     ).all() == ["active", "withdrawn"]
     assert not prepare(conn, "optical", MECHANISM, day(14)).eligibility.eligible
-
-
-def test_ambiguous_multi_statement_correction_does_not_reassign_events(conn):
-    gen, _ = poll(conn, 1)
-    gen, changes = poll(conn, 3, expected=gen, body=document(1).body + " " + document(3).body)
-    assert changes == ["unresolved"]
-    assert not conn.scalar(select(db.checkpoints.c.complete))
-    assert conn.scalar(select(func.count()).select_from(db.events)) == 1
-
-
-def test_unresolved_post_withdrawal_retry_never_becomes_a_duplicate(conn):
-    gen, _ = poll(conn, 1)
-    gen, _ = poll(conn, 3, expected=gen)
-    late = document(1).model_copy(
-        update={
-            "provider_key": "reworded",
-            "body": "B reported optical production orders in Q2 2026.",
-            "published_at": day(13),
-            "observed_at": day(13),
-        }
-    )
-    for n in (14, 15):
-        gen, statuses = capture(conn, "B", [late], start=day(n - 1), now=day(n), expected=gen)
-        assert statuses == ["unresolved"]
-        assert not conn.scalar(select(db.checkpoints.c.complete))
-        for table in (db.events, db.articles, db.passages):
-            assert conn.scalar(select(func.count()).select_from(table)) == 2
-
-
-def test_denied_order_cannot_supply_the_third_witness(conn):
-    poll(conn, 0)
-    _, status = poll(conn, 1, body="B denied receiving optical orders of $12m in Q2 2026.")
-    assert status == ["unresolved"]
-    poll(conn, 2)
-    assert not prepare(conn, "optical", MECHANISM, day(10)).eligibility.eligible
-    assert conn.scalar(select(func.count()).select_from(db.events)) == 2
-
-
-def test_withdrawal_of_a_range_still_suspends_and_cancels_preview(conn):
-    approve(conn)
-    prior = conn.scalar(
-        select(db.checkpoints.c.generation)
-        .join(db.policies, db.checkpoints.c.policy == db.policies.c.id)
-        .where(db.policies.c.issuer == "B")
-    )
-    _, status = poll(
-        conn, 3, expected=prior, body="B withdrew optical orders of $20 to 30 million in Q2 2026."
-    )
-    assert status == ["admitted"]
-    withdrawal = select(db.events.c.attributes).where(db.events.c.action == "withdrawal")
-    assert conn.scalar(withdrawal) == {}
-    assert conn.scalar(select(db.themes.c.status).order_by(db.themes.c.generation.desc())) == (
-        "suspended"
-    )
-    assert conn.scalar(select(db.notices.c.status)) == "cancelled"

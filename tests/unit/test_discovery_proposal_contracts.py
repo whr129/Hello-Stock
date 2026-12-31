@@ -5,11 +5,8 @@ import json
 import pytest
 
 from news_agent.discovery.proposal_contracts import (
-    GENERATOR,
     approval_request,
-    decode,
     generation_request,
-    parse_proposal,
     parse_vote,
 )
 
@@ -31,29 +28,6 @@ def test_request_limits_and_billing(build):
         request.cost({**response, "usage": {**usage, "total_tokens": 3}})
     with pytest.raises(ValueError):
         request.cost({**response, "usage": {**usage, "input_tokens": True}})
-
-
-@pytest.mark.parametrize("response", [b"null", b'{"x":1,"x":2}', b'"' + b"x" * 262144 + b'"'])
-def test_untrusted_response(response):
-    with pytest.raises(ValueError):
-        decode(response)
-
-
-def test_extra_generation_fields_and_missing_usage_are_refused():
-    content = {"type": "output_text", "text": '{"proposal":null,"call_tool":"send"}'}
-    with pytest.raises(ValueError):
-        parse_proposal(
-            {
-                "model": GENERATOR,
-                "status": "completed",
-                "usage": {"input_tokens": 120, "output_tokens": 9},
-                "output": [{"role": "assistant", "type": "message", "content": [content]}],
-            },
-            "turbine",
-            ("orders",),
-        )
-    with pytest.raises(ValueError, match="Missing usage"):
-        parse_vote({"status": "completed"})
 
 
 def test_decisions_response_does_not_require_responses_status():

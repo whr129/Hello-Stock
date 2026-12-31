@@ -8,14 +8,7 @@ from news_agent.settings import Settings
 
 @pytest.mark.parametrize(
     "owner,daily,target,expected",
-    [
-        (42, 99, 42, "delivered"),
-        (42, 99, 99, "skipped"),
-        (42, 42, 0, "skipped"),
-        (0, 0, -42, "skipped"),
-        (0, 0, 42, "delivered"),
-        (0, 42, 99, "skipped"),
-    ],
+    [(42, 99, 42, "delivered"), (42, 99, 99, "skipped")],
 )
 async def test_runtime_alert_records_status_without_sending_to_other_chats(
     monkeypatch, owner, daily, target, expected

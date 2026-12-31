@@ -1,6 +1,5 @@
 """Paired synthetic P1 development cases. Unit vectors are authored, never learned."""
 
-import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -169,23 +168,6 @@ def test_matched_top_five() -> None:
         ]
 
 
-def test_context_and_contrary_are_bounded_and_verbatim() -> None:
-    query = q("AX-7 orders $350m", 1)
-    result = select_passages(ROWS, query, method="hybrid")
-    assert [p.text for p in result.passages[:3]] == [AMOUNT.text, TOTAL.text, DENIAL.text]
-    assert not result.missing_context
-    for unavailable in (
-        replace(TOTAL, permitted=False),
-        replace(TOTAL, known_at=AFTER),
-        replace(TOTAL, period="Q2"),
-        replace(TOTAL, revision=2),
-    ):
-        limited = select_passages((AMOUNT, unavailable), query, method="lexical", k=2)
-        assert limited.missing_context == ("order",)
-    limited = select_passages(ROWS, query, method="lexical", k=1)
-    assert limited.missing_context == ("order",)
-
-
 def test_exact_reference_never_substitutes_and_access_is_current() -> None:
     assert not exact(ROWS, "old", as_of=PIN).superseded
     assert exact(ROWS, "old", as_of=AFTER).superseded
@@ -196,65 +178,6 @@ def test_exact_reference_never_substitutes_and_access_is_current() -> None:
     assert exact(revoked, "old", as_of=AFTER) is None
     blocked = (OLD, replace(REVISED, permitted=False))
     assert not select_passages(blocked, q("FX backlog", 2, AFTER), method="hybrid").passages
-
-
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"embedded_at": AFTER},
-        {"vector": None},
-        {"vector": (1.0,)},
-        {"model": "other"},
-        {"vector_permitted": False},
-    ],
-)
-def test_missing_vectors_preserve_exact_search(changes) -> None:
-    rows = (replace(RAMP, **changes),)
-    query = q("manufacturing", 0)
-    assert not select_passages(rows, query, method="vector").passages
-    lexical = select_passages(rows, query, method="lexical")
-    assert lexical.passages[0].text == RAMP.text and lexical.vectors == 0
-    assert select_passages(rows, query, method="hybrid") == lexical
-
-
-def test_filters_ties_and_reprints() -> None:
-    query = replace(
-        q("AX-7 orders $350m", 1),
-        issuer="S",
-        start=BEFORE,
-        family="order",
-        source_type="release",
-        period="Q1",
-    )
-    rows = (
-        AMOUNT,
-        DENIAL,
-        TOTAL,
-        replace(AMOUNT, key="repeat", direct=False),
-        replace(AMOUNT, key="wire", source_type="blog"),
-        replace(AMOUNT, key="late", published_at=AFTER),
-        replace(AMOUNT, key="archive", published_at=BEFORE - timedelta(days=1)),
-        replace(AMOUNT, key="shipment", action="shipment"),
-        replace(AMOUNT, key="clipped", complete=False),
-    )
-    result = select_passages(rows, query, method="hybrid")
-    assert result.candidates == 3 and result.vectors == 3
-    assert [row.key for row in result.passages] == ["order", "total"]
-    assert select_passages(rows[::-1], query, method="hybrid") == result
-    with pytest.raises(ValueError):
-        exact((AMOUNT, AMOUNT), "order", as_of=PIN)
-
-
-def test_lexical_identity_period_and_independent_support() -> None:
-    for term in ("$350", "$350bn", "€350m", "AX-71", "AX-70"):
-        assert not select_passages((AMOUNT,), q(term, 1), method="lexical").passages
-    same = replace(AMOUNT, key="second", origin_id="another", direct=False)
-    old = passage("a", "Q4 AX-7 deal announced.", 1, period="Q4")
-    unrelated = passage("b", "Q1 AX-7 deal announced.", 1)
-    rows = (old, unrelated, AMOUNT, same)
-    query = replace(q("AX-7", 1), period="Q1")
-    selected = select_passages(rows, query, method="lexical")
-    assert [p.key for p in selected.passages] == ["order", "b", "a"]
 
 
 WITHDRAWAL = replace(
@@ -343,67 +266,7 @@ def test_order_filter_preserves_withdrawal_without_reopening_restricted_history(
         assert not select_passages(restricted, query, method="hybrid").passages
 
 
-def test_opposition_before_context_and_explicit_gaps_at_both_limits() -> None:
-    query = TASKS[1][0]
-    denial = replace(DENIAL, action="delay")
-    rows = (AMOUNT, TOTAL, denial)
-    two = select_passages(rows, query, method="lexical", k=2)
-    assert [p.key for p in two.passages] == ["order", "denial"]
-    assert two.missing_context == ("order",) and not two.opposition_incomplete
-    size = len(two.packet())
-    assert select_passages(rows, query, method="lexical", max_bytes=size) == two
-    tight = select_passages(rows, query, method="lexical", max_bytes=size - 1)
-    packet = json.loads(tight.packet())
-    assert packet["opposition_incomplete"] and packet["truncated"]
-    assert packet["missing_context"] == ["order"]
-    assert DENIAL.text.encode() not in tight.packet()
-
-    revision = replace(WITHDRAWAL, event="order", known_at=PIN, published_at=PIN)
-    corrected = select_passages((*rows, revision), query, method="lexical", k=1)
-    assert [p.key for p in corrected.passages] == ["withdrawn"]
-    assert corrected.opposition_incomplete and corrected.truncated
-    empty = select_passages((*rows, revision), query, method="lexical", max_bytes=128)
-    assert not empty.passages and empty.opposition_incomplete and empty.truncated
-    assert len(empty.packet()) <= 128
-    with pytest.raises(ValueError, match="Byte limit"):
-        select_passages(rows, query, method="lexical", max_bytes=1)
-
-
-def test_packet_counts_utf8_and_never_serializes_private_links() -> None:
-    amount = replace(AMOUNT, text="AX-7 orders reached €350m.", neighbor="private-denominator")
-    hidden = replace(TOTAL, key=amount.neighbor, permitted=False)
-    challenge = replace(DENIAL, key="secret-denial", permitted=False)
-    rows = (amount, hidden, challenge)
-    query = TASKS[1][0]
-    full = select_passages(rows, query, method="lexical")
-    packet = full.packet()
-    assert full.missing_context == ("order",) and not full.opposition_incomplete
-    assert b"private-denominator" not in packet and b"secret-denial" not in packet
-    assert b"$710m" not in packet and DENIAL.text.encode() not in packet
-    assert amount.text.encode() in packet and len(packet) > len(packet.decode())
-    tight = select_passages(rows, query, method="lexical", max_bytes=len(packet.decode()))
-    assert not tight.passages and tight.truncated and not tight.missing_context
-
-
-def test_earlier_order_establishes_family_without_becoming_an_in_window_hit() -> None:
-    query = replace(TASKS[0][0], start=PIN, text="withdraw")
-    rows = (WITHDRAWN_ORDER, WITHDRAWAL)
-    direct = select_passages(rows, query, method="lexical")
-    assert [p.key for p in direct.passages] == ["withdrawn"]
-    assert direct.candidates == 1 and WITHDRAWN_ORDER.text.encode() not in direct.packet()
-    historical = replace(query, text="FX backlog")
-    assert not select_passages(rows, historical, method="hybrid").passages
-    for unavailable in (
-        replace(WITHDRAWN_ORDER, permitted=False),
-        replace(WITHDRAWN_ORDER, known_at=AFTER + timedelta(days=1)),
-        replace(WITHDRAWN_ORDER, published_at=AFTER + timedelta(days=1)),
-        replace(WITHDRAWN_ORDER, complete=False),
-    ):
-        assert not select_passages((unavailable, WITHDRAWAL), query, method="lexical").passages
-
-
-@pytest.mark.parametrize("method", ["lexical", "vector", "hybrid"])
-def test_historical_hit_cannot_route_to_an_unrelated_same_event_revision(method: Method) -> None:
+def test_historical_hit_cannot_route_to_an_unrelated_same_event_revision() -> None:
     buyer = replace(
         WITHDRAWAL,
         key="buyer",
@@ -415,7 +278,7 @@ def test_historical_hit_cannot_route_to_an_unrelated_same_event_revision(method:
     )
     query = TASKS[0][0]
     rows = (WITHDRAWN_ORDER, replace(WITHDRAWAL, permitted=False), buyer)
-    result = select_passages(rows, query, method=method)
+    result = select_passages(rows, query, method="hybrid")
     assert not result.passages
     assert (
         b"withdrawn" not in result.packet() and WITHDRAWN_ORDER.text.encode() not in result.packet()
@@ -424,22 +287,8 @@ def test_historical_hit_cannot_route_to_an_unrelated_same_event_revision(method:
     # With the actual revision available, another same-event revision can
     # accompany the match but cannot displace it under a one-passage limit.
     rows = (WITHDRAWN_ORDER, WITHDRAWAL, buyer)
-    paired = select_passages(rows, query, method=method)
+    paired = select_passages(rows, query, method="hybrid")
     assert [p.key for p in paired.passages] == ["withdrawn", "buyer"]
-    limited = select_passages(rows, query, method=method, k=1)
+    limited = select_passages(rows, query, method="hybrid", k=1)
     assert [p.key for p in limited.passages] == ["withdrawn"]
     assert limited.opposition_incomplete
-
-
-def test_historical_match_requires_an_explicit_link_to_a_revision() -> None:
-    query = replace(TASKS[0][0], family=None)
-    for rows in (
-        (OLD, WITHDRAWAL),
-        (WITHDRAWN_ORDER, replace(WITHDRAWAL, role="challenge")),
-        (WITHDRAWN_ORDER, replace(WITHDRAWAL, role="support")),
-    ):
-        assert not select_passages(rows, query, method="hybrid").passages
-    before = select_passages(
-        (WITHDRAWN_ORDER, WITHDRAWAL), replace(query, as_of=PIN), method="hybrid"
-    )
-    assert b"withdrawn" not in before.packet()

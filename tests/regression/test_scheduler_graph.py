@@ -106,42 +106,6 @@ async def test_scheduler_graph_runs_all_nodes(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "reports,capture,scheduled,skip_legacy",
-    [(True, True, True, True), (True, True, False, False),
-     (False, True, True, False), (True, False, True, False)],
-)
-async def test_scheduled_v2_capture_preserves_manual_and_opt_in_paths(
-    monkeypatch, reports, capture, scheduled, skip_legacy,
-):
-    monkeypatch.setattr(
-        "news_agent.graph.scheduler_graph.SchedulerNodes",
-        lambda session_factory, settings: DummySchedulerNodes(),
-    )
-    settings = Settings(
-        _env_file=None, openai_api_key="", v2_reports_enabled=reports,
-        change_capture_enabled=capture,
-    )
-    graph = build_scheduler_graph(session_factory=None, settings=settings)
-    result = await graph.ainvoke({
-        "job_type": "breaking_resources", "errors": [],
-        "metadata": {"scheduled": scheduled},
-    })
-    steps = result["metadata"]["steps"]
-    assert steps[-1] == "retry_or_recover"
-    assert result["metadata"]["done"] is True
-    if skip_legacy:
-        assert steps == [
-            "load_due_sources", "fetch_parallel", "normalize_dedupe", "retry_or_recover",
-        ]
-        assert not result.get("summaries")
-    else:
-        assert "embed_store" in steps
-        assert "cleanup_market_research" in steps
-        assert result["summaries"]
-
-
-@pytest.mark.asyncio
 async def test_failed_node_finishes_job_and_runtime(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock

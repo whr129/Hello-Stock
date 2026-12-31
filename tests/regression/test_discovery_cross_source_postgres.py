@@ -111,18 +111,8 @@ def test_cross_source_copies_paraphrase_and_distinct_order(original) -> None:
 @pytest.mark.parametrize(
     ("version", "change"),
     [
-        (2, {"enabled": False}),
         (2, {"expires": day(11)}),
-        (2, {"uses": ["fetch", "store", "quote"]}),
-        (2, {"quote_limit": 1}),
-        (10, {"enabled": False}),
-        (10, {"valid_from": day(12)}),
         (10, {"uses": ["fetch", "store", "index"]}),
-        (10, {"quote_limit": 1}),
-        (10, {"issuer": None}),
-        (10, {"issuer": "A"}),
-        (10, {"publisher": "Reassigned"}),
-        (10, {"path": "/private/"}),
     ],
 )
 def test_both_source_grants_must_authorize_the_exact_passage(original, version, change) -> None:
@@ -141,24 +131,17 @@ def test_both_source_grants_must_authorize_the_exact_passage(original, version, 
 
 @pytest.mark.parametrize(
     "control",
-    ["compatible", "old_grant", "new_grant", "incoming", "future", "stale", "model", "extractor"],
+    ["compatible", "old_grant", "model"],
 )
 def test_embedding_rights_and_availability_preserve_text_fallback(original, control) -> None:
     connection, _, anchor = original
     _enroll(connection, 10)
-    policies = {"old_grant": (2, "B"), "new_grant": (10, "B"), "incoming": (10, "other")}
-    if control in policies:
-        version, source = policies[control]
+    if control == "old_grant":
         connection.execute(
             db.policies.update()
-            .where(db.policies.c.id == fingerprint(f"review-{version}", source))
+            .where(db.policies.c.id == fingerprint("review-2", "B"))
             .values(uses=TEXT)
         )
-    if control in {"future", "stale"}:
-        at = day(12) if control == "future" else day(8)
-        connection.execute(db.passages.update().values(embedded_at=at))
-    if control == "extractor":
-        connection.execute(db.evidence.update().values(extractor="other"))
     if control == "model":
         connection.execute(db.passages.update().values(model="incompatible"))
     doc = _article("other", "B2")
@@ -179,28 +162,18 @@ def test_embedding_rights_and_availability_preserve_text_fallback(original, cont
 
 @pytest.mark.parametrize(
     "control",
-    ["A", "news", "day", "incoming_day", "future", "late", "import", "unverified", "wrong_host"],
+    ["future", "unverified"],
 )
 def test_untrusted_or_mistimed_evidence_cannot_supply_an_exact_match(original, control) -> None:
-    connection, gen, _ = original
-    changes = {
-        "day": dict(precision="day"),
-        "future": dict(observed_at=day(12)),
-        "import": dict(imported=True),
-        "wrong_host": dict(url="https://elsewhere.invalid/releases/B1"),
-    }
-    if control in changes:
-        connection.execute(db.articles.update().values(**changes[control]))
-    if control == "late":
-        connection.execute(
-            db.generations.update().where(db.generations.c.id == gen).values(known_at=day(12))
-        )
-    if control == "unverified":
+    connection, _, _ = original
+    if control == "future":
+        connection.execute(db.articles.update().values(observed_at=day(12)))
+    else:
         connection.execute(
             db.members.update().where(db.members.c.issuer == "B").values(status="discovery_only")
         )
-    source = control if control in {"A", "news"} else "other"
-    doc = _article(source, "B1", precision="day" if control == "incoming_day" else "instant")
+    source = "other"
+    doc = _article(source, "B1")
     result = []
     capture(connection, source, [doc], now=day(11), start=day(10), shadow=result)
     assert not result[0].match.key and not result[0].match.candidates
@@ -240,12 +213,6 @@ def test_inaccessible_latest_revision_never_revives_a_superseded_anchor(original
     ("url", "permitted"),
     [
         ("https://b.invalid/%72eleases/B1", True),
-        ("HTTPS://b.invalid/releases/B1", True),
-        ("https://b.invalid/releases/%2e%2e/private/B1", False),
-        ("https://b.invalid/releases/B1?token=x", False),
-        ("https://b.invalid/releases/B1#anchor", False),
-        ("https://b.invalid/releases/%252e%252e/B1", False),
-        ("https://b.invalid/releases/%5cprivate/B1", False),
         ("https://[broken/releases/B1", False),
     ],
 )

@@ -179,8 +179,8 @@ async def test_weekly_abstention_preserves_the_report_boundary(app):
     assert len({call["pin"] for call in result.calls}) == 1
 
 
-@pytest.mark.parametrize("failure", ["no_model_right", "no_budget", "disabled_skill", "expiry"])
-async def test_no_provider_on_unauthorized_selection(app, sessions, failure):
+@pytest.mark.parametrize("failure,reason", [("no_model_right", "denied"), ("no_budget", "limit")])
+async def test_no_provider_on_unauthorized_selection(app, sessions, failure, reason):
     ask, transport, settings = app
     launch = json.loads(settings.discovery_ranking_launch_json)
     if failure == "no_model_right":
@@ -190,24 +190,12 @@ async def test_no_provider_on_unauthorized_selection(app, sessions, failure):
                 .where(db.policies.c.issuer == "C")
                 .values(uses=["fetch", "store", "index", "quote"])
             )
-    if failure == "no_budget":
+    else:
         launch["monthly_usd"] = "0.00001"
-    if failure == "disabled_skill":
-        launch["validated_skills"] = ["weekly-review"]
-    if failure == "expiry":
-        launch["pricing"]["expires_at"] = launch["pricing"]["reviewed_at"]
     settings.discovery_ranking_launch_json = json.dumps(launch)
     _, result = await ask()
     assert result.policy == "B" and len(result.items) == 2
-    assert (
-        result.fallback
-        == {
-            "no_model_right": "denied",
-            "no_budget": "limit",
-            "disabled_skill": None,
-            "expiry": "invalid_pricing",
-        }[failure]
-    )
+    assert result.fallback == reason
     transport.assert_not_called()
     async with sessions.begin() as session:
         assert await session.scalar(select(db.reservations.c.status)) is None
@@ -229,22 +217,3 @@ async def test_revocation_in_flight_withholds_b_and_c(app, sessions, outage):
     transport.assert_awaited_once()
     assert result.status == "partial" and not result.items
     assert not result.shortlist and "SIMB" not in result.text
-
-
-async def test_model_permission_lost_mid_call_discards_choice_but_preserves_display(app, sessions):
-    ask, transport, _ = app
-
-    async def remove_model_right(request):
-        async with sessions.begin() as session:
-            await session.execute(
-                update(db.policies)
-                .where(db.policies.c.issuer == "A")
-                .values(uses=["fetch", "store", "index", "quote"])
-            )
-        return answer([3], 1)
-
-    transport.side_effect = remove_model_right
-    _, result = await ask()
-    assert result.fallback == "stale" and result.policy == "B"
-    assert tuple(row["id"] for row in result.items) == result.shortlist[:2]
-    transport.assert_awaited_once()

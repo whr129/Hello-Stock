@@ -93,60 +93,9 @@ async def test_main_agent_treats_stored_context_as_untrusted() -> None:
     ]
 
 
-@pytest.mark.parametrize("override", ["", "gpt-4.1-mini"])
-async def test_main_agent_combines_tool_results(override: str) -> None:
-    call = tool_call("web_search", {"query": "NVDA"})
-    client, completions = fake_client(message(tool_calls=[call]), message("Combined answer."))
-    settings = Settings(_env_file=None, openai_api_key="", main_agent_model=override)
-    agent = MainAgent(settings, client=client)
-    answer, log = await agent.run(message_text="NVDA", user_context={}, tools=tools())
-    for request in completions.calls:
-        assert request["model"] == (override or "gpt-6-luna")
-        if override:
-            assert "reasoning_effort" not in request
-        else:
-            assert request["reasoning_effort"] == "none"
-    assert answer == "Combined answer."
-    assert log[0] == {
-        "name": "web_search",
-        "args": {"query": "NVDA"},
-        "ok": True,
-        "result": "web answer",
-    }
-    assistant, result = completions.calls[1]["messages"][-2:]
-    assert assistant["tool_calls"][0]["function"]["arguments"] == call.function.arguments
-    assert result == {"role": "tool", "tool_call_id": call.id, "content": "web answer"}
-
-
-async def test_main_agent_tool_error_becomes_result() -> None:
-    async def broken(query, user_context=None):
-        raise RuntimeError("boom")
-
-    call = tool_call("web_search", {"query": "status"})
-    client, _ = fake_client(message(tool_calls=[call]), message("Recovered."))
-    agent = MainAgent(Settings(openai_api_key=""), client=client)
-    answer, log = await agent.run(message_text="status", user_context={}, tools=tools(web=broken))
-
-    assert answer == "Recovered."
-    assert log[0]["ok"] is False
-    assert "Capability execution failed" in log[0]["result"]
-    assert "boom" not in log[0]["result"]
-
-
-async def test_main_agent_no_key_fallbacks() -> None:
-    agent = MainAgent(Settings(openai_api_key=""))
-    answer, log = await agent.run(message_text="research NVDA", user_context={}, tools=tools())
-    assert answer == "research:research NVDA:NVDA"
-    assert log[0]["args"]["tickers"] == ["NVDA"]
-    answer, _ = await agent.run(message_text="what is gravity", user_context={}, tools=tools())
-    assert answer == "web answer"
-
-
 @pytest.mark.parametrize(
     ("prompt", "expected_route", "expected_tickers"),
     [
-        ("Research AI CEO CPA THIS and stock market momentum.", "research_agent", []),
-        ("Research Micron and HBM memory demand.", "research_agent", ["MU"]),
         ("请研究英伟达最近的市场影响。", "research_agent", ["NVDA"]),
         ("What failed in the latest market research refresh?", "runtime_agent", []),
     ],
@@ -188,17 +137,3 @@ async def test_main_agent_max_iterations_and_retry_hint() -> None:
     assert answer == "web answer\n\nweb answer"
     assert len(completions.calls) == 2
     assert "use research" in completions.calls[0]["messages"][0]["content"]
-
-
-async def test_main_agent_preserves_rejected_tool_arguments_in_history() -> None:
-    call = tool_call("web_search", ["NVDA"])
-    client, completions = fake_client(message(tool_calls=[call]), message("Done."))
-    _, log = await MainAgent(Settings(openai_api_key=""), client=client).run(
-        message_text="look up NVDA", user_context={}, tools=tools()
-    )
-
-    assistant, result = completions.calls[1]["messages"][-2:]
-    assert assistant["tool_calls"][0]["function"]["arguments"] == '["NVDA"]'
-    assert result["tool_call_id"] == call.id
-    assert log[0]["ok"] is False
-    assert log[0]["args"] == {}

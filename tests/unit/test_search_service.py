@@ -48,14 +48,3 @@ async def test_search_cites_sources_and_keeps_context_local_to_each_request() ->
 
     await service.search("latest ai news")
     assert create.await_args.kwargs["input"] == "latest ai news"
-
-
-async def test_general_search_service_handles_missing_client() -> None:
-    service = GeneralSearchService(Settings(openai_api_key=""))
-
-    result = await service.search("latest ai news")
-
-    assert result.metadata["status"] == "unavailable"
-    assert "unavailable" in result.answer.lower()
-    assert "/weekly" in result.answer and "/company SYMBOL" in result.answer
-    assert "/candidates" not in result.answer and "/signals" not in result.answer

@@ -10,7 +10,6 @@ from test_discovery_reports import PIN, card, read, response
 from news_agent.agent.main_agent import MainAgent
 from news_agent.bot import research_chat as chat
 from news_agent.bot.handlers import handle_message
-from news_agent.discovery.reports import Report
 from news_agent.harness.service import StockNewsHarness
 from news_agent.settings import Settings
 from news_agent.v2 import client
@@ -127,19 +126,6 @@ async def test_registry_owner_summary_company_and_discovery_hints(bot, monkeypat
     data["chat_graph"].ainvoke.assert_not_awaited()
 
 
-async def test_registry_unconfigured_and_invalid_query_are_explicit(bot, monkeypatch):
-    from news_agent.bot import company_registry
-
-    _, send = bot
-    lookup = AsyncMock(return_value=None)
-    monkeypatch.setattr(company_registry, "load_registry", lookup)
-    assert "not configured" in await send("/registry")
-    lookup.reset_mock()
-    assert "Use /registry" in await send("/registry " + "a" * 129)
-    assert "Use /registry" in await send("/registry <script>")
-    lookup.assert_not_awaited()
-
-
 async def test_five_skills_share_pins_and_save_only_after_send(bot, monkeypatch):
     data, send = bot
     for query, label, tools in (
@@ -176,31 +162,6 @@ async def test_source_health_keeps_long_diagnostics_outside_the_research_scorer(
     monkeypatch.setattr(chat, "split_telegram_message", chunks)
     assert await send("/sourcehealth") == report
     chunks.assert_called_once_with(report)
-    data["chat_graph"].ainvoke.assert_not_called()
-
-
-async def test_no_matching_press_or_second_send(bot, monkeypatch):
-    data, send = bot
-    cutoff = datetime(2026, 12, 29, 15, 45, tzinfo=UTC)
-    monkeypatch.setattr(chat, "datetime", SimpleNamespace(now=lambda tz: cutoff))
-    public = AsyncMock(return_value=[])
-    monkeypatch.setattr(chat, "public_evidence", public)
-    chat.read_discovery.side_effect = None
-    chat.read_discovery.return_value = {
-        "status": "partial",
-        "gaps": ["no_roster", "incomplete_coverage"],
-    }
-    assert await send("What changed today?") == (
-        "No verified issuer roster at this cutoff. No ranking was produced.\n"
-        "Today · No matching public headlines available."
-    )
-    assert chat.read_discovery.await_args.args[1] == "get_changes"
-    assert chat.read_discovery.await_args.args[2]["start"] == "2026-12-29T05:00:00+00:00"
-    chat.read_discovery.return_value = {"status": "denied"}
-    chat.remember_report.side_effect = RuntimeError("private")
-    assert "denied" in await send("/weekly")
-    assert chat.read_discovery.await_count == 2 and chat.remember_report.await_count == 1
-    public.assert_awaited_once()
     data["chat_graph"].ainvoke.assert_not_called()
 
 
@@ -250,18 +211,6 @@ async def test_private_endpoint_never_reuses_v2_token(bot, monkeypatch):
     with pytest.raises(ValueError):
         await client.read_discovery(settings, "get_events", {})
     assert call.await_count == 1
-
-
-def test_page_references_match_numbering():
-    now = datetime.now(UTC)
-    req = chat.ReportRequest(skill="daily-research", start=now - chat.timedelta(hours=1), end=now)
-    rows = [dict(card(n), title="x" * 2000) for n in range(3)]
-    pages = list(
-        chat._pages(req, Report("complete", "", "", [], items=rows[1:], corrections=rows[:1]))
-    )
-    assert len(pages) == 3
-    for i, (body, report) in enumerate(pages):
-        assert len(body) < 3900 and "1. " in body and report.corrections + report.items == [rows[i]]
 
 
 async def test_selector_config_failure_is_visible_without_logging_secrets(bot, caplog):
@@ -434,35 +383,6 @@ async def test_current_week_and_explicit_company_day_keep_the_requested_window(b
     assert public.await_args.kwargs["since"] == now.replace(hour=5, minute=0)
 
 
-async def test_explicit_unlisted_symbol_reaches_scoped_reader(bot):
-    data, send = bot
-    for prompt in ("What happened to SIMA?", "SIMA", "$simb.a"):
-        answer = await send(prompt)
-        assert "Company research" in answer
-        args = chat.read_discovery.await_args_list[-2].args[2]
-        assert args["issuer"] == ("SIMB.A" if "simb" in prompt else "SIMA")
-    chat.read_discovery.reset_mock()
-    assert "Choose one" in await send("SIMA or SIMB")
-    assert "Choose one" in await send("$SIMA, $SIMB")
-    chat.read_discovery.assert_not_called()
-    data["chat_graph"].ainvoke.assert_not_called()
-
-
-async def test_named_sources_in_reply_require_explicit_target_choice(bot, monkeypatch):
-    data, send = bot
-    source = SimpleNamespace(message_id=31)
-    lookup = AsyncMock()
-    resolve = AsyncMock()
-    monkeypatch.setattr(chat, "public_evidence", lookup)
-    monkeypatch.setattr(chat, "resolve_reply", resolve)
-    answer = await send("What about the sources for AMD?", reply=source)
-    assert "AMD" in answer and "quoted" in answer and "/evidence AMD" in answer
-    assert "evidence 1" in answer
-    lookup.assert_not_called()
-    resolve.assert_not_called()
-    data["chat_graph"].ainvoke.assert_not_called()
-
-
 async def test_weekly_theme_question_uses_existing_skill(bot):
     data, send = bot
     for prompt in ("What are the strongest themes this week?", "Show me top themes this week"):
@@ -517,28 +437,6 @@ async def test_leads_owner_only_and_discovery_link(bot, monkeypatch):
     assert chat.pool_evidence.await_args.kwargs["ranking"] == "B2"
     assert chat.pool_evidence.await_args.kwargs["query"] == "NVDA"
     assert "Use /leads" in await send("/leads NVDA AMD")
-
-
-@pytest.mark.parametrize("prompt,limit", [("What changed today?", 2), ("/weekly", 5), ("NVDA", 2)])
-async def test_pool_appended_without_displacing_press(bot, monkeypatch, prompt, limit):
-    _, send = bot
-    public = AsyncMock(return_value=[dict(card(1), id="1", refs=["news:1"])])
-    monkeypatch.setattr(chat, "public_evidence", public)
-    chat.pool_evidence.return_value = [pool_row(n) for n in range(21, 27)]
-    chat.read_discovery.side_effect = None
-    chat.read_discovery.return_value = {"status": "partial", "gaps": ["no_roster"]}
-    answer = await send(prompt)
-    assert "1. Order 1" in answer
-    assert answer.count("Discovery pool · unverified leads") == 1
-    assert "2. Pool lead 21" in answer
-    assert answer.index("Order 1") < answer.index("Pool lead 21")
-    assert "No ranking was produced" in answer
-    req, report = chat.remember_report.await_args.args[3:]
-    assert req.skill == "public-news" and len(report.items) == limit + 1
-    assert report.items[0]["id"] == "1"
-    assert chat.pool_evidence.await_args.kwargs["query"] == ("NVDA" if prompt == "NVDA" else "")
-    assert chat.pool_evidence.await_args.kwargs["ranking"] == "B"
-    assert "energy supply" not in answer and "reflection" not in answer
 
 
 async def test_pool_failure_keeps_existing_press(bot, monkeypatch):

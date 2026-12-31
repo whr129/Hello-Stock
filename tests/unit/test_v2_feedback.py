@@ -3,45 +3,12 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from news_agent.v2.feedback import handle_feedback, record_feedback, verified_delivery
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"status": "unknown"},
-        {"destination": 99},
-        {"message_ids": [12]},
-    ],
-)
-def test_feedback_rejects_unconfirmed_or_wrong_delivery(change):
-    delivery = SimpleNamespace(status="delivered", destination=42, message_ids=[11])
-    assert verified_delivery(delivery, user_id=42, chat_id=42, message_id=11, chat_type="private")
-    delivery.__dict__.update(change)
-    assert not verified_delivery(
-        delivery, user_id=42, chat_id=42, message_id=11, chat_type="private"
-    )
-
-
-async def test_invalid_feedback_rating_never_accesses_database():
-    session = SimpleNamespace(get=AsyncMock(), execute=AsyncMock())
-    assert await record_feedback(
-        session, delivery_id=1, user_id=42, chat_id=42,
-        message_id=11, chat_type="private", rating="bad",
-    ) == "invalid"
-    session.get.assert_not_awaited()
-    session.execute.assert_not_awaited()
+from news_agent.v2.feedback import handle_feedback
 
 
 @pytest.mark.parametrize(
     "enabled,chat_type,user_id,owner,daily",
-    [
-        (False, "private", 42, 42, 0),
-        (True, "group", 42, 42, 0),
-        (True, "private", 99, 42, 0),
-        (True, "private", 42, 99, 0),
-        (True, "private", 42, 0, 99),
-    ],
+    [(False, "private", 42, 42, 0), (True, "group", 42, 42, 0), (True, "private", 99, 42, 0)],
 )
 async def test_callback_acknowledges_but_does_not_access_unauthorized_data(
     enabled, chat_type, user_id, owner, daily

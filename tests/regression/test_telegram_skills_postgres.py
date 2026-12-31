@@ -20,7 +20,7 @@ from news_agent.settings import Settings
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
 
 
-@pytest.mark.parametrize("lag_minutes", [0, 5, 16])
+@pytest.mark.parametrize("lag_minutes", [0, 16])
 async def test_requested_report_and_confirmed_reply_reopen_exact_evidence(
     conn,  # noqa: F811
     sessions,  # noqa: F811

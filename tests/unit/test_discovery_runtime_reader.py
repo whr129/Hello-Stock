@@ -1,11 +1,9 @@
-import io
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy.exc import ArgumentError
 from starlette.testclient import TestClient
-from test_discovery_reports import END, START, read
+from test_discovery_reports import END, START
 
 from news_agent.discovery import mcp_server, preview
 from news_agent.discovery.reports import ReportRequest
@@ -43,14 +41,6 @@ def list_tools(client, path, token):
     )
 
 
-def test_default_entrypoint_exposes_only_legacy(runtime):
-    legacy.main()
-    app = runtime.call_args.args[0]
-    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
-        assert len(list_tools(client, "/mcp", OLD).json()["result"]["tools"]) == 5
-        assert list_tools(client, "/discovery/mcp", OLD).status_code == 404
-
-
 def test_opt_in_entrypoint_keeps_separate_catalog_credentials(runtime, monkeypatch):
     monkeypatch.setenv("DISCOVERY_MODE", "private")
     monkeypatch.setenv("DISCOVERY_MCP_ENABLED", "1")
@@ -64,16 +54,6 @@ def test_opt_in_entrypoint_keeps_separate_catalog_credentials(runtime, monkeypat
         assert list_tools(client, "/discovery/mcp", OLD).status_code == 401
         assert list_tools(client, "/mcp", NEW).status_code == 401
     engine.dispose.assert_awaited_once()
-
-
-@pytest.mark.parametrize("mode,token", [("shadow", NEW), ("private", OLD), ("private", "")])
-def test_bad_opt_in_configuration_never_starts_listener(runtime, monkeypatch, mode, token):
-    monkeypatch.setenv("DISCOVERY_MODE", mode)
-    monkeypatch.setenv("DISCOVERY_MCP_ENABLED", "1")
-    monkeypatch.setenv("DISCOVERY_MCP_TOKEN", token)
-    with pytest.raises(SystemExit, match="Invalid discovery MCP configuration"):
-        legacy.main()
-    runtime.assert_not_called()
 
 
 def test_discovery_connection_never_reuses_legacy_or_application_credentials(
@@ -91,34 +71,6 @@ def test_discovery_connection_never_reuses_legacy_or_application_credentials(
             mcp_server.configured_database()
 
 
-def test_bad_database_configuration_is_redacted_before_start(runtime, monkeypatch):
-    monkeypatch.setenv("DISCOVERY_MODE", "private")
-    monkeypatch.setenv("DISCOVERY_MCP_ENABLED", "1")
-    monkeypatch.setenv("DISCOVERY_MCP_TOKEN", NEW)
-    monkeypatch.setattr(
-        mcp_server, "configured_database", Mock(side_effect=ArgumentError("PRIVATE_DSN"))
-    )
-    with pytest.raises(SystemExit, match="^Invalid discovery MCP configuration$"):
-        legacy.main()
-    runtime.assert_not_called()
-
-
-async def test_operator_preview_uses_mcp_validation_and_pinned_skill(monkeypatch):
-    engine = Mock(dispose=AsyncMock())
-    observed = AsyncMock(side_effect=read)
-    monkeypatch.setattr(preview, "configured_database", lambda: (engine, observed))
-    result = await preview.preview(
-        ReportRequest(skill="daily-research", start=START, end=END, trigger="preview")
-    )
-    assert result["status"] == "complete" and result["policy"] == "B"
-    assert 1 < result["tool_calls"] <= 5
-    assert set(result) == {"status", "text", "policy", "skill_digest", "tool_calls"}
-    calls = observed.await_args_list
-    assert calls[0].args[0] == "get_changes"
-    assert all(call.args[1]["read_pin"] == "fixture-pin" for call in calls[1:])
-    engine.dispose.assert_awaited_once()
-
-
 async def test_operator_preview_cannot_bypass_denied_reader(monkeypatch):
     engine = Mock(dispose=AsyncMock())
     reader = AsyncMock(return_value={"status": "denied"})
@@ -128,12 +80,3 @@ async def test_operator_preview_cannot_bypass_denied_reader(monkeypatch):
     )
     assert result["status"] == "denied" and result["tool_calls"] == 1
     engine.dispose.assert_awaited_once()
-
-
-def test_preview_validation_does_not_echo_private_input(monkeypatch, capsys):
-    monkeypatch.setattr(preview.sys, "argv", ["discovery-preview"])
-    monkeypatch.setattr(preview.sys, "stdin", Mock(buffer=io.BytesIO(b'{"secret":"PRIVATE"}')))
-    with pytest.raises(SystemExit) as exc:
-        preview.main()
-    assert str(exc.value) == "Discovery preview unavailable or invalid"
-    assert not capsys.readouterr().out

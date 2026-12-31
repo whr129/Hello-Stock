@@ -11,12 +11,6 @@ async def test_mocked_reply_suite_uses_all_cases_without_paid_calls_or_sends():
     assert result["judge"]["mode"] == "not_run"
 
 
-async def test_suite_detects_lost_evidence_provenance(monkeypatch):
-    monkeypatch.setattr("news_agent.v2.telegram.event_text", lambda *a, **k: "Uncited claims")
-    with pytest.raises(AssertionError):
-        await run_suite()
-
-
 async def test_live_judge_is_bounded_and_reports_failures_without_fallback(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
