@@ -53,6 +53,7 @@ _INCIDENTAL = re.compile(
 )
 _CHANNEL = re.compile(
     r"\b(?:via|using|used|powered by|built on|compatible with|available (?:on|at)|sold (?:on|at)|"
+    r"por meio de|lewat|prin|через|"
     r"(?:post(?:s|ed)?|shar(?:e|es|ed)|stream(?:s|ed)?|watch|follow|live)"
     r"(?:\s+\w+){0,3}\s+on|en direct sur|disponible en|disponivel no|"
     r"compared (?:to|with)|compares? (?:to|with)|versus|vs\.?)\s+$",
@@ -61,7 +62,7 @@ _CHANNEL = re.compile(
 _SOCIAL_CONTEXT = re.compile(
     r"(?:\b(?:followers?|seguidores|abonn[ée]s|follower|status|fotos?|videos?|"
     r"message|post|posted|posts|kritik|teilte|subscribers?)"
-    r"(?:\s+(?:on|auf|sur|en|no|de|do|bei))?|\b(?:lewat|v[íi]a|chủ))\s+$",
+    r"(?:\s+(?:on|auf|sur|en|no|de|do|bei))?|\b(?:lewat|v[íi]a|chủ|por|по))\s+$",
     re.I,
 )
 _SOCIAL_LABEL = re.compile(
@@ -87,6 +88,13 @@ _OTHER_LAUNCH = re.compile(
     re.I,
 )
 _STOLEN_GOODS = re.compile(r"\b(?:stolen|arrested with|seized)\s+$", re.I)
+_SEIZED_PRODUCTS = re.compile(
+    r"\b(?:zaplijeni\w+|заплен\w+|украден\w+|έκλεψαν)\b", re.I
+)
+_PRODUCT_REFERENCE = re.compile(
+    r"(?:\b(?:chips?|чип\w*|τσιπ)\s+(?:(?:на|της|της εταιρείας)\s+)?)$", re.I
+)
+_COMPETITOR_REFERENCE = re.compile(r"\bконкурент(?:а|ом)?\s+$", re.I)
 _CLAUSE = re.compile(r"[;!?—]|\b(?:while|whereas|but|as)\s+", re.I)
 _PLATFORM_IMPACT = re.compile(
     r"^\s+(?:groups?|pages?|channels?|accounts?|profiles?)\s+"
@@ -122,6 +130,12 @@ def _mention(company: Company, title: str) -> re.Match | None:
         if _PLATFORM_IMPACT.search(after):
             return match
         if _STOLEN_GOODS.search(before) and re.match(r"\s+(?:chips|phones|devices)\b", after, re.I):
+            continue
+        if _SEIZED_PRODUCTS.search(prefix) and (
+            _PRODUCT_REFERENCE.search(prefix) or re.match(r"\s+čip\w*", after, re.I)
+        ):
+            continue
+        if _COMPETITOR_REFERENCE.search(before):
             continue
         if match[0].casefold() in {"instagram", "facebook", "whatsapp", "youtube"} and (
             _SOCIAL_CONTEXT.search(prefix)

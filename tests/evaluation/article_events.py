@@ -134,3 +134,27 @@ def local_citation(body: str, prediction: dict) -> str:
     if prediction["evidence"] in matches:
         return prediction["evidence"]
     return matches[0] if matches else "none"
+
+
+def expanded_request(body: str, *, short: bool) -> Request:
+    from news_agent.discovery.article_events import questions
+
+    request = event_request(body, short=short)
+    packet = json.loads(request.body["input"])
+    names, items = questions(packet["paragraphs"])
+    # Match the baseline's negative control without admitting it as an extracted company.
+    packet["candidates"] = {f"c{i}": name for i, name in enumerate(names)}
+    items.append(request.body["questions"][-1])
+    request.body.update(input=json.dumps(packet, ensure_ascii=False), questions=items)
+    return request
+
+
+def expanded_candidate(request: Request, payload: dict) -> dict:
+    from news_agent.discovery.article_events import resolve_parties
+
+    result = candidate(request, payload)
+    packet = json.loads(request.body["input"])
+    names = packet["candidates"]
+    predicted = [names[k] if k != "Nvidia" else k for k in result["companies"]]
+    result["companies"] = resolve_parties("\n".join(packet["paragraphs"].values()), predicted)
+    return result

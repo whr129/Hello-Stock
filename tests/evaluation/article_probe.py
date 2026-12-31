@@ -118,11 +118,13 @@ def download(client: httpx.Client, source: dict, now: datetime) -> dict:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--holdout", action="store_true")
+    cohort = parser.add_mutually_exclusive_group()
+    for name in ("holdout", "fresh", "validation", "blind", "lockbox"):
+        cohort.add_argument(f"--{name}", dest="cohort", action="store_const", const=name)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    sources = SOURCES.with_name("article_holdout.csv") if args.holdout else SOURCES
+    sources = SOURCES.with_name(f"article_{args.cohort}.csv") if args.cohort else SOURCES
     with sources.open() as stream:
         entries = list(csv.DictReader(stream))
     results = []

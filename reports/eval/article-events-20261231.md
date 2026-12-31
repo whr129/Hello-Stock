@@ -2,6 +2,8 @@
 
 31 December 2026 · Local pre-deployment evaluation · [Headline comparison](headline-importance-all-20261231.md) · [Article results CSV](article-events-20261231.csv)
 
+[Follow-up on 368 publisher hosts and 64 releases](publisher-grounding-20261231.md) supersedes the download coverage and cost estimates below.
+
 **Use Decisions for every permitted, deduplicated GDELT lead. Keep automatic article extraction off.** The new policy covered 66 more useful stories in the ten-day replay for an estimated $0.96 more per month. The best article method returned a fully supported result on only four of eight fresh releases.
 
 ## 1. Which links are worth opening?

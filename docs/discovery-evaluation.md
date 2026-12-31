@@ -26,6 +26,7 @@ one unsafe approval behind hundreds of routine successes.
 | [Fresh headline validation](../reports/eval/headline-importance-fresh-20261231.md) | 311 unseen headlines, 280 dated in the window, five diagnostic replays | V3 gained seven useful headlines but covered 34/67 stories versus 35/67 for V1. All five replays returned refusals. Hold deployment and address skipped and repeated coverage. |
 | [Ten-day shortlist comparison](../reports/eval/headline-importance-multiday-20261231.md) | 1,118 headlines, 1,042 live Decisions calls, three untouched validation dates | Final holdout coverage rose from 25/105 to 58/105 useful stories. Precision fell from 96.8% to 88.1%. This comparison used a keyword shortlist. |
 | [All deduplicated leads and event extraction](../reports/eval/article-events-20261231.md) | Ten-day replay and 48 live calls on 24 UK regulator releases | Decisions plus fallback covered 224/275 useful stories. Five paragraphs plus local citation matching supported 4/8 fresh cases. Keep article extraction experimental. |
+| [Publisher access, attribution and grounding](../reports/eval/publisher-grounding-20261231.md) | 368 publisher hosts, 963 live headline calls and 274 live extraction calls | 216 pages passed the text and date screen. Seven fewer incidental links. Only 2/10 supported events on the final unseen releases. Keep automated extraction off. |
 
 ## How a run works
 

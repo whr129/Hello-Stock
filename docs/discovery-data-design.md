@@ -119,8 +119,11 @@ when enabled. A probability of at least 0.50 selects a link for reading. No
 direct picks bypass the model. When the score is unavailable, the deterministic
 screen supplies the reading priority. A valid low score always wins.
 
-The [paired evaluation](../reports/eval/article-events-20261231.md) measures
-headline coverage and article extraction separately. Automatic publisher access
+The [publisher evaluation](../reports/eval/publisher-grounding-20261231.md) measures
+retrieval and event extraction separately. The experimental [event check](../src/news_agent/discovery/article_events.py)
+proposes company names from a permitted release, asks Decisions for the action and
+parties, then checks local sentences and a limited set of linked paragraphs.
+These candidates cannot add a ticker or verify an event. Automatic publisher access
 remains off. [Setup and rollback](v2-capture.md#headline-reading-queue).
 
 **Target.** Screen both coverage groups locally. Include NYSE aliases and
