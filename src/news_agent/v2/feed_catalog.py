@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 import feedparser
 
 HALTS = "https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts"
+GAL_TERMS = "https://gdeltproject.org/about.html"
 GAL = "https://data.gdeltproject.org/gdeltv3/gal/feed.rss"
 # Extending the collection catalog must not expand paid alert assessment.
 ALERT_ISSUERS = frozenset({"AMD", "INTC", "INTU", "KLAC", "MCHP", "MRVL", "TER", "NVDA", "TSLA"})
@@ -225,6 +226,12 @@ def tesla_non_release(entry: dict) -> bool:
     )
 
 
+def company_term(pattern: str) -> str:
+    # Latin names can adjoin Han, kana or Hangul particles without a space.
+    boundary = r"[^\W\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]"
+    return rf"(?<!{boundary})(?:{pattern})(?!{boundary})"
+
+
 def matched_headlines(
     entries: Iterable[dict], members: list[dict]
 ) -> Iterator[tuple[str, str, list[str]]]:
@@ -243,8 +250,8 @@ def matched_headlines(
             if name.strip():
                 names.setdefault(name.casefold().strip(), set()).add(ticker)
     terms = [re.escape(k) for k, owners in names.items() if len(owners) == 1]
-    pattern = re.compile(r"(?<!\w)(?:" + "|".join(terms) + r")(?!\w)") if terms else None
-    marked = re.compile(r"(?<!\w)(?:\$|NASDAQ:\s*)([A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)*)(?!\w)")
+    pattern = re.compile(company_term("|".join(terms))) if terms else None
+    marked = re.compile(company_term(r"(?:\$|NASDAQ:\s*)([A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)*)"))
     for entry in entries:
         title, url = entry.get("title"), entry.get("link")
         if not isinstance(title, str) or not isinstance(url, str) or len(url) > 2048:

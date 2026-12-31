@@ -19,6 +19,20 @@ Use the issuer's release for what the company announced. Keep separate reporting
 for context, verification and leads outside direct coverage. A discovery
 headline cannot stand in for a missing official release or mark a company covered.
 
+## Cleaning and duplicate handling
+
+| Step | Rule |
+| --- | --- |
+| Clean | Strip HTML, hidden text, control characters and extra spaces. Keep numeric signs, units and dates. Remove tracking parameters from ordinary news links, retaining the original link. Official release checks use their own URL rules. |
+| Resolve one feed item | Match the source's item ID or canonical URL before applying item limits. Select the newest reliably dated revision. If conflicting versions tie or lack reliable dates, keep unrelated items and flag the poll as incomplete. An old RSS replay cannot displace a known correction. |
+| Find exact copies | Match normalized headline **and** body. Keep each publisher's receipt and original evidence link. |
+| Group likely rewrites | Within 36 hours, shortlist similar stories and check the claims. Group high-confidence matches for display. Keep conflicting figures, periods, revisions and withdrawals separate. |
+
+The [capture rules](v2-capture.md#discovery-and-search) keep GDELT leads and
+opted-in RSS stories separate. A headline group grants no verified event,
+issuer vote, alert eligibility or permission to fetch an article. Grouping
+uses local processing and any existing eligible vectors.
+
 ## Company registry
 
 The latest `company_registry` row is the collection list. Each change adds one
@@ -207,10 +221,11 @@ python -m news_agent.v2.health
 ```
 
 The scheduler samples one public GDELT feed about every 15 minutes. No company
-list leaves the host. Save at most 250 unique matching URLs per poll, with
+list leaves the host. Save each distinct matching URL in the bounded feed with
 title, candidate tickers, observation time and a scope fingerprint. Ignore
-repeated windows and feeds over 30 minutes old. Collection triggers no article
-fetches, embeddings, events, paid decisions or notifications. The owner can
+repeated windows and feeds over 30 minutes old. The [reading queue](v2-capture.md#headline-reading-queue)
+uses local rules until the separate Decisions worker is authorized. Reading
+priority cannot trigger article fetches, embeddings, events or notifications. The owner can
 [request unverified links](telegram-upgrade.md#five-minute-check) in Telegram.
 
 **Future source improvement.** Review frequent leads outside direct coverage

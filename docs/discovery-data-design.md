@@ -63,19 +63,31 @@ without discarding other evidence or managing a separate fact lifecycle.
 
 **V2 today.** The [GDELT collector](../src/news_agent/v2/headlines.py) matches
 names, aliases and marked tickers locally about every 15 minutes. It checks feed
-windows and stores up to 250 distinct matching HTTPS links per poll with titles,
+windows and stores distinct matching HTTPS links from each accepted poll with titles,
 possible tickers, roster fingerprint and observation and feed times. Feed time
 cannot establish publication. Unchanged repeats are skipped. Changed matches
-create revisions. No article fetch, embedding, event, model call or alert follows.
+create revisions. Reading priority stays separate from evidence and alerts.
 
 **Owner reads.** [The pool reader](../src/news_agent/bot/pool_evidence.py) checks
 the enabled collector, current scope and latest revision on every request.
-It samples the newest 40 matches per UTC hour after applying the requested
-window and ticker. [Company attribution](../src/news_agent/v2/pool.py) then
+It takes the latest link per saved story per UTC hour before applying the
+40-story hourly limit. Exact observation lookups bypass that sample.
+[Company attribution](../src/news_agent/v2/pool.py) then
 checks each stored ticker hint against the displayed headline. It drops
 incidental platform, product and supplier mentions, keeps separately involved
 companies and rechecks the requested ticker. This can only narrow the set
 of hints. Stored observations and the collection scope stay intact.
+
+Collection and attribution recognize registered names next to Han characters.
+[Additional business cues](../src/news_agent/ingestion/business_cues.py)
+cover selected international reports of incidents, regulation, financing,
+contracts and other business changes. A cue can surface an unverified lead.
+It confers no rights, issuer vote or alert priority.
+
+For syndication, require the same complete headline after stripping a known
+publisher credit, compatible company and revision context, matching body
+when present and a direct match within 36 hours. Keep unknown publisher labels
+separate. All original observation IDs remain available for permitted follow-ups.
 
 Local screening keeps business cues, suppresses obvious consumer and investment commentary, and
 orders leads with B's event comparator. A figure or correction earns priority
@@ -99,6 +111,20 @@ for that observation, and the same display guards as the bot. Otherwise
 the model receives only bounded derived signals. Keep publisher links,
 article bodies, database keys and saved conversations out of the packet.
 This evaluation has no scheduled or Telegram model path.
+
+**Article-opening priority.** After company attribution and deduplication,
+the [review worker](../src/news_agent/v2/headline_review.py) sends every permitted
+new GDELT lead through the same [Decisions question](../src/news_agent/v2/importance.py)
+when enabled. A probability of at least 0.50 selects a link for reading. No
+direct picks bypass the model. When the score is unavailable, the deterministic
+screen supplies the reading priority. A valid low score always wins.
+
+The [publisher evaluation](../reports/eval/publisher-grounding-20261231.md) measures
+retrieval and event extraction separately. The experimental [event check](../src/news_agent/discovery/article_events.py)
+proposes company names from a permitted release, asks Decisions for the action and
+parties, then checks local sentences and a limited set of linked paragraphs.
+These candidates cannot add a ticker or verify an event. Automatic publisher access
+remains off. [Setup and rollback](v2-capture.md#headline-reading-queue).
 
 **Target.** Screen both coverage groups locally. Include NYSE aliases and
 product or industry terms so a lead can lack a ticker. Keep bare headlines
@@ -240,8 +266,10 @@ also catches [some rewrites](../src/news_agent/ingestion/dedupe.py) from one
 publisher about one issuer within 36 hours. Cross-publisher accounts of the
 same deal can still appear as separate events.
 
-The [hourly private news queue](v2-capture.md#discovery-and-search) uses hybrid
-retrieval to group likely copies before counting hosts. The enrolled issuer
+The [capture and hourly news workers](v2-capture.md#discovery-and-search) share
+hybrid retrieval. Intake groups likely copies for display while preserving
+separate receipts. The hourly worker rechecks current sources before counting hosts.
+The enrolled issuer
 adapter records the separate Dedup D matcher’s outcomes, fallbacks and truncated
 searches in shadow mode. It keeps the existing commitment identity and correction
 rules. A news lead cannot be copied into the approved issuer ledger.
@@ -327,7 +355,8 @@ the current correction separately. Corrections never wait for a model or a batch
 
 | Task | Responsible component | Boundary |
 | --- | --- | --- |
-| Materiality | Local filters, optional Decisions assessment for shortlisted, permitted articles | Could this change the business outlook? A high score alone authorizes no message. |
+| Reading priority | One Decisions predicate per permitted deduplicated GDELT lead, local fallback | Worth opening? This never verifies an event. |
+| Materiality | Local filters, optional Decisions assessment of admitted evidence | Could this change the business outlook? A high score alone authorizes no message. |
 | Urgency | Existing V2 alert rules and Decisions client | Should this interrupt the owner now? Preserve its trusted sources, budget and delivery checks. |
 | Theme proposal | Generative LLM over grouped, cited events | Suggest a shared change, a name and event references, or return no proposal. |
 | Theme approval | Separate OpenAI Decisions classification after local checks | Approve, hold or reject. The scheduler validates and applies the result. |

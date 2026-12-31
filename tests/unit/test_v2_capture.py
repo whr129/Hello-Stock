@@ -66,6 +66,10 @@ def test_evidence_helpers_do_not_invent_company_relationships():
     assert event_key({}, "https://a.com/1", "title", "text") == event_key(
         {}, "https://b.com/2", "title", "text"
     )
+    for excerpt in ("", "title"):
+        assert event_key({}, "https://a.com/1", "title", excerpt) != event_key(
+            {}, "https://b.com/2", "title", excerpt
+        )
     with pytest.raises(ValueError, match="timezone"):
         evidence_query(datetime(2026, 1, 1))
 

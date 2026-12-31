@@ -51,6 +51,71 @@ def entry():
     }
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_repeated_release_uses_latest_revision_in_both_orders(monkeypatch, reverse):
+    from news_agent.v2 import issuer_feeds
+
+    old = NOW - timedelta(seconds=5)
+    rows = [
+        entry() | {"published": old.isoformat(), "published_parsed": old.utctimetuple()},
+        entry() | {"summary": "Corrected quarterly revenue increased by 12%."},
+    ]
+    if reverse:
+        rows.reverse()
+    monkeypatch.setattr(issuer_feeds, "_fetch", lambda *a: b"rss")
+    monkeypatch.setattr(issuer_feeds.feedparser, "parse", lambda _: SimpleNamespace(
+        bozo=False, version="rss20", entries=rows,
+    ))
+    result = fetch_releases("AMD", limit=3, now=NOW)
+    assert len(result["items"]) == 1
+    assert result["items"][0]["text"] == "Corrected quarterly revenue increased by 12%."
+    assert result["skipped"] == {"duplicate": 1}
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_release_conflict_is_held_while_other_release_survives(monkeypatch, reverse):
+    from news_agent.v2 import issuer_feeds
+
+    rows = [
+        entry(),
+        entry() | {"title": "Withdrawn: AMD reports quarterly results"},
+        entry() | {"link": URL + "-other"},
+    ]
+    if reverse:
+        rows.reverse()
+    monkeypatch.setattr(issuer_feeds, "_fetch", lambda *a: b"rss")
+    monkeypatch.setattr(issuer_feeds.feedparser, "parse", lambda _: SimpleNamespace(
+        bozo=False, version="rss20", entries=rows,
+    ))
+    result = fetch_releases("AMD", limit=3, now=NOW)
+    assert [row["url"] for row in result["items"]] == [URL + "-other"]
+    assert result["skipped"]["conflicting_entries"] == 1
+
+
+def test_dated_update_resolves_same_publication_time_without_changing_event_time(monkeypatch):
+    from news_agent.v2 import issuer_feeds
+
+    original = NOW - timedelta(hours=1)
+    rows = [
+        entry() | {"published": original.isoformat(), "published_parsed": original.utctimetuple()},
+        entry() | {
+            "published": original.isoformat(), "published_parsed": original.utctimetuple(),
+            "title": "Withdrawn: AMD reports quarterly results",
+            "updated": NOW.isoformat(), "updated_parsed": NOW.utctimetuple(),
+        },
+    ]
+    monkeypatch.setattr(issuer_feeds, "_fetch", lambda *a: b"rss")
+    monkeypatch.setattr(issuer_feeds.feedparser, "parse", lambda _: SimpleNamespace(
+        bozo=False, version="rss20", entries=rows,
+    ))
+    for batch in (rows, list(reversed(rows))):
+        rows[:] = batch
+        chosen, = fetch_releases("AMD", limit=3, now=NOW)["items"]
+        assert chosen["title"].startswith("Withdrawn:")
+        assert chosen["published_at"] == original
+        assert chosen["updated_at"] == NOW
+
+
 def test_one_clean_poll_covers_only_its_owner_after_activation():
     feed = source()
     feed.last_success_at = NOW

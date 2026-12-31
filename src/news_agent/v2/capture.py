@@ -5,13 +5,13 @@ import asyncio
 import hashlib
 import json
 import re
-from calendar import timegm
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
 
-from news_agent.ingestion.dedupe import content_hash, exact_content_key
+from news_agent.ingestion.cleaning import feed_update_time
+from news_agent.ingestion.dedupe import content_hash, exact_content_key, normalize_title
 from news_agent.storage.models import Article, ArticleEmbedding, Source
 from news_agent.storage.queries import distinct_on
 from news_agent.v2.event_status import EventStatus
@@ -58,10 +58,9 @@ def item_metadata(item) -> dict:
     for raw_key, key in (("published", "published_raw"), ("updated", "updated_raw")):
         if isinstance(raw.get(raw_key), str):
             metadata[key] = raw[raw_key][:200]
-    if raw.get("updated_parsed"):
-        metadata["updated_parsed"] = datetime.fromtimestamp(
-            timegm(raw["updated_parsed"]), UTC
-        ).isoformat()
+    metadata.pop("updated_parsed", None)
+    if updated := feed_update_time(raw):
+        metadata["updated_parsed"] = updated.isoformat()
     return metadata
 
 
@@ -95,6 +94,8 @@ def event_key(metadata: dict, url: str, title: str, text: str) -> str:
     release = metadata.get("release_id")
     if isinstance(release, str) and release:
         return content_hash(urlsplit(url).hostname or "", release)
+    if not text.strip() or normalize_title(title) == normalize_title(text):
+        return "link:" + hashlib.sha256(url.encode()).hexdigest()
     return "text:" + content_hash(title, text)
 
 
@@ -112,6 +113,7 @@ async def capture_item(
     observed_at: datetime | None = None,
     historical: bool = False,
     archive_before: datetime | None = None,
+    story_batch: list[MarketObservation] | None = None,
 ) -> MarketObservation | None:
     if source.owner_user_id is not None or not source.enabled or not public_url(url):
         return None
@@ -152,6 +154,14 @@ async def capture_item(
     )
     if prior is not None and prior.fingerprint == digest:
         return prior
+    if prior is not None:
+        from news_agent.ingestion.revision_order import stale_rss_revision
+
+        if await stale_rss_revision(
+            session, source, url=url, title=title, body=text, published_at=published_at,
+            metadata=metadata, now=now, prior=prior,
+        ):
+            return prior
     if prior is not None and prior.metadata_json.get("historical_partial"):
         imported_digest = content_hash(
             title,
@@ -169,6 +179,9 @@ async def capture_item(
     # must remain idempotent when a provider repeats an unchanged item.
     if len(text) >= 8000:
         safe_metadata["copy_key"] = exact_content_key(title, text)
+    for key in ("original_url", "original_provider_key"):
+        if metadata.get(key):
+            safe_metadata[key] = metadata[key]
     observation = MarketObservation(
         source_id=source.id,
         source_identity=identity,
@@ -198,6 +211,18 @@ async def capture_item(
     )
     session.add(observation)
     await session.flush()
+    if (
+        story_batch is not None and not historical and prior is None
+        and not safe_metadata.get("withdrawn")
+        and (
+            source.provider == "gdelt_gal"
+            or (
+                source.provider == "rss" and (source.config or {}).get("discovery_enabled") is True
+                and published_at is not None and published_at <= now
+            )
+        )
+    ):
+        story_batch.append(observation)
     if not eligible or historical:
         return observation
     previous_event = None
@@ -475,7 +500,8 @@ async def mark_captured(session, source_id: int, *, through: datetime | None = N
 
 
 async def capture_uncertain(
-    session, source, *, decision, settings, counts: dict, url, title, text, published_at, metadata
+    session, source, *, decision, settings, counts: dict, url, title, text, published_at, metadata,
+    story_batch: list[MarketObservation] | None = None,
 ) -> None:
     """Keep at most five opt-in uncertain items per source and collection run."""
     if (
@@ -499,6 +525,7 @@ async def capture_uncertain(
         published_at=published_at,
         metadata=metadata,
         eligible=False,
+        story_batch=story_batch,
     )
     if row:
         counts[source.id] = counts.get(source.id, 0) + 1

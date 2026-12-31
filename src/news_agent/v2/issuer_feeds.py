@@ -6,15 +6,15 @@ import hashlib
 import json
 import re
 from calendar import timegm
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
-from html.parser import HTMLParser
 from time import perf_counter
 from urllib.request import build_opener
 
 import feedparser
 from sqlalchemy import select
 
+from news_agent.ingestion.cleaning import clean_article_text, select_article_revision
 from news_agent.ingestion.dedupe import content_hash
 from news_agent.ingestion.errors import error_code, retry_after
 from news_agent.ingestion.polling import poll_paused, poll_time, record_poll
@@ -40,32 +40,21 @@ from news_agent.v2.feed_catalog import (
 from news_agent.v2.models import MarketObservation
 
 
-class _VisibleText(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.parts: list[str] = []
-        self.hidden = 0
-
-    def handle_starttag(self, tag, attrs):
-        if tag in {"script", "style"}:
-            self.hidden += 1
-
-    def handle_endtag(self, tag):
-        if tag in {"script", "style"}:
-            self.hidden = max(0, self.hidden - 1)
-        if tag in {"p", "div", "br"}:
-            self.parts.append(" ")
-
-    def handle_data(self, data):
-        if not self.hidden:
-            self.parts.append(data)
-
-
 def clean_text(value: str) -> str:
-    parser = _VisibleText()
-    parser.feed(value[:32_000])
-    parser.close()
-    return re.sub(r"\s+", " ", "".join(parser.parts)).strip()[:8000]
+    return clean_article_text(value[:32_000])[:8000]
+
+
+def _entry_timestamp(entry: dict, field: str) -> datetime | None:
+    # Feedparser also parses date-only values and silently assumes midnight.
+    if not re.search(
+        r"\d{2}:\d{2}(?::\d{2})?\s*(?:UTC|GMT|Z|[+-]\d{2}:?\d{2})$",
+        str(entry.get(field, "")).strip(),
+    ):
+        return None
+    try:
+        return datetime.fromtimestamp(timegm(entry[field + "_parsed"]), UTC)
+    except (KeyError, ValueError, TypeError, OverflowError, OSError):
+        return None
 
 
 def release_entry(ticker: str, entry: dict, now: datetime) -> dict | None:
@@ -74,19 +63,8 @@ def release_entry(ticker: str, entry: dict, now: datetime) -> dict | None:
     if not issuer_release_url(ticker, link):
         return None
     title = clean_text(str(entry.get("title", "")))[:512]
-    if not title:
-        return None
-    # Feedparser also parses date-only values and silently assumes midnight.
-    if not re.search(
-        r"\d{2}:\d{2}(?::\d{2})?\s*(?:UTC|GMT|Z|[+-]\d{2}:?\d{2})$",
-        str(entry.get("published", "")).strip(),
-    ):
-        return None
-    try:
-        published = datetime.fromtimestamp(timegm(entry["published_parsed"]), UTC)
-    except (KeyError, ValueError, TypeError, OverflowError, OSError):
-        return None
-    if published > now:
+    published = _entry_timestamp(entry, "published")
+    if not title or published is None or published > now:
         return None
     body = clean_text(release_text(ticker, entry))
     if body == title:
@@ -106,24 +84,32 @@ def fetch_releases(
     data = feedparser.parse(_fetch(client, ISSUER_FEEDS[ticker][0], 4_000_000))
     if data.bozo or not data.version or not data.entries:
         raise ValueError("Invalid or empty RSS feed")
-    items, seen = [], set()
+    items = []
     sampled_pages = 0
     checks = {}
     pending = 0
     page_error = retry_at = None
     skipped: Counter[str] = Counter()
-    candidates = []
+    grouped = defaultdict(list)
     for entry in data.entries[:200]:
         item = release_entry(ticker, entry, now)
         if item is None:
             benign = ticker == "TSLA" and tesla_non_release(entry)
             skipped["non_release" if benign else "invalid_entry"] += 1
             continue
-        if item["url"] in seen:
-            skipped["duplicate"] += 1
+        updated = _entry_timestamp(dict(entry), "updated")
+        if updated is not None and item["published_at"] < updated <= now:
+            item["updated_at"] = updated
+        grouped[item["url"]].append(item)
+    candidates = []
+    for rows in grouped.values():
+        chosen = select_article_revision(rows, now=now)
+        if chosen is None:
+            skipped["conflicting_entries"] += 1
             continue
-        seen.add(item["url"])
-        candidates.append(item)
+        if len(rows) > 1:
+            skipped["duplicate"] += len(rows) - 1
+        candidates.append(chosen)
     # Prioritize unseen pages, but reserve a recheck slot so a permanently broken
     # new page cannot starve corrections on previously captured URLs.
     inline = [item for item in candidates if len(item["text"]) >= 30]
@@ -234,6 +220,8 @@ async def issuer_source(session, ticker: str) -> Source:
 async def _capture_release(
     session, source: Source, ticker: str, item: dict, observed: datetime
 ) -> None:
+    item = dict(item)
+    updated = item.pop("updated_at", None)
     url = item["url"]
     issuer_id = ISSUER_FEEDS[ticker][2]
     metadata = {
@@ -243,6 +231,8 @@ async def _capture_release(
         "release_id": url,
         "event_type": "issuer_release",
     }
+    if updated is not None:
+        metadata["updated_parsed"] = updated.isoformat()
     if re.match(r"withdrawn\s*:", item["title"], re.I):
         metadata["withdrawn"] = True
 
@@ -262,6 +252,11 @@ async def _capture_release(
     if ticker not in ALERT_ISSUERS or observation is None or observation.article_id is not None:
         return
 
+    if observation.id == prior_id and (
+        observation.title != item["title"] or observation.excerpt != item["text"]
+        or observation.published_at != item["published_at"]
+    ):
+        return
     if not review_eligibility(
         source, observation, member_issuer_ids={issuer_id},
         direct_issuer_ids={issuer_id}, now=observed,
@@ -337,6 +332,7 @@ async def collect_issuer_feeds(
                     batch["page_errors"]
                     + skipped.get("missing_text", 0)
                     + skipped.get("invalid_entry", 0)
+                    + skipped.get("conflicting_entries", 0)
                     + batch.get("unexamined_entries", 0)
                 )
                 config = dict(source.config or {})

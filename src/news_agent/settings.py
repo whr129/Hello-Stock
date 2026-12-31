@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     )
     discovery_capture_roster: str = Field(default="", alias="DISCOVERY_CAPTURE_ROSTER")
     discovery_pool_ranking: Literal["B", "B2"] = Field(default="B", alias="DISCOVERY_POOL_RANKING")
+    headline_review_launch_json: str = Field(
+        default="", alias="HEADLINE_REVIEW_LAUNCH_JSON", repr=False
+    )
     discovery_writer_epoch: int | None = Field(default=None, ge=1, alias="DISCOVERY_WRITER_EPOCH")
     discovery_ranking_launch_json: str = Field(
         default="", alias="DISCOVERY_RANKING_LAUNCH_JSON", repr=False

@@ -1,18 +1,21 @@
-"""Collect configured public headline leads without scoring or opening article links."""
+"""Collect public leads and stage reading priorities without contacting models or publishers."""
 
 import argparse
 import asyncio
 import json
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from time import perf_counter
+from urllib.parse import urlsplit
 from urllib.request import build_opener
 
 import feedparser
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from news_agent.ingestion.cleaning import canonical_article_url, clean_article_text
 from news_agent.ingestion.errors import error_code, retry_after
 from news_agent.ingestion.polling import poll_paused, record_poll
 from news_agent.storage.database import create_session_factory
@@ -110,6 +113,39 @@ def timestamp(value: str | None) -> datetime | None:
     return stamp.astimezone(UTC)
 
 
+def clean_headlines(entries: list[dict], members: list[dict]) -> tuple[list[dict], int, int]:
+    """Hold conflicting titles because a GDELT window is not an article revision clock."""
+    grouped: dict[str, list[dict]] = defaultdict(list)
+    for entry in entries:
+        title, raw_url = entry.get("title"), entry.get("link")
+        if not isinstance(title, str) or not isinstance(raw_url, str) or len(raw_url) > 2048:
+            continue
+        try:
+            parsed = urlsplit(raw_url)
+            if parsed.scheme != "https" or parsed.port not in (None, 443):
+                continue
+            url = canonical_article_url(raw_url)
+            title = clean_article_text(title[:4096])
+            if len(title) > 512:
+                title = title[:511] + "…"
+            if not url or not title or len(url.encode("utf-8")) > 2048:
+                continue
+            title.encode("utf-8")
+        except (ValueError, UnicodeError):
+            continue
+        grouped[url].append({"title": title, "link": url, "original_url": raw_url})
+    cleaned, duplicates, held = [], 0, []
+    for rows in grouped.values():
+        if len({row["title"] for row in rows}) > 1:
+            held.extend(rows)
+            continue
+        duplicates += len(rows) - 1
+        cleaned.append(min(rows, key=lambda row: row["original_url"]))
+    # An unrelated conflict in the world feed cannot block this registry's coverage.
+    conflicts = {url for _, url, _ in matched_headlines(held, members)} if held else set()
+    return cleaned, duplicates, len(conflicts)
+
+
 async def collect_headlines(factory, *, now: datetime | None = None) -> dict:
     injected_now = now
     now = now or datetime.now(UTC)
@@ -167,21 +203,12 @@ async def collect_headlines(factory, *, now: datetime | None = None) -> dict:
         if prior_stamp and stamp <= prior_stamp:
             cursor.cursor = state
             return {"repeated_window": 1, "failed": 0}
-        saved = duplicates = matched = 0
-        seen = set()
-        for title, url, tickers in matched_headlines(entries, manifest["members"]):
-            if url in seen or "\x00" in title or "\x00" in url:
-                continue
-            try:
-                title.encode("utf-8")
-                if len(url.encode("utf-8")) > 2048:
-                    continue
-            except UnicodeEncodeError:
-                continue
-            seen.add(url)
-            matched += 1
-            if matched > 250:
-                break
+        cleaned, feed_duplicates, conflicts = clean_headlines(entries, manifest["members"])
+        originals = {row["link"]: row["original_url"] for row in cleaned}
+        story_batch = []
+        fresh = []
+        duplicates = 0
+        for title, url, tickers in matched_headlines(cleaned, manifest["members"]):
             prior = await session.scalar(
                 select(MarketObservation)
                 .where(
@@ -199,7 +226,7 @@ async def collect_headlines(factory, *, now: datetime | None = None) -> dict:
             ):
                 duplicates += 1
                 continue
-            await capture_item(
+            receipt = await capture_item(
                 session,
                 source,
                 url=url,
@@ -208,27 +235,46 @@ async def collect_headlines(factory, *, now: datetime | None = None) -> dict:
                 published_at=None,
                 observed_at=observed,
                 eligible=False,
+                story_batch=story_batch,
                 metadata={
                     "tickers": tickers,
                     "discovery_only": True,
                     "scope_id": state["scope_id"],
                     "feed_time": stamp.isoformat(),
+                    "original_url": originals[url],
                 },
             )
-            saved += 1
-        source.last_success_at, source.last_error = observed, None
+            if receipt is not None and receipt is not prior:
+                fresh.append(receipt)
+            else:
+                duplicates += 1
+        if story_batch:
+            from news_agent.v2.discovery import group_captured
+
+            await group_captured(session, story_batch)
+        if fresh:
+            from news_agent.v2.headline_review import stage_openings
+
+            await stage_openings(session, fresh, scope)
+        if not conflicts:
+            source.last_success_at = observed
+        source.last_error = "conflicting_entries" if conflicts else None
         record_poll(
-            source, "discovery", observed, duration_ms=int((perf_counter() - started) * 1000)
+            source, "discovery", observed, duration_ms=int((perf_counter() - started) * 1000),
+            error=source.last_error,
         )
-        state["latest_feed_time"] = stamp.isoformat()
+        if not conflicts:
+            state["latest_feed_time"] = stamp.isoformat()
         cursor.cursor = state
         return {
             "configured_members": len(scope.members),
             "fetched": len(entries),
-            "saved": saved,
+            "saved": len(fresh),
             "duplicates": duplicates,
-            "truncated": int(matched > 250),
-            "failed": 0,
+            "feed_duplicates": feed_duplicates,
+            "conflicting_entries": conflicts,
+            "truncated": 0,
+            "failed": int(bool(conflicts)),
         }
 
 
@@ -241,6 +287,11 @@ async def _main(args):
                 raise ValueError("Scope exceeds 1 MB")
             async with factory.begin() as session:
                 result = await configure_scope(session, json.loads(raw))
+        elif args.reading_queue:
+            from news_agent.v2.headline_review import reading_queue
+
+            async with factory() as session:
+                result = await reading_queue(session)
         else:
             result = await collect_headlines(factory)
         print(json.dumps(result, indent=2))
@@ -260,6 +311,7 @@ def main():
         help="Replace the current list with the bundled 100 companies",
     )
     options.add_argument("--once", action="store_true")
+    options.add_argument("--reading-queue", action="store_true")
     args = parser.parse_args()
     try:
         asyncio.run(_main(args))

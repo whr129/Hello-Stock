@@ -1,11 +1,18 @@
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Protocol, SupportsFloat, SupportsIndex
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from news_agent.ingestion.cleaning import (
+    canonical_article_url,
+    clean_article_text,
+    feed_update_time,
+    select_article_revision,
+)
+from news_agent.ingestion.errors import ConflictingFeedEntries
 from news_agent.ingestion.feeds import FeedArticle, parse_feed
 from news_agent.settings import Settings
 from news_agent.storage.models import Source
@@ -25,6 +32,16 @@ class NormalizedIngestItem:
     metadata: dict
 
 
+class FeedItems(list[NormalizedIngestItem]):
+    """Poll counters stay out of immutable article metadata."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cleaning_conflicts = 0
+        self.cleaning_rejected = 0
+        self.cleaning_duplicates = 0
+
+
 class IngestProvider(Protocol):
     def fetch_items(self, source: Source, timeout_seconds: int) -> list[NormalizedIngestItem]:
         raise NotImplementedError
@@ -38,7 +55,10 @@ class RSSIngestProvider:
         if not feed_url:
             raise ValueError("rss source requires a feed URL before it can be fetched")
         articles = parse_feed(feed_url, timeout_seconds=timeout_seconds)
-        return [_map_feed_article(source, article) for article in articles]
+        return _clean_feed_items(
+            [_map_feed_article(source, article) for article in articles],
+            normalize_urls=not bool((source.config or {}).get("research_review_kind")),
+        )
 
 
 class AccountFeedProvider:
@@ -55,6 +75,83 @@ class AccountFeedProvider:
             )
         articles = parse_feed(feed_url, timeout_seconds=timeout_seconds)
         return [_map_feed_article(source, article) for article in articles]
+
+
+def _clean_feed_items(
+    items: list[NormalizedIngestItem], *, normalize_urls: bool = True
+) -> FeedItems:
+    result = FeedItems()
+    records, roots, identities = [], [], {}
+
+    def root(index: int) -> int:
+        while roots[index] != index:
+            roots[index] = roots[roots[index]]
+            index = roots[index]
+        return index
+
+    for item in items:
+        url = canonical_article_url(item.url)
+        title = clean_article_text(item.title)
+        if not url or not title or title == "Untitled":
+            result.cleaning_rejected += 1
+            continue
+        # Regulated-source eligibility must inspect the original URL, without normalization
+        # accidentally making an otherwise disallowed release link eligible.
+        if not normalize_urls:
+            url = item.url
+        external_id = (
+            canonical_article_url(item.external_id) or item.external_id
+            if normalize_urls
+            else item.external_id
+        )
+        metadata = dict(item.metadata)
+        if url != item.url:
+            metadata["original_url"] = item.url
+        if external_id != item.external_id:
+            metadata["original_provider_key"] = item.external_id
+        cleaned = replace(
+            item,
+            url=url,
+            external_id=external_id,
+            title=title,
+            body_text=clean_article_text(item.body_text) if item.body_text else None,
+            author=clean_article_text(item.author) if item.author else None,
+            metadata=metadata,
+        )
+        index = len(records)
+        roots.append(index)
+        records.append(
+            {
+                "title": cleaned.title,
+                "text": cleaned.body_text or "",
+                "published_at": cleaned.published_at,
+                "updated_at": feed_update_time(item.raw_payload),
+                "withdrawn": item.raw_payload.get("withdrawn") is True,
+                "url": url,
+                "provider_key": external_id,
+                "raw_payload": item.raw_payload,
+                "item": cleaned,
+            }
+        )
+        for key in (("url", url), ("id", external_id)):
+            if key in identities:
+                left, right = root(index), root(identities[key])
+                roots[max(left, right)] = min(left, right)
+            identities[key] = index
+    groups: dict[int, list[dict]] = {}
+    for index, record in enumerate(records):
+        groups.setdefault(root(index), []).append(record)
+    now = datetime.now(UTC)
+    for group in groups.values():
+        chosen = select_article_revision(group, now=now)
+        if chosen is None:
+            result.cleaning_conflicts += 1
+            continue
+        result.append(chosen["item"])
+        result.cleaning_duplicates += len(group) - 1
+    if result.cleaning_conflicts and not result:
+        raise ConflictingFeedEntries("Conflicting feed entries have no reliable latest revision")
+    return result
 
 
 class AlphaVantageNewsProvider:
@@ -237,8 +334,11 @@ def _map_feed_article(source: Source, article: FeedArticle) -> NormalizedIngestI
     title = _mapped_string(raw_payload, mapping.get("title_field")) or article.title
     body_text = _mapped_string(raw_payload, mapping.get("body_field")) or article.summary
     author = _mapped_string(raw_payload, mapping.get("author_field")) or article.author
-    external_id = (_mapped_string(raw_payload, mapping.get("external_id_field"))
-                   or _mapped_string(raw_payload, "id") or url)
+    external_id = (
+        _mapped_string(raw_payload, mapping.get("external_id_field"))
+        or _mapped_string(raw_payload, "id")
+        or url
+    )
     return NormalizedIngestItem(
         external_id=external_id,
         url=url,

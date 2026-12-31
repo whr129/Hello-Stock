@@ -5,12 +5,13 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import ValidationError
-from sqlalchemy import exists, func, select, text
+from sqlalchemy import String, exists, func, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import aliased
 
 from news_agent.bot.public_evidence import display_evidence
 from news_agent.storage.models import Source
+from news_agent.storage.queries import distinct_on
 from news_agent.v2.capture import source_identity
 from news_agent.v2.headlines import GAL, IDENTITY, valid_source
 from news_agent.v2.models import MarketObservation, SourceCursor
@@ -63,6 +64,7 @@ async def pool_evidence(
         newer = aliased(MarketObservation)
         base = select(
             MarketObservation.id,
+            MarketObservation.revision,
             MarketObservation.title,
             MarketObservation.url,
             MarketObservation.observed_at,
@@ -95,20 +97,31 @@ async def pool_evidence(
             base = base.where(MarketObservation.observed_at >= start - lookback)
             if target:
                 base = base.where(MarketObservation.metadata_json["tickers"].contains([target]))
-            # Spread the bounded sample across UTC hours instead of dropping older busy days.
-            sampled = base.add_columns(
-                func.row_number()
-                .over(
-                    partition_by=func.date_trunc(
-                        "hour", func.timezone("UTC", MarketObservation.observed_at)
-                    ),
-                    order_by=(
-                        MarketObservation.observed_at.desc(),
-                        MarketObservation.id.desc(),
-                    ),
+            # One slot per saved story per hour, even when a wire floods the poll.
+            hour = func.date_trunc("hour", func.timezone("UTC", MarketObservation.observed_at))
+            story = func.coalesce(
+                MarketObservation.metadata_json["story_root_id"].as_string(),
+                MarketObservation.id.cast(String),
+            )
+            unique = (
+                distinct_on(base.add_columns(hour.label("hour")), hour, story)
+                .order_by(
+                    hour, story, MarketObservation.observed_at.desc(), MarketObservation.id.desc()
                 )
-                .label("hour_rank")
-            ).subquery()
+                .subquery()
+            )
+            sampled = (
+                select(unique)
+                .add_columns(
+                    func.row_number()
+                    .over(
+                        partition_by=unique.c.hour,
+                        order_by=(unique.c.observed_at.desc(), unique.c.id.desc()),
+                    )
+                    .label("hour_rank")
+                )
+                .subquery()
+            )
             base = (
                 select(sampled)
                 .where(sampled.c.hour_rank <= 40)
@@ -136,9 +149,11 @@ async def pool_evidence(
         candidates.append(
             {
                 "id": str(row.id),
+                "revision": row.revision,
                 "title": title,
                 "url": url,
                 "observed_at": row.observed_at,
+                "story_id": str(row.metadata_json.get("story_root_id", row.id)),
                 "tickers": tickers,
             }
         )

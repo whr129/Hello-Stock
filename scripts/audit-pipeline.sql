@@ -58,7 +58,7 @@ SELECT workflow, status, count(*) AS runs,
 FROM runtime_runs
 WHERE trigger = 'scheduler' AND started_at BETWEEN now()-interval '1 day' AND now()
   AND workflow IN ('market_alert_assess','market_alert_deliver','market_alert_collect',
-                   'issuer_releases', 'issuer_collection','headline_discovery')
+                   'issuer_releases', 'issuer_collection','headline_discovery','headline_review')
 GROUP BY workflow,status ORDER BY workflow,status;
 
 -- One partially successful cycle can contain several failed requests.

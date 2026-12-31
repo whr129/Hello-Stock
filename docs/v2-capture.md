@@ -61,17 +61,76 @@ can produce new events. Scoring and publication exclude historical imports.
 `config.discovery_enabled=true` to retain up to five deterministically uncertain items
 per collection run. Explicitly rejected items remain excluded.
 
-The hourly [candidate worker](../src/news_agent/v2/theme_candidates.py) runs locally.
+At capture, [story grouping](../src/news_agent/v2/discovery.py) checks new
+receipts against up to 1,000 recent anchors within 36 hours. RSS uses the
+publication time. GDELT uses observation time within one registry scope.
+The two collections never supply matches for each other. Exact copies need a
+body. A title alone can group a narrow set of guidance, dividend or buyback
+leads when the registered company and ordered, quantified claim agree after
+normalization. A different amount, sign, period or correction stays separate.
+Syndicated headlines can also share a display group when the claim and excerpt
+match after removing a recognized station, publisher or matching domain credit.
+Unknown suffixes stay in the claim or prevent grouping.
+The stored `story_root_id` and `story_match` describe display groups only.
+An exact Telegram reference still resolves its own authorized receipt.
+
+The [lead screen](../src/news_agent/v2/pool.py) removes incidental companies before
+ranking. It recognizes business changes across languages. Repeated outage notices
+with the same issuer and set of at least two registered services share a reading
+slot for six hours. This rule never writes a story root. Revisions, figures and
+recognized status changes keep separate slots.
+
+### Headline reading queue
+
+Inspect the latest 50 selected links with
+`python -m news_agent.v2.headlines --reading-queue`. This reads the current
+registry and public source, excludes withdrawals and superseded rows, and
+opens no URLs. It leaves Telegram B/B2 ordering, reports and alerts unchanged.
+
+Each new attributed lead gets a deterministic fallback in
+`market_observations.metadata_json.opening`. This includes
+revisions. Skip grouped copies and share reading slots across polls for 36
+hours or six hours for repeated service outages. With paid review enabled,
+the separate `headline_review` task checks outstanding leads every minute.
+It processes the current 36-hour window from the approved start time. It
+sends only the guarded title, GDELT credit and ticker hints. Even a local
+reject goes to Decisions. A valid probability replaces the fallback at a
+0.50 cutoff. A refusal, malformed answer or unknown charge keeps the local
+result. No automatic paid retries. Unknown charges block further provider work
+until reconciled. A withdrawal or registry change during a call invalidates
+its result. The ledger still counts the cost.
+
+**Operator setup.** Leave `HEADLINE_REVIEW_LAUNCH_JSON` empty for local-only
+operation. To launch, configure the scheduler with `CHANGE_CAPTURE_ENABLED=true`,
+a provider key and a reviewed [HeadlineLaunch](../src/news_agent/v2/headline_review.py)
+JSON object. Set `approved`, the exact database name, active `scope_id`,
+`monthly_usd` matching any other discovery launch, and a timezone-aware
+`pricing_expires` for the reviewed [Decisions rates](https://developers.openai.com/api/docs/guides/decisions).
+The nested [policy](../src/news_agent/discovery/coverage.py) must cover the
+[GDELT Article List](https://data.gdeltproject.org/gdeltv3/gal/feed.rss),
+[dataset terms](https://gdeltproject.org/about.html), publisher, host, path,
+validity dates, allowed fetch, storage, quotation and model use and a quote
+limit of at most 220 characters sent. Use a valid start time at rollout to
+avoid historical spending. The shared production ceiling is $5 per UTC month.
+Optional work stops at 80% of the authorized amount. Inspect `headline_review`
+traces and the reading queue after the next poll. To roll back, clear the
+launch value and restart the scheduler. Existing scores remain auditable.
+There is no migration, live article downloader or delivery switch in this change.
+
+### Candidate discovery
+
+The hourly [candidate worker](../src/news_agent/v2/theme_candidates.py) reuses these groups.
 
 1. Take up to 1,000 current public observations published and seen in the last 48 hours.
    Exclude disabled sources, withdrawals, backfills, repaired dates and partial history.
 2. Group exact full-text copies. Rank possible rewrites by English headline terms, local
-   TF-IDF cosine similarity over the first 160 body terms and available same-model pgvector
+   TF-IDF cosine similarity over up to 160 body or headline terms and available same-model pgvector
    neighbors. Common boilerplate is dropped from large batches. Reciprocal-rank fusion
-   selects up to ten prior originals to check. Local word counts cannot infer synonyms.
+   selects up to ten prior originals to check. Only explicit financial aliases are normalized.
 3. Require a matching full-body and editorial title variant or a supported same-issuer,
    same-publisher rewrite, compatible context and publication times within 36 hours.
-   A truncated prefix, headline or vector alone cannot merge stories. Keep every source row.
+   Use the narrow headline exceptions above for display. A truncated prefix or vector
+   similarity alone cannot merge stories. Keep every source row.
 4. Find repeated two-word phrases or a configured sector with a shared business action.
    Require three distinct hosts, headlines and content witnesses. Skip known labels and
    write up to 20 new private candidates with evidence IDs. This limit applies to review

@@ -9,8 +9,9 @@ from urllib.parse import urlsplit
 
 from news_agent.discovery.extraction import PROSPECTIVE, UNCERTAIN
 from news_agent.discovery.ranking import rank_research
-from news_agent.ingestion.dedupe import normalize_title
-from news_agent.v2.feed_catalog import ISSUER_FEEDS
+from news_agent.ingestion.business_cues import additional_topic, outage_notice, review_candidate
+from news_agent.ingestion.dedupe import REVISION, REWRITE_WINDOW, normalize_title, syndication_key
+from news_agent.v2.feed_catalog import ISSUER_FEEDS, company_term
 from news_agent.v2.registry import Company
 
 # A category is a retrieval hint only. It cannot establish direction or attribution.
@@ -44,7 +45,6 @@ _TENTATIVE = re.compile(
     r"\b(?:propos\w+|considers?|reportedly|in talks|seeks?|plans?|if|expects?|predicts?)\b", re.I
 )
 
-# shortcut: English headline cues can miss indirect roles. Revisit on fresh labeled dates.
 _INCIDENTAL = re.compile(
     r"^(?:['’]s)?\s+(?:groups?|pages?|channels?|accounts?(?!\s+for\b)|posts?|profiles?|fan clubs?|"
     r"suppliers?|vendors?|resellers?|rivals?|competitors?|customers?|"
@@ -52,14 +52,49 @@ _INCIDENTAL = re.compile(
     re.I,
 )
 _CHANNEL = re.compile(
-    r"\b(?:via|using|powered by|built on|compatible with|available (?:on|at)|sold (?:on|at)|"
+    r"\b(?:via|using|used|powered by|built on|compatible with|available (?:on|at)|sold (?:on|at)|"
+    r"por meio de|lewat|prin|через|"
+    r"(?:post(?:s|ed)?|shar(?:e|es|ed)|stream(?:s|ed)?|watch|follow|live)"
+    r"(?:\s+\w+){0,3}\s+on|en direct sur|disponible en|disponivel no|"
     r"compared (?:to|with)|compares? (?:to|with)|versus|vs\.?)\s+$",
     re.I,
 )
-_OTHER_LAUNCH = re.compile(
-    r"\b(?:launch(?:es|ed)?|unveils?|introduces?|rolls? out|releases?)\b(?!\s+of\b).{0,120}$",
+_SOCIAL_CONTEXT = re.compile(
+    r"(?:\b(?:followers?|seguidores|abonn[ée]s|follower|status|fotos?|videos?|"
+    r"message|post|posted|posts|kritik|teilte|subscribers?)"
+    r"(?:\s+(?:on|auf|sur|en|no|de|do|bei))?|\b(?:lewat|v[íi]a|chủ|por|по))\s+$",
     re.I,
 )
+_SOCIAL_LABEL = re.compile(
+    r"^[\s-]+(?:followers?|subscribers?|gruppe|channel|perfil|cuenta|yazışmalar\w*|"
+    r"threat|scam|hoax)\b",
+    re.I,
+)
+_BACKGROUND = re.compile(r"\bsame (?:time|day|week) as\s+(?:the\s+)?$", re.I)
+_INTRO = re.compile(r"^(?:in the wake of|following|after)\s+(?:the\s+)?$", re.I)
+_SEPARATE_INCIDENT = re.compile(
+    r",\s+[^,]{1,65}\b(?:avoid(?:ed|s)|fends? off|foils?|thwarts?|"
+    r"blocked attacks?|unsuccessful (?:hacks?|attacks?))\b",
+    re.I,
+)
+_PRIOR_INCIDENT = re.compile(
+    r"^(?:['’]s)?\s+(?:(?:AI|data|security|cyber|service)\s+){0,2}"
+    r"(?:breach|hack|attack|outage|scandal)\b",
+    re.I,
+)
+_OTHER_LAUNCH = re.compile(
+    r"\b(?:launch(?:es|ed)?|unveils?|introduces?|rolls? out|releases?)\b"
+    r"(?!\s+(?:of|countdown|pad|window|delay)\b).{0,120}$",
+    re.I,
+)
+_STOLEN_GOODS = re.compile(r"\b(?:stolen|arrested with|seized)\s+$", re.I)
+_SEIZED_PRODUCTS = re.compile(
+    r"\b(?:zaplijeni\w+|заплен\w+|украден\w+|έκλεψαν)\b", re.I
+)
+_PRODUCT_REFERENCE = re.compile(
+    r"(?:\b(?:chips?|чип\w*|τσιπ)\s+(?:(?:на|της|της εταιρείας)\s+)?)$", re.I
+)
+_COMPETITOR_REFERENCE = re.compile(r"\bконкурент(?:а|ом)?\s+$", re.I)
 _CLAUSE = re.compile(r"[;!?—]|\b(?:while|whereas|but|as)\s+", re.I)
 _PLATFORM_IMPACT = re.compile(
     r"^\s+(?:groups?|pages?|channels?|accounts?|profiles?)\s+"
@@ -78,20 +113,50 @@ _ACTS = re.compile(
 )
 
 
-def _involved(title: str, names: re.Pattern, symbols: re.Pattern) -> bool:
+def _mention(company: Company, title: str) -> re.Match | None:
+    names, symbols = _patterns(
+        (company.name.strip(), *company.news_names), (company.ticker, *company.aliases)
+    )
     # A parenthesized ticker is a label on the name, never a second independent role.
     for match in list(names.finditer(title)) or symbols.finditer(title):
-        before = _CLAUSE.split(title[: match.start()])[-1]
+        prefix = title[: match.start()]
+        before = _CLAUSE.split(prefix)[-1]
         after = title[match.end() :]
+        if _PRIOR_INCIDENT.search(after) and (
+            _BACKGROUND.search(prefix)
+            or (_INTRO.search(prefix) and _SEPARATE_INCIDENT.search(after))
+        ):
+            continue
         if _PLATFORM_IMPACT.search(after):
-            return True
+            return match
+        if _STOLEN_GOODS.search(before) and re.match(r"\s+(?:chips|phones|devices)\b", after, re.I):
+            continue
+        if _SEIZED_PRODUCTS.search(prefix) and (
+            _PRODUCT_REFERENCE.search(prefix) or re.match(r"\s+čip\w*", after, re.I)
+        ):
+            continue
+        if _COMPETITOR_REFERENCE.search(before):
+            continue
+        if match[0].casefold() in {"instagram", "facebook", "whatsapp", "youtube"} and (
+            _SOCIAL_CONTEXT.search(prefix)
+            or _SOCIAL_LABEL.search(after)
+            or (
+                prefix.casefold() in {"sur ", "auf ", "en ", "no ", "on "} and after.startswith(",")
+            )
+        ):
+            continue
         if _INCIDENTAL.search(after) or _CHANNEL.search(before):
             continue
         if _INVOLVED.search(before) or _ACTS.search(after) or after.startswith("-backed"):
-            return True
-        if not _OTHER_LAUNCH.search(before):
-            return True
-    return False
+            return match
+        launch = _OTHER_LAUNCH.search(before)
+        if not launch:
+            return match
+        # A known subsidiary can be the object of its own parent's announcement.
+        actor = re.split(r",\s+|\s+and\s+", before[: launch.start()].strip(), flags=re.I)[-1]
+        if len(actor) >= 4 and company.name.casefold().startswith(actor.casefold() + " "):
+            return match
+    return None
 
 
 @lru_cache(maxsize=256)
@@ -99,16 +164,13 @@ def _patterns(names: tuple[str, ...], tickers: tuple[str, ...]) -> tuple[re.Patt
     names_pattern = "|".join(map(re.escape, sorted(set(names), key=len, reverse=True)))
     symbols = "|".join(map(re.escape, tickers))
     return (
-        re.compile(rf"(?<!\w)(?:{names_pattern})(?!\w)", re.I),
-        re.compile(rf"(?<!\w)(?:\$|NASDAQ:\s*)?(?:{symbols})(?!\w)"),
+        re.compile(company_term(names_pattern), re.I),
+        re.compile(company_term(rf"(?:\$|NASDAQ:\s*)?(?:{symbols})")),
     )
 
 
 def headline_mentions(company: Company, title: str) -> bool:
-    patterns = _patterns(
-        (company.name.strip(), *company.news_names), (company.ticker, *company.aliases)
-    )
-    return _involved(title, *patterns)
+    return _mention(company, title) is not None
 
 
 def attributed_leads(
@@ -119,31 +181,88 @@ def attributed_leads(
     result = []
     for row in rows:
         title = row["title"]
-        tickers = [
-            ticker
+        mentions = {
+            ticker: match
             for ticker in row["tickers"]
-            if ticker in companies and headline_mentions(companies[ticker], title)
-        ]
-        if tickers and (target is None or target in tickers):
-            result.append(dict(row, tickers=tickers))
+            if ticker in companies and (match := _mention(companies[ticker], title))
+        }
+        if mentions and (target is None or target in mentions):
+            led = any(not title[: m.start()].strip(" \"'“‘$") for m in mentions.values())
+            lead = dict(row, tickers=list(mentions), company_led=led)
+            if len(mentions) == 1 and row.get("revision", 1) == 1 and outage_notice(title):
+                company = companies[next(iter(mentions))]
+                if len(company.news_names) > 1 and not REVISION.search(title.casefold()):
+                    names, _ = _patterns(tuple(company.news_names), (company.ticker,))
+                    services = {m[0].casefold() for m in names.finditer(title)}
+                    if len(services) >= 2:
+                        lead["outage_services"] = tuple(sorted(services))
+            result.append(lead)
     return result
 
 
-def _screen(rows: Iterable[dict]) -> Iterator[dict]:
-    for row in rows:
+def reading_group(row: dict) -> tuple[tuple, timedelta] | None:
+    """Group repeated notices for reading without merging or discarding sources."""
+    if row.get("revision", 1) != 1:
+        return None
+    services = row.get("outage_services")
+    prefix = services or syndication_key(row["title"], row.get("url"))
+    if not prefix:
+        return None
+    key = prefix, tuple(sorted(row["tickers"])), row.get("scope_id")
+    return key, timedelta(hours=6) if services else REWRITE_WINDOW
+
+
+def _screen(
+    rows: Iterable[dict], *, prefer_source: bool = False, for_review: bool = False
+) -> Iterator[dict]:
+    def order(row: dict) -> tuple:
+        return (_origin(row)[0] if prefer_source else 0, row["observed_at"], row["id"])
+
+    stories = set()
+    syndicated = defaultdict(list)
+    for row in sorted(rows, key=order, reverse=True):
+        story = row.get("scope_id"), row.get("story_id", row["id"])
+        if story in stories:
+            continue
         title = row["title"]
         # A truncated lead can hide the only mention of the matched company.
-        if not row["tickers"] or _NOISE.search(title) or "?" in title or title.endswith("…"):
+        if (
+            not row["tickers"]
+            or _NOISE.search(title)
+            or re.search("[?？]", title)
+            or title.endswith(("…", "..."))
+        ):
             continue
         topics = [topic for topic, cue in _CUES if cue.search(title)]
-        if not topics:
-            continue
+        supplemental = not topics
+        if supplemental:
+            if hint := additional_topic(title):
+                topics = [hint]
+            elif not for_review or not review_candidate(
+                title,
+                prominent=bool(
+                    row.get("company_led") or len(row["tickers"]) > 1 or _FIGURE.search(title)
+                ),
+            ):
+                continue
         period = _PERIOD.search(title)
         if period and int(period[1]) < row["observed_at"].year - 1:
             continue
+        if group := reading_group(row):
+            key, window = group
+            if any(abs(row["observed_at"] - stamp) <= window for stamp in syndicated[key]):
+                continue
+            syndicated[key].append(row["observed_at"])
         tentative = any(rule.search(title) for rule in (UNCERTAIN, PROSPECTIVE, _TENTATIVE))
         quantified = bool(_FIGURE.search(title))
-        yield dict(row, topics=topics, tentative=tentative, quantified=quantified)
+        stories.add(story)
+        yield dict(
+            row,
+            topics=topics,
+            tentative=tentative,
+            quantified=quantified,
+            supplemental=supplemental,
+        )
 
 
 def rank_leads(rows: Sequence[dict], *, limit: int = 10) -> list[dict]:
@@ -174,6 +293,8 @@ def _diverse(ordered: Iterable[dict], limit: int) -> list[dict]:
     first, rest = [], []
     for row in ordered:
         title = normalize_title(row["title"])
+        if row.get("revision", 1) > 1:
+            title = (title, row["id"])
         if title in seen_titles or row["url"] in seen_urls:
             continue
         seen_titles.add(title)
@@ -234,12 +355,20 @@ def rank_leads_b2(
         if since <= row["observed_at"] <= now:
             current.append(row)
         elif since - timedelta(days=1) <= row["observed_at"] < since:
-            prior.add(_CREDIT.sub("", normalize_title(row["title"])))
+            prior.add(
+                (
+                    syndication_key(row["title"], row["url"])
+                    or _CREDIT.sub("", normalize_title(row["title"])),
+                    tuple(sorted(row["tickers"])),
+                )
+            )
 
     ranked = []
     origins = defaultdict(set)
-    for row in _screen(current):
-        title = _CREDIT.sub("", normalize_title(row["title"]))
+    for row in _screen(current, prefer_source=True):
+        title = syndication_key(row["title"], row["url"]) or _CREDIT.sub(
+            "", normalize_title(row["title"])
+        )
         quality, source = _origin(row)
         age = (now - row["observed_at"]).total_seconds() / 3600
         action = _ACTION.search(title)
@@ -257,7 +386,7 @@ def rank_leads_b2(
             + quality
             + 2 ** (1 - age / 24)
             - 2 * row["tentative"]
-            - 3 * (title in prior)
+            - 3 * (row.get("revision", 1) == 1 and (title, tuple(sorted(row["tickers"]))) in prior)
             - 2 * bool(_OPINION.search(title))
         )
         ranked.append((row, points, key, source, title))

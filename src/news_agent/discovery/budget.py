@@ -228,26 +228,23 @@ async def reserve_provider(
         return "fixture_policy"
     await _provider_lock(session, budget)
     key = _provider_key(budget.environment, request)
-    rows = (
-        (
-            await session.execute(
-                select(reservations).where(
-                    reservations.c.ledger.startswith(f"provider:{budget.environment}:")
-                )
-            )
-        )
-        .mappings()
-        .all()
-    )
-    if any(row["id"] == key for row in rows):
+    account = reservations.c.ledger.startswith(f"provider:{budget.environment}:")
+    if await session.scalar(select(reservations.c.id).where(reservations.c.id == key, account)):
         return "duplicate"
-    used = sum(
-        (row["actual"] for row in rows if row["status"] == "settled" and row["ledger"] == period),
-        Decimal(0),
-    )
-    state = budget.check(
-        worker, request, used=used, uncertain=any(row["status"] != "settled" for row in rows)
-    )
+    used, uncertain = (
+        await session.execute(
+            select(
+                func.coalesce(
+                    func.sum(reservations.c.actual).filter(
+                        reservations.c.status == "settled", reservations.c.ledger == period
+                    ),
+                    Decimal(0),
+                ),
+                func.coalesce(func.bool_or(reservations.c.status != "settled"), False),
+            ).where(account)
+        )
+    ).one()
+    state = budget.check(worker, request, used=used, uncertain=uncertain)
     if state != "available":
         return state
     await session.execute(
