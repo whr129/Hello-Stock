@@ -277,7 +277,7 @@ async def test_refresh_forwards_scheduled_origin_to_graph(monkeypatch, scheduled
 async def test_cleanup_compacts_only_polls_before_general_runtime_expiry(monkeypatch):
     from news_agent.scheduler import service
 
-    session = SimpleNamespace(commit=AsyncMock())
+    session = SimpleNamespace(commit=AsyncMock(), execute=AsyncMock(return_value=Mock(rowcount=3)))
     factory = Mock(return_value=nullcontext(session))
     repositories = {}
     for name in (
@@ -298,6 +298,7 @@ async def test_cleanup_compacts_only_polls_before_general_runtime_expiry(monkeyp
     assert poll_cutoff - ordinary_cutoff == timedelta(days=23)
     assert runtime.compact_poll_counters.call_args.kwargs == {"limit": 5000}
     assert result["runtime_poll_runs"] == 5 and result["runtime_runs"] == 2
+    assert result["article_readings"] == 3
     assert [call[0] for call in runtime.method_calls] == [
         "compact_poll_counters", "delete_started_before"
     ]

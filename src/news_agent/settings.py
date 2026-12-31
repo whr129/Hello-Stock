@@ -81,6 +81,9 @@ class Settings(BaseSettings):
     headline_review_launch_json: str = Field(
         default="", alias="HEADLINE_REVIEW_LAUNCH_JSON", repr=False
     )
+    article_reading_launch_json: str = Field(
+        default="", alias="ARTICLE_READING_LAUNCH_JSON", repr=False
+    )
     discovery_writer_epoch: int | None = Field(default=None, ge=1, alias="DISCOVERY_WRITER_EPOCH")
     discovery_ranking_launch_json: str = Field(
         default="", alias="DISCOVERY_RANKING_LAUNCH_JSON", repr=False

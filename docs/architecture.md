@@ -49,6 +49,9 @@ flowchart TD
     Leads[GDELT headline matching] -->|Same grouping within its own scope| Discovery[(Observed links)]
     Discovery --> Filter[One lead per story · local ranking B or B2]
     Filter -->|Owner request · unverified section| Chat
+    Discovery --> Priority[Opening priority · Decisions or local fallback]
+    Priority -->|Selected · approved publisher only| Page[Check access, headline, date and body]
+    Page -->|Direct company action with citation| Private[(Private reported events)]
 ```
 
 | Component | Job | Boundary |

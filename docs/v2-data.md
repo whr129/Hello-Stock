@@ -224,8 +224,9 @@ The scheduler samples one public GDELT feed about every 15 minutes. No company
 list leaves the host. Save each distinct matching URL in the bounded feed with
 title, candidate tickers, observation time and a scope fingerprint. Ignore
 repeated windows and feeds over 30 minutes old. The [reading queue](v2-capture.md#headline-reading-queue)
-uses local rules until the separate Decisions worker is authorized. Reading
-priority cannot trigger article fetches, embeddings, events or notifications. The owner can
+uses local rules until the separate Decisions worker is authorized. The
+[article reader](v2-capture.md#selective-article-reading) requires its own publisher
+permissions. Its results stay private and cannot trigger alerts. The owner can
 [request unverified links](telegram-upgrade.md#five-minute-check) in Telegram.
 
 **Future source improvement.** Review frequent leads outside direct coverage

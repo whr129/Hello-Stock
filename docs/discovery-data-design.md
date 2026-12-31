@@ -119,12 +119,15 @@ when enabled. A probability of at least 0.50 selects a link for reading. No
 direct picks bypass the model. When the score is unavailable, the deterministic
 screen supplies the reading priority. A valid low score always wins.
 
-The [publisher evaluation](../reports/eval/publisher-grounding-20261231.md) measures
-retrieval and event extraction separately. The experimental [event check](../src/news_agent/discovery/article_events.py)
-proposes company names from a permitted release, asks Decisions for the action and
-parties, then checks local sentences and a limited set of linked paragraphs.
-These candidates cannot add a ticker or verify an event. Automatic publisher access
-remains off. [Setup and rollback](v2-capture.md#headline-reading-queue).
+**Selective reading.** The [reader](v2-capture.md#selective-article-reading) checks
+the publisher's own policy, fetches a selected page and stores bounded evidence
+separately. [Extraction](../src/news_agent/discovery/reported_events.py) requires a
+named participant and a directly stated action in the same sentence. A separately
+authorized model can choose the lead event among supported candidates. This
+favors precision and misses indirect or multi-paragraph reporting. The
+[publisher evaluation](../reports/eval/publisher-grounding-20261231.md) and
+[local replay](../reports/eval/selected-articles-20261231.md) measure different
+methods. Automatic publisher access and model selection default to off.
 
 **Target.** Screen both coverage groups locally. Include NYSE aliases and
 product or industry terms so a lead can lack a ticker. Keep bare headlines

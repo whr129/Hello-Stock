@@ -121,7 +121,51 @@ avoid historical spending. The shared production ceiling is $5 per UTC month.
 Optional work stops at 80% of the authorized amount. Inspect `headline_review`
 traces and the reading queue after the next poll. To roll back, clear the
 launch value and restart the scheduler. Existing scores remain auditable.
-There is no migration, live article downloader or delivery switch in this change.
+
+### Selective article reading
+
+The optional `article_reading` worker checks the current 36-hour window once
+per minute. It takes at most five selected links, newest first, one per host.
+It skips grouped copies, withdrawals, replaced revisions and stale registry
+matches. When paid headline review is configured, a provisional local score
+waits for the review outcome. A recorded fallback can proceed after a failed
+review. An explicit denial or valid score below 0.50 blocks reading.
+
+| Step | Check | Result |
+| --- | --- | --- |
+| Access | Exact approved HTTPS host and path, public address, robots rules and shared host pacing. No redirects or login. | Leave the headline intact on failure. |
+| Match | Title similarity at least 0.72, three paragraphs and 500 characters, one timezone-aware publication time within three days before observation. | Discard restricted, ambiguous, oversized or mismatched pages. |
+| Extract | Match a named company and an explicit action in the same sentence. Require a participant to match a headline ticker through the registry. | Keep separate actions with one-based paragraph references. Abstain on unclear claims. |
+| Inspect | Recheck scope, revision, publisher rights and quotation limit. | Return private `reported_unverified` candidates and permitted whole paragraphs. No issuer votes, ranking changes, Telegram sends or alerts. |
+
+**Activation.** Apply migration `0025_article_readings` and keep
+`CHANGE_CAPTURE_ENABLED=true`. Set `ARTICLE_READING_LAUNCH_JSON` only for
+reviewed publishers. The [launch contract](../src/news_agent/v2/article_reading.py)
+requires `approved=true`, the exact `database`, current GDELT `scope_id` and
+non-overlapping `publishers`. Get the scope with
+`SELECT cursor->>'scope_id' FROM source_cursors WHERE source_identity='gdelt:discovery'`.
+Each [policy](../src/news_agent/discovery/coverage.py) needs `source`, `publisher`,
+`host`, slash-terminated `path`, `rights_ref`, timezone-aware `valid_from` and
+`expires`, `uses` and `quote_limit`. Start at rollout to exclude older leads.
+Require `fetch` and `store` for reading, plus `quote` with a positive character
+limit for inspection. GDELT permissions cover only the feed.
+
+Leave `decisions` absent for local extraction. Optional primary-event selection
+also requires publisher `model` permission, a key and a nested `decisions`
+object with `approved=true`, matching `monthly_usd` and future `pricing_expires`.
+Only multiple supported actions in the first five paragraphs qualify. The
+model can reorder supported events. Invalid results keep local ordering.
+The same monthly ledger and 80% cutoff apply. Unknown charges block new calls.
+
+**Verification and rollback.** Restart the scheduler and inspect
+`article_reading` counts. Run `python -m news_agent.v2.headlines --article-events`
+with the same settings to see recent cited events without network calls.
+Failed downloads record a reason only. A claim interrupted for five minutes
+can be reclaimed. Successful reads store at most 12 normalized paragraphs,
+a body hash, publication and retrieval times and the extraction result in
+`article_readings`. Cleanup removes rows at the earlier of grant expiry and
+`ARTICLE_RETENTION_DAYS`. Clear the launch value and restart to stop reading
+and hide results. Keep the table for cleanup. Downgrading drops its receipts.
 
 ### Candidate discovery
 

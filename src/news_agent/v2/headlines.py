@@ -287,6 +287,12 @@ async def _main(args):
                 raise ValueError("Scope exceeds 1 MB")
             async with factory.begin() as session:
                 result = await configure_scope(session, json.loads(raw))
+        elif args.article_events:
+            from news_agent.settings import get_settings
+            from news_agent.v2.article_reading import recent_events
+
+            async with factory() as session:
+                result = await recent_events(session, get_settings())
         elif args.reading_queue:
             from news_agent.v2.headline_review import reading_queue
 
@@ -312,6 +318,7 @@ def main():
     )
     options.add_argument("--once", action="store_true")
     options.add_argument("--reading-queue", action="store_true")
+    options.add_argument("--article-events", action="store_true")
     args = parser.parse_args()
     try:
         asyncio.run(_main(args))
