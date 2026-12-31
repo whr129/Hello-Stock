@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from importance_comparison import compare, paired_rows
+from importance_comparison import compare, paired_rows, prompt_comparison
 from importance_probe import route
 
 from news_agent.discovery.coverage import Policy
@@ -10,6 +10,7 @@ from news_agent.evaluation.discovery.importance import (
     OPENAI_DECISION_MODEL,
     assessment,
     probability,
+    reported_result,
     reservation,
     usage_cost,
 )
@@ -36,7 +37,10 @@ def test_assessment_needs_exact_reviewed_text_hints_and_current_rights():
     packet = assessment(**lead, reviewed=reviewed, policy=policy, at=at)
     assert packet.path == "/v1/decisions" and len(packet.body["questions"]) == 1
     assert lead["title"] in packet.body["input"] and "scope" not in packet.body["input"]
-    assert Decimal("0") < reservation(packet, "approved").maximum < Decimal("0.001")
+    attempt = reservation(packet, "approved")
+    assert Decimal("0") < attempt.maximum < Decimal("0.001")
+    assert attempt.policy == "importance-20261231-v3"
+    assert packet.body["questions"][0]["name"] == "worth_opening"
     for changes in ({"title": "Different headline"}, {"scope": "other"}, {"tickers": ["NEW"]}):
         with pytest.raises(PermissionError):
             assessment(**(lead | changes), reviewed=reviewed, policy=policy, at=at)
@@ -58,6 +62,10 @@ def test_check_usage_separately_even_when_predicate_is_invalid():
     for value in (False, 1.01, -1, float("nan")):
         with pytest.raises(ValueError):
             probability(dict(response, answers=[dict(answer, probability=value)]))
+    incomplete = dict(response, status="incomplete")
+    with pytest.raises(ValueError):
+        probability(incomplete)
+    assert usage_cost(incomplete) == usage_cost(response)
     with pytest.raises(ValueError):
         usage_cost(dict(response, usage=dict(usage, input_tokens=299)))
 
@@ -70,3 +78,46 @@ def test_paired_benchmark_keeps_all_misses_and_charges_identical_inputs_once():
     assert all(r["useful"] + r["missed"] == 229 for r in result.values())
     assert (result["before"]["useful"], result["after"]["useful"]) == (160, 173)
     assert result["after"]["multilingual"] == 10
+
+
+def test_changed_questions_preserve_routes_and_account_for_abstentions():
+    trials = prompt_comparison()
+    chosen = trials.pop("selected")
+    assert all((v["reviews"], v["calls"]) == (274, 268) for v in trials.values())
+    assert (chosen["rescued"], chosen["regressions"], chosen["useful"]) == (31, 3, 201)
+    assert chosen["calls"] == 263 and chosen["unscored"] == 5
+    assert chosen["incidents"] == 127 and chosen["opens"] == 250
+    assert trials["v1"]["model_misses"] == 43
+    assert trials["v3"]["unscored"] == 5 and trials["v3"]["audit_unscored"] == 7
+    assert Decimal(trials["v3"]["audit_usd"]) == Decimal("0.018153")
+    for result in (*trials.values(), chosen):
+        assert result["useful"] == 173 + result["rescued"] - result["regressions"]
+        assert result["rescued"] == sum(result["by_topic"].values())
+
+
+def test_reported_results_keep_concrete_changes_and_exclude_speculation():
+    for title in (
+        "Orion beats earnings estimates despite flat shares",
+        "Orion reports worse-than-expected sales",
+        "Orion revenue fell by 18.5%",
+        "Orion declares a dividend of €2",
+        "Subscriptions now account for half of Orion revenue",
+    ):
+        assert reported_result(title)
+    for title in (
+        "Orion may beat earnings estimates",
+        "Orion denies revenue fell by 18.5%",
+        "Could Orion announce a dividend of €2?",
+        "Orion stock rose 15% ahead of earnings",
+        "Five reasons to buy dividend stocks",
+    ):
+        assert not reported_result(title)
+    row = dict(
+        id="1",
+        title="Orion beats earnings estimates despite flat shares",
+        tickers=["OCOR"],
+        observed_at=datetime(2026, 12, 31, tzinfo=UTC),
+    )
+    assert route(row, expanded=True) == "review"
+    assert route(row, expanded=True, direct_results=True) == "high"
+    assert route(dict(row, tickers=[]), expanded=True, direct_results=True) == "keep"

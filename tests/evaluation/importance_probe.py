@@ -11,6 +11,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from news_agent.bot.public_evidence import display_evidence
+from news_agent.evaluation.discovery.importance import reported_result
 from news_agent.ingestion.cleaning import clean_article_text
 from news_agent.ingestion.dedupe import normalize_title
 from news_agent.v2.models import MarketObservation
@@ -43,11 +44,13 @@ EXTRA = re.compile(
 MEDIA = re.compile(r"\bcancels?\b.{0,60}\b(?:shows?|seasons?|episodes?|series)\b", re.I)
 
 
-def route(row: dict, *, expanded: bool = False) -> str:
+def route(row: dict, *, expanded: bool = False, direct_results: bool = False) -> str:
     """A frozen proposal for comparing policies. A route never grants source rights."""
     title = row["title"]
     baseline = next(_screen([row]), None)
     if baseline and not baseline["supplemental"]:
+        if direct_results and reported_result(title):
+            return "high"
         specific = _ACTION.search(title) or (baseline["quantified"] and _origin(row)[0])
         if specific and not baseline["tentative"] and not _OPINION.search(title):
             return "high"
@@ -179,9 +182,11 @@ def freeze(path: Path, start: date, end: date, folder: Path) -> None:
                     supplement.append((digest, day, group, count, row))
     sample = sorted(sample) + sorted(supplement)
     with (folder / "routes.csv").open("x") as routes:
-        print("id,after", file=routes)
+        print("id,after,reported_result", file=routes)
         for i, (*_, row) in enumerate(sample, 1):
-            print(i, updated[row["id"]], sep=",", file=routes)
+            band = updated[row["id"]]
+            direct = band == "review" and route(row, expanded=True, direct_results=True) == "high"
+            print(i, band, int(direct), sep=",", file=routes)
     with (folder / "blind.tsv").open("x") as blind, (folder / "design.csv").open("x") as design:
         writer = csv.writer(design, lineterminator="\n")
         writer.writerow(["id", "day", "band", "population"])

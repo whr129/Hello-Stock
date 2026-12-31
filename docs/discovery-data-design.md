@@ -113,12 +113,14 @@ article bodies, database keys and saved conversations out of the packet.
 This evaluation has no scheduled or Telegram model path.
 
 **Article-opening priority · evaluation only.**
-The [live Decisions replay](../reports/eval/headline-importance-live-20261231.md)
-on the [original sample](../reports/eval/headline-importance-20261231.md)
-found 173 useful leads after expanding the rules, up from 160 with the same
-model. Keep clear business actions on the direct path and review ambiguous
-stories selectively. Keep skipped leads searchable. Review distinct incidents
-on fresh dates before activating paid reviews or automatic fetching.
+The [live replay](../reports/eval/headline-importance-live-20261231.md)
+found 173 useful leads after expanding language coverage. A
+[follow-up comparison](../reports/eval/headline-importance-prompts-20261231.md)
+found 201 with a revised question and a direct reading rule for concrete
+financial results. The model checks what changed for the company before
+discarding consumer or investor commentary. An unavailable score leaves a
+lead searchable. The rule only prioritizes reading. Review fresh incidents
+before activating paid reviews or automatic fetching.
 
 **Target.** Screen both coverage groups locally. Include NYSE aliases and
 product or industry terms so a lead can lack a ticker. Keep bare headlines
