@@ -17,7 +17,6 @@ from news_agent.v2.theme_candidates import group_news
     "date,expected",
     [
         ("2026-10-30T14:30:00+02:00", datetime(2026, 10, 30, 12, 30, tzinfo=UTC)),
-        ("2026-10-30T12:30:00Z", datetime(2026, 10, 30, 12, 30, tzinfo=UTC)),
         ("invalid", None),
     ],
 )

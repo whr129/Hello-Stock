@@ -56,13 +56,6 @@ def config(**changes):
     return DeliveryPolicyConfig(**(dict(enabled=True, shadow_mode=False, chat_id=123) | changes))
 
 
-def test_evidence_normalizes_publisher_and_is_json_safe():
-    evidence = article(source_id="vendor")
-    assert evidence.source_id == "example.com"
-    assert evidence.url == "https://www.example.com/story"
-    assert ArticleEvidence.model_validate(evidence.model_dump(mode="json")) == evidence
-
-
 @pytest.mark.parametrize(
     "changes",
     [
@@ -151,7 +144,8 @@ def test_freshness_and_independent_corroboration():
 
 @pytest.mark.parametrize("reverse", [False, True])
 def test_cross_host_copies_have_one_vote_and_one_attributed_citation(reverse):
-    first = article(primary_source=False, content_hash="wire-url")
+    first = article(primary_source=False, content_hash="wire-url", source_id="vendor")
+    assert first.source_id == "example.com" and first.url == "https://www.example.com/story"
     mirror = article(
         article_id="2",
         url="https://mirror.example/story",
@@ -175,8 +169,11 @@ def test_cross_host_copies_have_one_vote_and_one_attributed_citation(reverse):
     assert latest_evidence(rows) == [primary]
     assert guard_delivery(decision(), rows, config=config(), now=NOW).allowed
     assert build_evidence_state(rows) == build_evidence_state([primary])
-    assert primary.url in format_alert(decision(), rows)
-    assert first.url not in format_alert(decision(), rows)
+    formatted = format_alert(decision(), [*rows, primary])
+    assert formatted.count(primary.url) == 1
+    assert primary.title in formatted
+    assert "Material new event" in formatted
+    assert first.url not in formatted
     assert len(rows) == 3
 
 
@@ -250,13 +247,6 @@ def test_defer_until_all_limits_clear_and_critical_only_overrides_quiet():
         decision(materiality=3.0, provider="openai"), [article()], config=limits, now=NOW
     )
     assert result.reason == "quiet_hours" and not result.allowed
-
-
-def test_format_only_uses_evidence_and_typed_reason():
-    text = format_alert(decision(), [article(), article()])
-    assert text.count("https://www.example.com/story") == 1
-    assert article().title in text
-    assert "Material new event" in text
 
 
 def test_quiet_hours_cross_midnight_and_dst_fall_back():

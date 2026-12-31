@@ -67,7 +67,9 @@ async def test_wire_contract_preserves_state_criteria_and_attribution():
 
     def handler(request):
         requests.append(request)
-        return httpx.Response(200, json=_response(("AAPL",)), headers={"x-request-id": "req-test"})
+        response = _response(("AAPL",))
+        response.update(status="completed", model=OPENAI_DECISION_MODEL + "-2026-11-01")
+        return httpx.Response(200, json=response, headers={"x-request-id": "req-test"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         async with OpenAIDecisionClient("fake-key", client=http) as client:
@@ -95,12 +97,6 @@ async def test_wire_contract_preserves_state_criteria_and_attribution():
     assert result.request_id == "req-test"
     assert result.prompt_version == OPENAI_DECISION_PROMPT_VERSION
     assert result.attempts == 1
-
-
-async def test_completed_status_and_snapshot_model():
-    payload = _response()
-    payload.update(status="completed", model=OPENAI_DECISION_MODEL + "-2026-11-01")
-    assert (await _assess(payload)).delivery == "immediate_alert"
 
 
 async def test_unexpected_cache_writes_charge_conservative_documented_rate():

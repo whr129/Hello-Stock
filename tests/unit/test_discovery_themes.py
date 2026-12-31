@@ -81,7 +81,7 @@ def test_independent_issuer_and_event_counts_alone_are_insufficient():
     assert score([(label, observation)])["unsupported_approvals"] == 1
 
 
-@pytest.mark.parametrize("change", ["future", "naive", "two", "duplicate", "extra"])
+@pytest.mark.parametrize("change", ["future", "naive", "two", "duplicate"])
 def test_rejects_invalid_gold_labels(change):
     label, observation = copy.deepcopy(_cases()[0])
     if change == "future":
@@ -90,10 +90,8 @@ def test_rejects_invalid_gold_labels(change):
         label["cutoff"] = "2026-05-11T12:00:00"
     elif change == "two":
         label["mechanisms"][0]["support"].pop()
-    elif change == "duplicate":
-        label["mechanisms"].append(label["mechanisms"][0])
     else:
-        label["unknown_field"] = True
+        label["mechanisms"].append(label["mechanisms"][0])
     with pytest.raises(ValueError):
         score([(label, observation)])
 

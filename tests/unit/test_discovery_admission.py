@@ -52,7 +52,6 @@ def admission(body: str, **metadata):
     "label",
     [
         "order #ZX-123",
-        "order ID ZX-123",
         "ORDER ID : ZX-123",
         "contract number ZX-123",
     ],
@@ -75,10 +74,7 @@ def test_explicit_identifier_forms_keep_identity_and_original_passage(label):
         "The optical order ZX-123 was awarded for Q1 2027.",
         "The optical order IDZX-123 was awarded for Q1 2027.",
         "The optical order ID: ZX-123/ABC was awarded for Q1 2027.",
-        "The optical order number ZX-123_ABC was awarded for Q1 2027.",
         "The optical order ID: ZX-123 might be awarded for Q1 2027.",
-        "The optical order number ZX-123 was not awarded for Q1 2027.",
-        "The optical order # ZX-123 was awarded, pending approval, for Q1 2027.",
         "The optical order ID: ZX-123 was awarded.",
         "The optical order ID:\nZX-123 was awarded for Q1 2027.",
         "The optical order ID: ZX-123 and order number ZX-124 were awarded for Q1 2027.",

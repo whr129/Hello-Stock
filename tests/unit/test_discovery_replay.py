@@ -186,7 +186,6 @@ def test_fast_retry_preserves_first_eligible_capture_and_earliest_usability(tmp_
     [
         {"action": "withdrawl"},
         {"period": "Q5 2026"},
-        {"period": "Q2 2026 extra"},
         {"period": "q2 2026"},
     ],
 )

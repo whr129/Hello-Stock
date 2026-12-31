@@ -54,11 +54,15 @@ def test_retired_subset_and_estimated_cap_cannot_activate_a_v2_roster():
         review_roster(candidate, review)
 
 
-def test_review_does_not_promote_provisional_data():
+def test_matching_digest_cannot_promote_a_provisional_company():
     candidate, review = inputs()
     raw = json.loads(candidate)
     raw["members"][0]["security_type"] = "candidate_operating_company"
-    assert not review_roster(json.dumps(raw).encode(), review)["ready_for_import"]
+    candidate = json.dumps(raw).encode()
+    review["candidate_sha256"] = hashlib.sha256(candidate).hexdigest()
+    result = review_roster(candidate, review)
+    assert "candidate_requires_reviewed_importer_fields" in result["gaps"]
+    assert not result["ready_for_import"]
 
 
 def test_aliases_and_dates_require_consistent_evidence():

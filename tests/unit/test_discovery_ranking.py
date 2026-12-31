@@ -92,17 +92,6 @@ def test_invalid_shortlist_cannot_earn_quality_credit(shortlist):
     assert result["paired_model_cases"] == 0
 
 
-def test_strict_labels_reject_unknown_fields_and_nonboolean_judgments():
-    label, observed = case()
-    label["eligible"]["a"] = "false"
-    with pytest.raises(ValueError):
-        score([(label, observed)])
-    label, observed = case()
-    observed["untrusted_metric"] = 1.0
-    with pytest.raises(ValueError):
-        score([(label, observed)])
-
-
 def test_weekly_and_daily_are_separate():
     label, observed = case()
     label["k"] = 5

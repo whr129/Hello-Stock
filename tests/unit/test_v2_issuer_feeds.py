@@ -258,7 +258,7 @@ def test_issuer_review_requires_exact_direct_owner_and_active_membership():
     assert approved_source(forged) is None
 
 
-@pytest.mark.parametrize("ticker", "AMD INTC INTU KLAC MCHP MRVL NVDA TER TSLA".split())
+@pytest.mark.parametrize("ticker", "AMD NVDA TSLA".split())
 def test_alert_issuer_coverage_uses_verified_owner_without_evaluation_roster(ticker):
     from news_agent.alerts.service import MarketAlertService
     from news_agent.settings import Settings

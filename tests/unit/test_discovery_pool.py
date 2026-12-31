@@ -47,80 +47,71 @@ def test_multilingual_leads_through_collection_attribution_and_both_rankers():
         assert all(r["supplemental"] and not r["eligible"] for r in picked)
 
 
-@pytest.mark.parametrize(
-    "title,tickers,expected",
-    [
-        ("Traffic police to launch Facebook group for local reports", ["META"], []),
-        ("Acme launches a Facebook page", ["AAA", "META"], ["AAA"]),
-        ("Acme launches a Facebook group (NASDAQ: META)", ["AAA", "META"], ["AAA"]),
-        ("Acme unveils software for Google Maps", ["AAA", "GOOGL"], ["AAA"]),
-        ("Acme launches a product showing how Google ranks products", ["GOOGL"], []),
-        ("$200M Nvidia chip heist exposes supply chain weakness", ["NVDA"], []),
-        ("Nvidia supplier Acme starts production", ["NVDA", "AAA"], ["AAA"]),
-        ("Meta announces launch of Facebook groups", ["META"], ["META"]),
-        ("Facebook launches an advertising product", ["META"], ["META"]),
-        ("Outage disrupts Facebook and Instagram", ["META"], ["META"]),
-        ("Facebook groups suffer worldwide outage", ["META"], ["META"]),
-        ("Facebook accounts compromised in data breach", ["META"], ["META"]),
-        ("Acme accounts for 30% of vehicle recalls", ["AAA"], ["AAA"]),
-        ("Heavy launch of Acme satellite delayed again", ["AAA"], ["AAA"]),
-        (
-            "Google launches Gemini while Nvidia raises revenue guidance",
-            ["GOOGL", "NVDA"],
-            ["GOOGL", "NVDA"],
-        ),
-        ("Nvidia launches chips as Acme cuts jobs", ["NVDA", "AAA"], ["NVDA", "AAA"]),
-        ("Regulator files antitrust lawsuit against Google", ["GOOGL"], ["GOOGL"]),
-        ("New order from Nvidia boosts Acme production", ["NVDA", "AAA"], ["NVDA", "AAA"]),
-        ("Acme launches data center with Google Cloud", ["AAA", "GOOGL"], ["AAA", "GOOGL"]),
-        ("Acme launches on Facebook as Facebook reports an outage", ["META"], ["META"]),
-        ("Acme sees attacks around the same time as Google breach", ["AAA", "GOOGL"], ["AAA"]),
-        ("After Google's AI breach, Acme reports blocked attacks", ["GOOGL", "AAA"], ["AAA"]),
-        ("After Google breach, Google reports customer impact", ["GOOGL"], ["GOOGL"]),
-        ("After Google's breach, regulator imposes a $10 million fine", ["GOOGL"], ["GOOGL"]),
-        ("Following Google's outage, customers sue the company", ["GOOGL"], ["GOOGL"]),
-        ("Google faces probe after breach", ["GOOGL"], ["GOOGL"]),
-        ("Researchers report data theft at Google", ["GOOGL"], ["GOOGL"]),
-        ("Acme shares news on Instagram", ["AAA", "META"], ["AAA"]),
-        ("Acme fue adquirida por Google", ["AAA", "GOOGL"], ["AAA", "GOOGL"]),
-        ("Envió un mensaje por Instagram", ["META"], []),
-        ("Объявил о разводе по Instagram", ["META"], []),
-        ("Конкурент Nvidia отримав нове замовлення", ["NVDA"], []),
-        ("Nvidia та Acme уклали угоду", ["NVDA", "AAA"], ["NVDA", "AAA"]),
-        ("Поліція знайшла украдені чипи на Nvidia", ["NVDA"], []),
-        ("Policija zaplijenila Nvidia čipove na granici", ["NVDA"], []),
-        ("Έκλεψαν φορτηγό με τσιπ της Nvidia", ["NVDA"], []),
-        ("Nvidia investigates stolen data at its factory", ["NVDA"], ["NVDA"]),
-        ("Nvidia reports losses after police seized its chips", ["NVDA"], ["NVDA"]),
-        ("Estafa en Instagram roba cuentas mediante una vulnerabilidad", ["META"], ["META"]),
-        ("Acme alcança milhões de seguidores no Instagram", ["AAA", "META"], ["AAA"]),
-        ("Sur Instagram, Acme présente sa nouvelle campagne", ["AAA", "META"], ["AAA"]),
-        ("Facebook, Acme sign strategic licensing agreement", ["META", "AAA"], ["META", "AAA"]),
-        ("Usuarios denuncian una caída en Instagram", ["META"], ["META"]),
-        ("Ad regulator imposes restrictions on Facebook", ["META"], ["META"]),
-        ("Acme y su rival Google firman un contrato", ["AAA", "GOOGL"], ["AAA", "GOOGL"]),
-        ("$NVDA issues earnings guidance", ["NVDA"], ["NVDA"]),
-        ("Unrelated firm announces earnings", ["NVDA"], []),
-    ],
-)
-def test_attribution_filters_individual_mentions_and_preserves_involved_parties(
-    title, tickers, expected
-):
-    names = {
-        "META": ["Meta", "Facebook", "Instagram"],
-        "GOOGL": ["Google", "Google Cloud"],
-        "NVDA": ["Nvidia"],
-        "AAA": ["Acme"],
-    }
-    members = [
-        Company(issuer_id=t, ticker=t, name=aliases[0], news_names=aliases[1:])
-        for t, aliases in names.items()
+def test_company_filter_applies_after_attribution_and_preserves_joint_parties():
+    companies = [
+        Company(issuer_id="meta", ticker="META", name="Meta", news_names=["Facebook", "Instagram"]),
+        Company(issuer_id="aaa", ticker="AAA", name="Acme"),
     ]
-    row = dict(lead(1, title), tickers=tickers)
-    matches = attributed_leads([row], members)
-    assert [r["tickers"] for r in matches] == ([expected] if expected else [])
-    assert row["tickers"] == tickers
-    assert bool(attributed_leads([row], members, target="META")) == ("META" in expected)
+    rows = [
+        dict(lead(1, "Acme launches a Facebook group (NASDAQ: META)"), tickers=["AAA", "META"]),
+        lead(2, "Facebook accounts compromised in data breach", "META"),
+        dict(lead(3, "Facebook, Acme sign strategic licensing agreement"), tickers=["META", "AAA"]),
+        lead(4, "Acme launches on Facebook as Facebook reports an outage", "META"),
+        lead(5, "Unrelated firm announces earnings", "META"),
+    ]
+    matches = attributed_leads(rows, companies)
+    assert {r["id"]: r["tickers"] for r in matches} == {
+        "1": ["AAA"], "2": ["META"], "3": ["META", "AAA"], "4": ["META"]
+    }
+    assert attributed_leads(rows, companies, target="META") == matches[1:]
+    assert rows[0]["tickers"] == ["AAA", "META"]
+
+
+def test_ticker_queries_exclude_supplier_and_background_mentions():
+    companies = [
+        Company(issuer_id="nvda", ticker="NVDA", name="Nvidia"),
+        Company(issuer_id="aaa", ticker="AAA", name="Acme"),
+    ]
+    rows = [
+        lead(1, "Nvidia supplier Acme starts production"),
+        lead(2, "After Nvidia's AI breach, Acme reports blocked attacks"),
+        lead(3, "Acme sees attacks around the same time as Nvidia breach"),
+        lead(4, "Acme unveils software for Nvidia chips"),
+        lead(5, "New order from Nvidia boosts Acme production"),
+        lead(6, "Nvidia та Acme уклали угоду"),
+        lead(7, "Following Nvidia's outage, customers sue the company"),
+        lead(8, "Nvidia investigates stolen data at its factory"),
+        lead(9, "$NVDA issues earnings guidance"),
+    ]
+    hints = [dict(row, tickers=["NVDA", "AAA"]) for row in rows]
+    nvda = attributed_leads(hints, companies, target="NVDA")
+    acme = attributed_leads(hints, companies, target="AAA")
+    assert [r["id"] for r in nvda] == ["5", "6", "7", "8", "9"]
+    assert [r["id"] for r in acme] == ["1", "2", "3", "4", "5", "6"]
+
+
+@pytest.mark.parametrize("title", [
+    "$200M Nvidia chip heist exposes supply chain weakness",
+    "Конкурент Nvidia отримав нове замовлення",
+    "Поліція знайшла украдені чипи на Nvidia",
+    "Policija zaplijenila Nvidia čipove na granici",
+    "Έκλεψαν φορτηγό με τσιπ της Nvidia",
+])
+def test_stolen_items_and_competitors_do_not_establish_a_company_event(title):
+    company = Company(issuer_id="nvda", ticker="NVDA", name="Nvidia")
+    assert not attributed_leads([lead(1, title, "NVDA")], [company])
+
+
+def test_platform_impact_survives_multilingual_social_media_noise():
+    company = Company(issuer_id="meta", ticker="META", name="Meta", news_names=["Instagram"])
+    rows = [
+        lead(1, "Объявил о разводе по Instagram", "META"),
+        lead(2, "Acme alcança milhões de seguidores no Instagram", "META"),
+        lead(3, "Sur Instagram, Acme présente sa nouvelle campagne", "META"),
+        lead(4, "Usuarios denuncian una caída en Instagram", "META"),
+        lead(5, "Estafa en Instagram roba cuentas mediante una vulnerabilidad", "META"),
+    ]
+    assert [r["id"] for r in attributed_leads(rows, [company])] == ["4", "5"]
 
 
 def test_leads_prioritize_specific_changes_and_diversity_without_promoting_evidence():

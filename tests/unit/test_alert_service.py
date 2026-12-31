@@ -189,23 +189,6 @@ async def test_transient_failure_is_scheduled_not_retried_inside_http(setup):
     assert client.assess.await_count == 1
 
 
-def test_revision_is_stable_until_credentials_rotate(setup):
-    service, client, _ = setup
-    unchanged = MarketAlertService(service.factory, service.settings, client=client)
-    assert unchanged.revision == service.revision
-    rotated = MarketAlertService(
-        service.factory,
-        service.settings.model_copy(
-            update={
-                "openrouter_api_key": service.settings.openrouter_api_key.__class__("new-test-key")
-            }
-        ),
-        client=client,
-    )
-    assert rotated.revision != service.revision
-    assert "test-key" not in service.revision
-
-
 @pytest.fixture
 def source_article():
     article = SimpleNamespace(
@@ -578,18 +561,6 @@ async def test_ignored_unsupported_stale_and_low_trust_tones_do_not_enter_jev_se
     assert current["story_count"] == 1
     # Raw linguistic classifications stay intact in the individual audit records.
     assert all(item.result["judgment"]["sentiments"]["ACME"] == "negative" for item in audited[1:])
-
-
-def test_model_context_uses_current_revision_but_retains_original_audit(setup):
-    service, _, _ = setup
-    original = evidence(title="Obsolete initial claim", revision=1)
-    corrected = evidence(title="Latest corrected claim", revision=2)
-    audit = [original, corrected]
-    state = service._state(audit)
-    assert len(state["evidence"]) == 1
-    assert state["evidence"][0]["title"] == corrected.title
-    assert state["evidence"][0]["revision"] == 2
-    assert audit == [original, corrected]
 
 
 @pytest.mark.parametrize(

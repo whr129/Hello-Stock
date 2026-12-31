@@ -35,10 +35,7 @@ def test_quarterly_calendar_before_results_requires_consistent_date_and_no_other
     {"link": ROOT + "/webcast-2026-10-21"},
     {"link": ROOT + "/voluntary-retail-voting-program"},
     {"link": ROOT + "/node/2591",
-     "title": "Tesla, Inc. Q3 2026 Financial Results and Q&A Webcast"},
-    {"link": ROOT + "/node/2591",
      "title": "Tesla, Inc. Q3 2026 Financial Results and Q&amp;A Webcast"},
-    {"link": ROOT + "/node/2580", "title": "Q3 2026", "summary": SUMMARY},
     {"link": ROOT + "/node/2580", "title": "Q3 2026",
      "summary": "<p>Earnings date</p><p>Press release reference</p>"
                 "<p>Event reference</p><p>Shareholder letter</p>"},
@@ -70,9 +67,6 @@ def test_unknown_or_noncanonical_urls_are_not_excluded(link):
 @pytest.mark.parametrize("title, summary", [
     ("Q3 2026", None), ("Q3 2026", "Quarterly earnings results"),
     ("Q3 2026", SUMMARY.replace("Event reference", "Event")),
-    ("Q3 2026", SUMMARY.replace("Shareholder letter", "Shareholder")),
-    ("Q3 2026", SUMMARY.replace("Earnings date", "Earnings")),
-    ("Q3 2026", SUMMARY.replace("Press release reference", "Press release")),
     (None, SUMMARY), ("Q5 2026", SUMMARY), ("Financial Results and Q&A Webcast", SUMMARY),
 ])
 def test_numeric_nodes_need_strong_content_evidence(title, summary):

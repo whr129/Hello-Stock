@@ -136,32 +136,6 @@ async def test_read_only_harness_capability_profile() -> None:
         harness_reader("research-followup", "fixture", specs)
 
 
-@pytest.mark.parametrize(
-    "skill,subject,path",
-    [
-        ("daily-research", None, ["get_changes", "rank_research"]),
-        ("weekly-review", None, ["get_changes", "rank_research"]),
-        ("company-research", "A", ["get_companies", "get_timeline"]),
-        ("theme-research", "testing", ["get_themes", "get_companies"]),
-        ("research-followup", None, ["search_evidence"]),
-    ],
-)
-async def test_recorded_skill_trace(skill: str, subject: str | None, path: list[str]) -> None:
-    refs = ("order-0@1.qty",) if skill == "research-followup" else ()
-    report = await run_report(request(skill, subject=subject, references=refs), read)
-    assert report.status == "complete"
-    assert [c["tool"] for c in report.calls] == path
-    assert traces.valid_pins([traces.Call(**call) for call in report.calls])
-    for call in report.calls:
-        assert call["args"]["as_of"] == END.isoformat()
-        assert call["args"]["start"] == START.isoformat()
-    if skill in {"daily-research", "weekly-review"}:
-        assert report.text.startswith("Correction — Order 99")
-        assert report == await run_report(request(skill, trigger="scheduled"), read)
-        assert "First view" in report.text
-    assert all(c["refs"] for c in report.items)
-
-
 def test_suspension_at_receipt_limit_keeps_the_cause_reopenable() -> None:
     events = {f"I{i}": dict(card(i), event=f"E{i}") for i in range(20)}
     links = [
@@ -282,6 +256,12 @@ async def test_ranking_b_c_controls(skill: str, k: int) -> None:
     req = request(skill)
     b = await run_report(req, read)
     assert b.items == [card(i) for i in range(k)]
+    assert b.text.startswith("Correction — Order 99")
+    assert "First view" in b.text
+    assert traces.valid_pins([traces.Call(**call) for call in b.calls])
+    for call in b.calls:
+        assert call["args"]["as_of"] == END.isoformat()
+        assert call["args"]["start"] == START.isoformat()
     valid = {
         "items": [card(i) for i in range(1, k + 1)],
         "corrections": ["I99"],

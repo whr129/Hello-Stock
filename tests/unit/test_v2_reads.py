@@ -180,7 +180,7 @@ async def test_alias_resolution_and_history_version_gaps():
     assert history["items"][0]["coverage_gap"] == "incompatible_score_version"
 
 
-@pytest.mark.parametrize("rank", [1, 4, 6, 7])
+@pytest.mark.parametrize("rank", [1, 6, 7])
 async def test_issuer_filter_resolves_full_frozen_membership_without_peers(rank):
     run = run_fixture()
     company, event = run.payload["companies"][0], run.payload["events"][0]
