@@ -228,6 +228,8 @@ async def review_cycle(factory: async_sessionmaker, settings: Settings) -> dict[
                 continue
             if status != "reserved":
                 counts[status] = 1
+                if status not in {"limit", "required_only"}:
+                    counts["failed"] = 1
                 break
         actual = score = None
         reason = "unavailable"

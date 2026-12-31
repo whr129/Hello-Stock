@@ -479,6 +479,7 @@ async def test_all_openings_use_decisions_once_and_preserve_local_fallback(
         "Orion launches a new satellite",
         "Orion ignores fees contact me@example.org",
         "How to post via Orion",
+        "Orion wins a new supply contract",
     ]
     urls = [f"https://example.com/{tag}/{i}" for i in range(len(titles))]
     entries = [dict(link=url, title=t) for url, t in zip(urls, titles, strict=True)]
@@ -555,7 +556,8 @@ async def test_all_openings_use_decisions_once_and_preserve_local_fallback(
         settings.headline_review_launch_json = json.dumps(dict(launch, scope_id="obsolete"))
         assert (await worker.review_cycle(sessions, settings))["inactive_scope"]
         settings.headline_review_launch_json = json.dumps(dict(launch, monthly_usd="0.000001"))
-        assert (await worker.review_cycle(sessions, settings))["limit"]
+        capped = await worker.review_cycle(sessions, settings)
+        assert capped["limit"] and not capped["failed"]
         settings.headline_review_launch_json = json.dumps(
             dict(launch, policy=dict(launch["policy"], uses=["fetch", "store", "quote"]))
         )
@@ -575,7 +577,9 @@ async def test_all_openings_use_decisions_once_and_preserve_local_fallback(
             selected = {r["url"] for r in await worker.reading_queue(session)}
             assert urls[1] in selected and urls[0] not in selected and urls[5] not in selected
         assert after[5] == before[5]
-        await worker.review_cycle(sessions, settings)
+        blocked = await worker.review_cycle(sessions, settings)
+        assert blocked["unreconciled"] and blocked["failed"]
+        assert (await priorities())[9] == before[9]
         assert calls == [0, 1, 2, 4, 5, 6]
     finally:
         async with sessions.begin() as session:
