@@ -51,7 +51,7 @@ Each original V3 request body matched its earlier digest. All five one-time repl
 
 V1, V2 and V4 previously returned valid probabilities for all five identical headline and ticker pairs. The pattern appears specific to those inputs paired with the V3 question. It does not identify a trigger word. Successful predicates and refusals both omitted the top-level status. A missing status cannot diagnose failure.
 
-The fresh audit also found five V3 refusals. IDs 88, 119 and 134 were sampled skips, 301 was a direct pick and 203 alone needed a score. Another useful headline covered its group. V1 scored all 311. The [evaluation parser](../../src/news_agent/evaluation/discovery/importance.py) now distinguishes refusal, malformed answers and invalid probabilities. Leave refused items searchable, count usage and abstentions, and never substitute zero or automatically retry.
+The fresh audit also found five V3 refusals. IDs 88, 119 and 134 were sampled skips, 301 was a direct pick and 203 alone needed a score. Another useful headline covered its group. V1 scored all 311. The [evaluation parser](../../src/news_agent/v2/importance.py) now distinguishes refusal, malformed answers and invalid probabilities. Leave refused items searchable, count usage and abstentions, and never substitute zero or automatically retry.
 
 ## Cost and audit
 

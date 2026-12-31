@@ -1,4 +1,4 @@
-"""One-question Decisions contract for private, offline-archive evaluations."""
+"""Reading priority only. No article access, issuer admission or alert authority."""
 
 import json
 import re
@@ -10,9 +10,8 @@ from news_agent.bot.public_evidence import display_evidence
 from news_agent.discovery.budget import Attempt
 from news_agent.discovery.coverage import Policy
 from news_agent.discovery.proposal_contracts import Request, _billable
-from news_agent.evaluation.discovery.pool import GAL_TERMS
 from news_agent.ingestion.business_cues import MEDIA
-from news_agent.v2.feed_catalog import GAL
+from news_agent.v2.feed_catalog import GAL, GAL_TERMS
 from news_agent.v2.pool import _ACTION, _OPINION, _origin, _screen
 from news_agent.v2.scoring import input_digest
 
@@ -54,7 +53,7 @@ def reported_result(title: str) -> bool:
 
 
 def reading_shortlist(rows: list[dict]) -> dict[str, str]:
-    """Screen an attributed batch once. Only explicit business cues can bypass review."""
+    """Offline fallback. These bands never bypass a valid Decisions result."""
     result = {}
     for row in _screen(rows, prefer_source=True, for_review=True):
         title = row["title"]
@@ -78,13 +77,17 @@ def assessment(
     if (
         not scope
         or digest not in reviewed
+        or not isinstance(tickers, list)
         or not tickers
         or len(tickers) > 149
-        or any(not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,14}", t) for t in tickers)
+        or any(
+            not isinstance(t, str) or not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,14}", t) for t in tickers
+        )
         or policy.source != GAL
         or policy.rights_ref != GAL_TERMS
         or not policy.admits(GAL, at)
         or not policy.allows(at, "quote", "model")
+        or re.search(r"https?://|www\.|[\t\r\n@]", title, re.I)
         or len(title) > min(220, policy.quote_limit)
         or not (display := display_evidence(title, GAL))
         or display[0] != title
@@ -126,11 +129,14 @@ def usage_cost(payload: dict) -> Decimal:
     detail = payload["usage"].get("input_tokens_details") or {}
     cached = detail.get("cached_tokens", 0)
     writes = detail.get("cache_write_tokens", 0)
-    return (
+    cost = (
         Decimal("0.10") * (usage.input_tokens - cached - writes)
         + Decimal("0.01") * cached
         + Decimal("0.125") * writes
     ) / 10**6
+    if cost > Decimal("99999999.99999999"):
+        raise ValueError("Unrepresentable charge")
+    return cost
 
 
 def probability(payload: dict) -> float:

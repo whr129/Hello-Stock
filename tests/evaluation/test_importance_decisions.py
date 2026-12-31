@@ -13,7 +13,9 @@ from importance_comparison import (
 from importance_probe import route
 
 from news_agent.discovery.coverage import Policy
-from news_agent.evaluation.discovery.importance import (
+from news_agent.evaluation.discovery.pool import GAL_TERMS
+from news_agent.v2.feed_catalog import GAL
+from news_agent.v2.importance import (
     OPENAI_DECISION_MODEL,
     assessment,
     probability,
@@ -22,8 +24,6 @@ from news_agent.evaluation.discovery.importance import (
     reservation,
     usage_cost,
 )
-from news_agent.evaluation.discovery.pool import GAL_TERMS
-from news_agent.v2.feed_catalog import GAL
 from news_agent.v2.pool import attributed_leads, rank_leads
 from news_agent.v2.registry import Company
 from news_agent.v2.scoring import input_digest

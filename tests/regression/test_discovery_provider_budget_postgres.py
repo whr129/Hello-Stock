@@ -39,11 +39,11 @@ async def test_runtime_limits_and_unknown_calls_survive_rollover():
             await session.execute(text(f"SET LOCAL search_path TO {schema}"))
             return await reserve_provider(session, selected, request, worker=worker, now=at)
 
-    async def settle(actual, reconciled=False):
+    async def settle(actual, reconciled=False, request=first):
         async with sessions.begin() as session:
             await session.execute(text(f"SET LOCAL search_path TO {schema}"))
             return await settle_provider(
-                session, budget, first, actual=actual, reconciled=reconciled
+                session, budget, request, actual=actual, reconciled=reconciled
             )
 
     try:
@@ -95,6 +95,17 @@ async def test_runtime_limits_and_unknown_calls_survive_rollover():
                 )
                 == "reserved"
             )
+        assert await settle(Decimal(3), request=second) == "settled"
+        third = replace(first, digest="third", maximum=Decimal(1))
+        assert await reserve(third, at=new) == "reserved"
+        assert await settle(Decimal(1), request=third) == "settled"
+        optional = replace(third, digest="optional", purpose="assessment")
+        assert await reserve(optional, at=new) == "required_only"
+        fourth = replace(third, digest="fourth")
+        assert await reserve(fourth, at=new) == "reserved"
+        assert await settle(Decimal(2), request=fourth) == "overrun"
+        assert await reserve(fourth, at=new) == "duplicate"
+        assert await reserve(optional, at=new.replace(month=2)) == "unreconciled"
     finally:
         async with sessions.begin() as session:
             await session.execute(DropSchema(schema, cascade=True))

@@ -80,9 +80,44 @@ with the same issuer and set of at least two registered services share a reading
 slot for six hours. This rule never writes a story root. Revisions, figures and
 recognized status changes keep separate slots.
 
-Only the [article-priority evaluation](../reports/eval/headline-importance-multiday-20261231.md)
-also tests ambiguous company-led, multi-company or quantified claims with Decisions.
-A weak match alone cannot enter B/B2, trigger a fetch or send a notification.
+### Headline reading queue
+
+Inspect the latest 50 selected links with
+`python -m news_agent.v2.headlines --reading-queue`. This reads the current
+registry and public source, excludes withdrawals and superseded rows, and
+opens no URLs. It leaves Telegram B/B2 ordering, reports and alerts unchanged.
+
+Each new attributed lead gets a deterministic fallback in
+`market_observations.metadata_json.opening`. This includes
+revisions. Skip grouped copies and share reading slots across polls for 36
+hours or six hours for repeated service outages. With paid review enabled,
+the separate `headline_review` task checks outstanding leads every minute.
+It processes the current 36-hour window from the approved start time. It
+sends only the guarded title, GDELT credit and ticker hints. Even a local
+reject goes to Decisions. A valid probability replaces the fallback at a
+0.50 cutoff. A refusal, malformed answer or unknown charge keeps the local
+result. No automatic paid retries. Unknown charges block further provider work
+until reconciled. A withdrawal or registry change during a call invalidates
+its result. The ledger still counts the cost.
+
+**Operator setup.** Leave `HEADLINE_REVIEW_LAUNCH_JSON` empty for local-only
+operation. To launch, configure the scheduler with `CHANGE_CAPTURE_ENABLED=true`,
+a provider key and a reviewed [HeadlineLaunch](../src/news_agent/v2/headline_review.py)
+JSON object. Set `approved`, the exact database name, active `scope_id`,
+`monthly_usd` matching any other discovery launch, and a timezone-aware
+`pricing_expires` for the reviewed [Decisions rates](https://developers.openai.com/api/docs/guides/decisions).
+The nested [policy](../src/news_agent/discovery/coverage.py) must cover the
+[GDELT Article List](https://data.gdeltproject.org/gdeltv3/gal/feed.rss),
+[dataset terms](https://gdeltproject.org/about.html), publisher, host, path,
+validity dates, allowed fetch, storage, quotation and model use and a quote
+limit of at most 220 characters sent. Use a valid start time at rollout to
+avoid historical spending. The shared production ceiling is $5 per UTC month.
+Optional work stops at 80% of the authorized amount. Inspect `headline_review`
+traces and the reading queue after the next poll. To roll back, clear the
+launch value and restart the scheduler. Existing scores remain auditable.
+There is no migration, live article downloader or delivery switch in this change.
+
+### Candidate discovery
 
 The hourly [candidate worker](../src/news_agent/v2/theme_candidates.py) reuses these groups.
 

@@ -162,7 +162,7 @@ def test_launch_nouns_and_parent_announcements_keep_the_actual_issuer():
 
 
 def test_multilingual_outage_burst_shares_one_reading_slot_and_preserves_updates():
-    from news_agent.evaluation.discovery.importance import reading_shortlist
+    from news_agent.v2.importance import reading_shortlist
 
     company = Company(
         issuer_id="p", ticker="OCOR", name="Orion Holdings", news_names=["Nova", "Vela", "Oriel"]

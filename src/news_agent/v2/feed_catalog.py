@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 import feedparser
 
 HALTS = "https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts"
+GAL_TERMS = "https://gdeltproject.org/about.html"
 GAL = "https://data.gdeltproject.org/gdeltv3/gal/feed.rss"
 # Extending the collection catalog must not expand paid alert assessment.
 ALERT_ISSUERS = frozenset({"AMD", "INTC", "INTU", "KLAC", "MCHP", "MRVL", "TER", "NVDA", "TSLA"})

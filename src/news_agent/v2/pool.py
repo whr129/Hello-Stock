@@ -186,6 +186,18 @@ def attributed_leads(
     return result
 
 
+def reading_group(row: dict) -> tuple[tuple, timedelta] | None:
+    """Group repeated notices for reading without merging or discarding sources."""
+    if row.get("revision", 1) != 1:
+        return None
+    services = row.get("outage_services")
+    prefix = services or syndication_key(row["title"], row.get("url"))
+    if not prefix:
+        return None
+    key = prefix, tuple(sorted(row["tickers"])), row.get("scope_id")
+    return key, timedelta(hours=6) if services else REWRITE_WINDOW
+
+
 def _screen(
     rows: Iterable[dict], *, prefer_source: bool = False, for_review: bool = False
 ) -> Iterator[dict]:
@@ -222,12 +234,8 @@ def _screen(
         period = _PERIOD.search(title)
         if period and int(period[1]) < row["observed_at"].year - 1:
             continue
-        prefix = syndication_key(title, row.get("url")) if row.get("revision", 1) == 1 else None
-        # Diversify the reading queue only. Keep the underlying sources and event IDs separate.
-        services = row.get("outage_services")
-        if prefix or services:
-            key = services or prefix, tuple(sorted(row["tickers"])), row.get("scope_id")
-            window = timedelta(hours=6) if services else REWRITE_WINDOW
+        if group := reading_group(row):
+            key, window = group
             if any(abs(row["observed_at"] - stamp) <= window for stamp in syndicated[key]):
                 continue
             syndicated[key].append(row["observed_at"])

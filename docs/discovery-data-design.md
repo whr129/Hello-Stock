@@ -63,10 +63,10 @@ without discarding other evidence or managing a separate fact lifecycle.
 
 **V2 today.** The [GDELT collector](../src/news_agent/v2/headlines.py) matches
 names, aliases and marked tickers locally about every 15 minutes. It checks feed
-windows and stores up to 250 distinct matching HTTPS links per poll with titles,
+windows and stores distinct matching HTTPS links from each accepted poll with titles,
 possible tickers, roster fingerprint and observation and feed times. Feed time
 cannot establish publication. Unchanged repeats are skipped. Changed matches
-create revisions. No article fetch, embedding, event, model call or alert follows.
+create revisions. Reading priority stays separate from evidence and alerts.
 
 **Owner reads.** [The pool reader](../src/news_agent/bot/pool_evidence.py) checks
 the enabled collector, current scope and latest revision on every request.
@@ -112,15 +112,16 @@ the model receives only bounded derived signals. Keep publisher links,
 article bodies, database keys and saved conversations out of the packet.
 This evaluation has no scheduled or Telegram model path.
 
-**Article-opening priority · evaluation only.**
-The [live replay](../reports/eval/headline-importance-live-20261231.md)
-found 173 useful leads after expanding language coverage. A
-[follow-up comparison](../reports/eval/headline-importance-prompts-20261231.md)
-found 201 with a revised question and a direct reading rule for concrete
-financial results. The model checks what changed for the company before
-discarding consumer or investor commentary. An unavailable score leaves a
-lead searchable. The rule only prioritizes reading. Review fresh incidents
-before activating paid reviews or automatic fetching.
+**Article-opening priority.** After company attribution and deduplication,
+the [review worker](../src/news_agent/v2/headline_review.py) sends every permitted
+new GDELT lead through the same [Decisions question](../src/news_agent/v2/importance.py)
+when enabled. A probability of at least 0.50 selects a link for reading. No
+direct picks bypass the model. When the score is unavailable, the deterministic
+screen supplies the reading priority. A valid low score always wins.
+
+The [paired evaluation](../reports/eval/article-events-20261231.md) measures
+headline coverage and article extraction separately. Automatic publisher access
+remains off. [Setup and rollback](v2-capture.md#headline-reading-queue).
 
 **Target.** Screen both coverage groups locally. Include NYSE aliases and
 product or industry terms so a lead can lack a ticker. Keep bare headlines
@@ -351,7 +352,8 @@ the current correction separately. Corrections never wait for a model or a batch
 
 | Task | Responsible component | Boundary |
 | --- | --- | --- |
-| Materiality | Local filters, optional Decisions assessment for shortlisted, permitted articles | Could this change the business outlook? A high score alone authorizes no message. |
+| Reading priority | One Decisions predicate per permitted deduplicated GDELT lead, local fallback | Worth opening? This never verifies an event. |
+| Materiality | Local filters, optional Decisions assessment of admitted evidence | Could this change the business outlook? A high score alone authorizes no message. |
 | Urgency | Existing V2 alert rules and Decisions client | Should this interrupt the owner now? Preserve its trusted sources, budget and delivery checks. |
 | Theme proposal | Generative LLM over grouped, cited events | Suggest a shared change, a name and event references, or return no proposal. |
 | Theme approval | Separate OpenAI Decisions classification after local checks | Approve, hold or reject. The scheduler validates and applies the result. |

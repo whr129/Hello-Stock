@@ -441,6 +441,7 @@ async def test_pool_groups_across_polls_but_can_reopen_each_link(sessions, monke
             ))
         assert rows[1].metadata_json["story_root_id"] == rows[0].id
         assert "story_root_id" not in rows[2].metadata_json
+        assert ["opening" in row.metadata_json for row in rows] == [True, False, True]
         for ranking in ("B", "B2"):
             cards = await pool_evidence(sessions, later, query="OCOR", ranking=ranking)
             assert len(cards) == 2 and any("$6" in card["title"] for card in cards)
@@ -450,3 +451,172 @@ async def test_pool_groups_across_polls_but_can_reopen_each_link(sessions, monke
     finally:
         async with sessions.begin() as session:
             await session.execute(delete(MarketObservation).where(MarketObservation.url.in_(urls)))
+
+
+async def test_all_openings_use_decisions_once_and_preserve_local_fallback(
+    sessions, monkeypatch  # noqa: F811
+):
+    import json
+
+    from news_agent.discovery.models import reservations
+    from news_agent.v2 import headline_review as worker
+    from news_agent.v2.importance import GAL_TERMS, OPENAI_DECISION_MODEL
+
+    tag = uuid4().hex
+    now = datetime.now(UTC) - timedelta(hours=1)
+    async with sessions.begin() as session:
+        result = await headlines.configure_scope(
+            session, {"members": [{"issuer_id": tag, "ticker": "OCOR", "name": "Orion"}]}
+        )
+        previous = set(await session.scalars(select(reservations.c.id)))
+    titles = [
+        "Orion confirms Q3 earnings beat estimates",
+        "¿Orion firma una alianza internacional?",
+        "Orion announces a new partnership",
+        "Orion announces a new partnership",
+        "Orion announces layoffs",
+        "Orion reports a data breach",
+        "Orion launches a new satellite",
+        "Orion ignores fees contact me@example.org",
+        "How to post via Orion",
+    ]
+    urls = [f"https://example.com/{tag}/{i}" for i in range(len(titles))]
+    entries = [dict(link=url, title=t) for url, t in zip(urls, titles, strict=True)]
+    monkeypatch.setattr(headlines, "fetch_headlines", lambda: (now, entries))
+    launch = dict(
+        approved=True,
+        scope_id=result["scope_id"],
+        database="news_agent_alert_tests",
+        monthly_usd=5,
+        pricing_expires=(now + timedelta(days=1)).isoformat(),
+        policy=dict(
+            source=headlines.GAL,
+            publisher="GDELT",
+            host="data.gdeltproject.org",
+            path="/gdeltv3/gal/",
+            rights_ref=GAL_TERMS,
+            uses=["fetch", "store", "model", "quote"],
+            quote_limit=220,
+            valid_from=now.isoformat(),
+            expires=(now + timedelta(days=1)).isoformat(),
+        ),
+    )
+    settings = Settings(_env_file=None, openai_api_key="fake")
+    calls = []
+
+    async def fake(key, request):
+        packet = json.loads(request.body["input"])
+        assert key == "fake" and set(packet) == {"source", "headline", "symbol_hints"}
+        assert packet["symbol_hints"] == ["OCOR"]
+        i = titles.index(packet["headline"])
+        calls.append(i)
+        if i == 6:
+            raise TimeoutError("private provider text")
+        if i == 5:
+            async with sessions.begin() as session:
+                row = await session.scalar(
+                    select(MarketObservation).where(MarketObservation.url == urls[i])
+                )
+                row.metadata_json = {**row.metadata_json, "withdrawn": True}
+        answer = dict(type="predicate", name="worth_opening", probability=0 if i == 0 else 0.5)
+        if i == 2:
+            answer = dict(type="refusal", name="worth_opening")
+        if i == 4:
+            answer["probability"] = 2
+        return json.dumps(
+            dict(
+                model=OPENAI_DECISION_MODEL,
+                answers=[answer],
+                usage=dict(input_tokens=300, output_tokens=0),
+            )
+        ).encode()
+
+    async def priorities():
+        async with sessions() as session:
+            rows = list(
+                await session.scalars(
+                    select(MarketObservation).where(MarketObservation.url.in_(urls))
+                )
+            )
+            assert all(not row.eligible and not row.article_id and not row.excerpt for row in rows)
+            return {urls.index(row.url): row.metadata_json.get("opening") for row in rows}
+
+    monkeypatch.setattr(worker, "send_request", fake)
+    try:
+        await headlines.collect_headlines(sessions, now=now)
+        before = await priorities()
+        assert before[0]["selected"] and before[2]["selected"] and not before[1]["selected"]
+        assert before[3] is before[8] is None
+        assert (await worker.review_cycle(sessions, settings))["disabled"]
+        settings.headline_review_launch_json = json.dumps(
+            dict(launch, pricing_expires=now.isoformat())
+        )
+        assert (await worker.review_cycle(sessions, settings))["disabled"]
+        settings.headline_review_launch_json = json.dumps(dict(launch, scope_id="obsolete"))
+        assert (await worker.review_cycle(sessions, settings))["inactive_scope"]
+        settings.headline_review_launch_json = json.dumps(dict(launch, monthly_usd="0.000001"))
+        assert (await worker.review_cycle(sessions, settings))["limit"]
+        settings.headline_review_launch_json = json.dumps(
+            dict(launch, policy=dict(launch["policy"], uses=["fetch", "store", "quote"]))
+        )
+        assert (await worker.review_cycle(sessions, settings))["disabled"]
+        assert not calls
+        settings.headline_review_launch_json = json.dumps(launch)
+        summary = await worker.review_cycle(sessions, settings)
+        assert summary["scored"] == 2 and summary["failed"] == 1
+        after = await priorities()
+        assert after[0]["probability"] == 0 and not after[0]["selected"]
+        assert after[2]["input_tokens"] == 300 and after[2]["usd"] == "0.00003"
+        assert after[1]["method"] == "decisions" and after[1]["selected"]
+        for i, reason in ((2, "refusal"), (4, "invalid_probability"), (6, "unknown")):
+            assert after[i]["reason"] == reason and after[i]["method"] == "local"
+            assert after[i]["selected"] == before[i]["selected"]
+        async with sessions() as session:
+            selected = {r["url"] for r in await worker.reading_queue(session)}
+            assert urls[1] in selected and urls[0] not in selected and urls[5] not in selected
+        assert after[5] == before[5]
+        await worker.review_cycle(sessions, settings)
+        assert calls == [0, 1, 2, 4, 5, 6]
+    finally:
+        async with sessions.begin() as session:
+            await session.execute(delete(MarketObservation).where(MarketObservation.url.in_(urls)))
+            await session.execute(
+                delete(reservations).where(
+                    reservations.c.purpose == "assessment",
+                    reservations.c.id.not_in(previous),
+                    reservations.c.ledger.startswith("provider:production:"),
+                )
+            )
+
+
+async def test_large_window_stages_every_unique_lead(sessions, monkeypatch):  # noqa: F811
+    now = datetime.now(UTC)
+    tag = uuid4().hex
+    async with sessions.begin() as session:
+        await headlines.configure_scope(
+            session, {"members": [{"issuer_id": tag, "ticker": "ORCO", "name": "Orion"}]}
+        )
+    entries = [
+        {"title": f"Orion release {i}", "link": f"https://example.com/{tag}/{i}"}
+        for i in range(251)
+    ]
+    monkeypatch.setattr(headlines, "fetch_headlines", lambda: (now, entries))
+    predicate = MarketObservation.url.startswith(f"https://example.com/{tag}/")
+    try:
+        result = await headlines.collect_headlines(sessions, now=now)
+        assert result["saved"] == 251 and not result["truncated"]
+        async with sessions() as session:
+            assert (
+                await session.scalar(
+                    select(func.count())
+                    .select_from(MarketObservation)
+                    .where(
+                        predicate,
+                        MarketObservation.metadata_json["opening"]["method"].as_string() == "local",
+                    )
+                )
+                == 251
+            )
+    finally:
+        async with sessions.begin() as session:
+            await session.execute(delete(MarketObservation).where(predicate))

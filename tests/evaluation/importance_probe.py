@@ -10,10 +10,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from news_agent.bot.public_evidence import display_evidence
-from news_agent.evaluation.discovery.importance import reading_shortlist, reported_result
 from news_agent.ingestion.business_cues import _EXTRA, MEDIA
 from news_agent.ingestion.cleaning import clean_article_text
 from news_agent.ingestion.dedupe import normalize_title
+from news_agent.v2.importance import reading_shortlist, reported_result
 from news_agent.v2.models import MarketObservation
 from news_agent.v2.pool import _ACTION, _NOISE, _OPINION, _origin, _screen, attributed_leads
 from news_agent.v2.registry import DEFAULT_REGISTRY, Registry

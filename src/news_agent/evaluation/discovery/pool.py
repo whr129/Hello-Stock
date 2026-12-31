@@ -8,11 +8,9 @@ from news_agent.bot.public_evidence import display_evidence
 from news_agent.discovery.coverage import Policy
 from news_agent.discovery.proposal_contracts import Request
 from news_agent.discovery.selection import selection_request
-from news_agent.v2.feed_catalog import GAL
+from news_agent.v2.feed_catalog import GAL, GAL_TERMS
 from news_agent.v2.pool import _TOPICS
 from news_agent.v2.scoring import input_digest
-
-GAL_TERMS = "https://gdeltproject.org/about.html"
 
 
 def pool_request(

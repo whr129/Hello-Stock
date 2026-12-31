@@ -1,4 +1,4 @@
-"""Collect configured public headline leads without scoring or opening article links."""
+"""Collect public leads and stage reading priorities without contacting models or publishers."""
 
 import argparse
 import asyncio
@@ -206,11 +206,9 @@ async def collect_headlines(factory, *, now: datetime | None = None) -> dict:
         cleaned, feed_duplicates, conflicts = clean_headlines(entries, manifest["members"])
         originals = {row["link"]: row["original_url"] for row in cleaned}
         story_batch = []
-        saved = matched = duplicates = 0
+        fresh = []
+        duplicates = 0
         for title, url, tickers in matched_headlines(cleaned, manifest["members"]):
-            matched += 1
-            if matched > 250:
-                break
             prior = await session.scalar(
                 select(MarketObservation)
                 .where(
@@ -247,13 +245,17 @@ async def collect_headlines(factory, *, now: datetime | None = None) -> dict:
                 },
             )
             if receipt is not None and receipt is not prior:
-                saved += 1
+                fresh.append(receipt)
             else:
                 duplicates += 1
         if story_batch:
             from news_agent.v2.discovery import group_captured
 
             await group_captured(session, story_batch)
+        if fresh:
+            from news_agent.v2.headline_review import stage_openings
+
+            await stage_openings(session, fresh, scope)
         if not conflicts:
             source.last_success_at = observed
         source.last_error = "conflicting_entries" if conflicts else None
@@ -267,11 +269,11 @@ async def collect_headlines(factory, *, now: datetime | None = None) -> dict:
         return {
             "configured_members": len(scope.members),
             "fetched": len(entries),
-            "saved": saved,
+            "saved": len(fresh),
             "duplicates": duplicates,
             "feed_duplicates": feed_duplicates,
             "conflicting_entries": conflicts,
-            "truncated": int(matched > 250),
+            "truncated": 0,
             "failed": int(bool(conflicts)),
         }
 
@@ -285,6 +287,11 @@ async def _main(args):
                 raise ValueError("Scope exceeds 1 MB")
             async with factory.begin() as session:
                 result = await configure_scope(session, json.loads(raw))
+        elif args.reading_queue:
+            from news_agent.v2.headline_review import reading_queue
+
+            async with factory() as session:
+                result = await reading_queue(session)
         else:
             result = await collect_headlines(factory)
         print(json.dumps(result, indent=2))
@@ -304,6 +311,7 @@ def main():
         help="Replace the current list with the bundled 100 companies",
     )
     options.add_argument("--once", action="store_true")
+    options.add_argument("--reading-queue", action="store_true")
     args = parser.parse_args()
     try:
         asyncio.run(_main(args))
