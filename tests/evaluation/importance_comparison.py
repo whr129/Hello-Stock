@@ -8,49 +8,42 @@ from pathlib import Path
 
 from importance_probe import POLICIES, alert_stress, score
 
-REPORTS = Path(__file__).resolve().parents[2] / "reports/eval"
+BENCHMARKS = Path(__file__).with_name("benchmarks")
 PROMPTS = ("v1", "v2", "v3", "v4")
 
 
 def paired_rows(prompt: str = "v1", *, direct_results: bool = False) -> list[dict]:
     if prompt not in PROMPTS:
         raise ValueError("Unknown predicate version")
-    with (REPORTS / "headline-importance-20261231.csv").open() as f:
-        labels = list(csv.DictReader(f))
-    score(labels)  # Check the original sampling design before joining the new results.
-    with (REPORTS / "headline-importance-live-20261231.csv").open() as f:
-        routing = list(csv.DictReader(f))
-    with (REPORTS / "headline-importance-prompts-20261231.csv").open() as f:
-        predictions = list(csv.DictReader(f))
-    rows, receipts = [], {}
-    for old, new, trial in zip(labels, routing, predictions, strict=True):
+    with (BENCHMARKS / "headlines.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    score(rows)
+    receipts = {}
+    for row in rows:
         if prompt != "v1":
-            new.update({key: trial[f"{prompt}_{key}"] for key in ("p", "inputs", "ms")})
-        request = new["request"]
-        if new["p"]:
-            receipt = float(new["p"]), int(new["inputs"]), int(new["ms"])
-            if not 0 <= receipt[0] <= 1 or min(receipt[1:]) <= 0:
+            for key in ("p", "inputs"):
+                row[key] = row[f"{prompt}_{key}"]
+        request = row["request"]
+        if row["p"]:
+            probability, tokens = float(row["p"]), int(row["inputs"])
+            if not 0 <= probability <= 1 or tokens <= 0:
                 raise ValueError("Invalid prediction")
-            # Successful calls on these frozen runs were uncached at $0.10/M.
-            charge = Decimal(receipt[1]) / 10**7
+            charge = Decimal(tokens) / 10**7
         else:
-            charge = Decimal(trial[f"{prompt}_unscored_usd"])
+            charge = Decimal(row[f"{prompt}_unscored_usd"])
             if not charge.is_finite() or charge <= 0:
                 raise ValueError("Missing charge for an unusable decision")
-            receipt = None, None, None
+        receipt = row["p"], charge
         if (
-            old["id"] != new["id"]
-            or old["id"] != trial["id"]
-            or request != trial["request"]
-            or new["after"] not in {"high", "review", "extra", "keep", "media", "copy"}
-            or (request == old["id"] and request in receipts)
-            or (request != old["id"] and receipts.get(request) != (receipt, charge))
+            row["after"] not in {"high", "review", "extra", "keep", "media", "copy"}
+            or (request == row["id"] and request in receipts)
+            or (request != row["id"] and receipts.get(request) != receipt)
         ):
             raise ValueError("Inconsistent paired receipt")
-        receipts[request] = receipt, charge
-        if direct_results and new["after"] == "review" and trial["reported_result"] == "1":
-            new["after"] = "high"
-        rows.append(old | new | dict(topic=trial["topic"], incident=trial["incident"], usd=charge))
+        receipts[request] = receipt
+        row["usd"] = charge
+        if direct_results and row["after"] == "review" and row["reported_result"] == "1":
+            row["after"] = "high"
     return rows
 
 
@@ -136,7 +129,7 @@ def prompt_comparison() -> dict:
 
 def multiday_comparison() -> dict:
     """Compare the same live receipts under different queues, counting stories once per day."""
-    with (REPORTS / "headline-importance-multiday-20261231.csv").open() as stream:
+    with (BENCHMARKS / "multiday.csv").open() as stream:
         rows = list(csv.DictReader(stream))
     receipts, days = {}, {}
     for row in rows:

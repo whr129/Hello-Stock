@@ -15,6 +15,7 @@ __pycache__
 *.py[cod]
 *.log
 reports
+data/
 backups
 recovery
 tmux

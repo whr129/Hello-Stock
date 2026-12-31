@@ -1,12 +1,12 @@
 # Which news should Hello Stock open?
 
-31 December 2026 · Local evaluation · [Previous benchmark](article-events-20261231.md) · [Downloads](publisher-downloads-20261231.csv) · [Headlines](headline-attribution-20261231.csv) · [Events](event-grounding-20261231.csv)
+31 December 2026 · Local evaluation · [Previous benchmark](article-events-20261231.md) · [Downloads](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/publisher-downloads-20261231.csv) · [Headlines](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/headline-attribution-20261231.csv) · [Events](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/event-grounding-20261231.csv)
 
 **Keep the headline attribution fix. Hold automatic article extraction.** Seven unnecessary opens disappeared without losing a labeled useful story. The event check supported just two of ten unseen releases. Even on the full sample, eight of 44 proposed citations failed the strict test.
 
 ## Live headline comparison
 
-The same 1,118 labeled GDELT observations across ten dates went through company matching and deduplication. The baseline uses [previous live answers](headline-importance-multiday-20261231.csv). The rerun sent each distinct permitted title and symbol packet to Decisions again. The threshold stayed at 0.50 with deterministic fallback only for unavailable scores.
+The same 1,118 labeled GDELT observations across ten dates went through company matching and deduplication. The baseline uses [previous live answers](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/headline-importance-multiday-20261231.csv). The rerun sent each distinct permitted title and symbol packet to Decisions again. The threshold stayed at 0.50 with deterministic fallback only for unavailable scores.
 
 | Metric | Before | After |
 |---|---:|---:|
@@ -60,11 +60,11 @@ Each result must match the action, every party and an accepted citation. Missing
 
 | Five-paragraph cohorts | Before | First revised result | Final local checks |
 |---|---:|---:|---:|
-| [Original A](../../tests/evaluation/article_sources.csv) + [B](../../tests/evaluation/article_holdout.csv) | 19/24 | 22/24 | 23/24 |
-| [C, companies outside the initial list](../../tests/evaluation/article_fresh.csv) | 0/10 | 2/10 | 4/10 |
-| [D, new transactions](../../tests/evaluation/article_validation.csv) | 0/10 | 1/10 | 3/10 |
-| [E, name and role ambiguity](../../tests/evaluation/article_blind.csv) | 2/10 | 1/10 | 4/10 |
-| [F, final untouched test](../../tests/evaluation/article_lockbox.csv) | 0/10 | 2/10 | **2/10** |
+| [Original A](../../tests/evaluation/benchmarks/articles.csv) + [B](../../tests/evaluation/benchmarks/articles.csv) | 19/24 | 22/24 | 23/24 |
+| [C, companies outside the initial list](../../tests/evaluation/benchmarks/articles.csv) | 0/10 | 2/10 | 4/10 |
+| [D, new transactions](../../tests/evaluation/benchmarks/articles.csv) | 0/10 | 1/10 | 3/10 |
+| [E, name and role ambiguity](../../tests/evaluation/benchmarks/articles.csv) | 2/10 | 1/10 | 4/10 |
+| [F, final untouched test](../../tests/evaluation/benchmarks/articles.csv) | 0/10 | 2/10 | **2/10** |
 
 A–E informed revisions. The first revised numbers for A–C used an intermediate prompt. For D and E the final columns replay the same provider answers with stricter local checks. D revealed missed clearance verbs and conditional commitments. E exposed product names and duplicate abbreviations. The last ten releases stayed hidden until the code and labels were frozen. Labels came from independent agent review without human adjudication. Some related transactions recur across releases.
 

@@ -103,9 +103,9 @@ taxes, reviewer time, infrastructure and Telegram delivery.
 
 ## How to audit the comparison
 
-- [Prior study](discovery-pool-b2-20261230.md) · [Before CSV](discovery-pool-b2-20261230.csv) ·
-  [After CSV](discovery-attribution-20261230.csv) ·
-  [Blind company labels](discovery-attribution-labels-20261230.csv)
+- [Prior study](discovery-pool-b2-20261230.md) · [Before CSV](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/discovery-pool-b2-20261230.csv) ·
+  [After CSV](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/discovery-attribution-20261230.csv) ·
+  [Blind company labels](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/discovery-attribution-labels-20261230.csv)
 - The same 12,812 observations from [The GDELT Project](https://www.gdeltproject.org/)
   covered 100 tracked symbols. Dec 24 supplied history. Dec 25–29 supplied
   five New York days. Dec 30 supplied four hours. The main sample retained

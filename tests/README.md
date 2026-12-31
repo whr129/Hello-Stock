@@ -4,6 +4,9 @@ For discovery, use the [component benchmarks](../docs/discovery-evaluation.md)
 and [offline scoring guide](evaluation/discovery/README.md). No API key or
 database is needed to score recorded cases.
 
+The [news benchmarks](evaluation/benchmarks/README.md) preserve labeled inputs and
+offline scoring. Write new experimental runs under `data/evaluations/`.
+
 - `unit/`: isolated helpers, contracts, provider adapters, and evaluator judging logic.
 - `regression/`: routing, workflow wiring, safety boundaries, reporting, and previously
   corrected failure cases. External services use fakes; these are not live integration tests.

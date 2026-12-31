@@ -88,7 +88,8 @@ Thumbs.db
 .omx-state-locks/
 .omx-state-locks.identity.json
 
-# Timestamped evaluation runs (tracked evidence remains versioned)
+# Keep raw exports local. Benchmarks live in tests/evaluation/benchmarks.
+/reports/eval/*.csv
 /reports/eval/market_research_eval_[0-9]*T[0-9]*Z.jsonl
 /reports/eval/market_research_eval_[0-9]*T[0-9]*Z.md
 /reports/eval/market_alert_eval_[0-9]*T[0-9]*Z.json

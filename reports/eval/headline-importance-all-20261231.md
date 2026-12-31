@@ -1,6 +1,6 @@
 # Should Decisions score every deduplicated headline?
 
-31 December 2026 · [Ten-day experiment](headline-importance-multiday-20261231.md) · [Frozen live scores](headline-importance-multiday-20261231.csv)
+31 December 2026 · [Ten-day experiment](headline-importance-multiday-20261231.md) · [Frozen live scores](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/headline-importance-multiday-20261231.csv)
 
 **Decision.** Score every permitted, company-attributed lead after deduplication, including direct picks. This simplifies the policy for about $0.02 more per month. The [implementation and article benchmark](article-events-20261231.md) adds deterministic fallback for unavailable answers. The original comparison below counts refusals as abstentions.
 

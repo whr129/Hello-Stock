@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 from importance_comparison import (
-    REPORTS,
+    BENCHMARKS,
     compare,
     multiday_comparison,
     paired_rows,
@@ -174,7 +174,7 @@ def test_batch_review_rescues_company_led_claims_without_admitting_them_as_facts
 
 
 def test_fresh_decisions_receipts_separate_audit_calls_from_routed_picks():
-    with (REPORTS / "headline-importance-fresh-20261231.csv").open() as stream:
+    with (BENCHMARKS / "fresh.csv").open() as stream:
         rows = list(csv.DictReader(stream))
     assert len(rows) == len({r["id"] for r in rows}) == 311
     fresh = [r for r in rows if r["in_window"] == "1"]

@@ -1,6 +1,6 @@
 # Which discovery leads are worth opening?
 
-30 December 2026 · Local evaluation · [Anonymized results for all 47 calls](discovery-pool-b2-20261230.csv)
+30 December 2026 · Local evaluation · [Anonymized results for all 47 calls](https://github.com/whr129/Hello-Stock/blob/ae969aa4698a72746e6797959a77638735875e9a/reports/eval/discovery-pool-b2-20261230.csv)
 
 **Keep B as the default for now.** B2 tied B on the five daily reports and
 did better on a separate set of stories from those dates. C benefited from
