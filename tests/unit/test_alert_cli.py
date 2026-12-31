@@ -39,7 +39,6 @@ def test_cli_credentials_never_print_response_or_token(monkeypatch, capsys, stat
     assert client.get.call_args.kwargs["headers"]["Authorization"] == f"Bearer {SECRET}"
 
 
-@pytest.mark.asyncio
 async def test_credentials_network_error_is_sanitized(monkeypatch):
     monkeypatch.setattr(cli.httpx, "AsyncClient", Mock(side_effect=RuntimeError(SECRET)))
     code, report = await cli.check_credentials(Settings(_env_file=None, openrouter_api_key=SECRET))
@@ -47,7 +46,6 @@ async def test_credentials_network_error_is_sanitized(monkeypatch):
     assert SECRET not in json.dumps(report)
 
 
-@pytest.mark.asyncio
 async def test_missing_key_makes_no_http_request(monkeypatch):
     client = Mock()
     monkeypatch.setattr(cli.httpx, "AsyncClient", client)
@@ -71,7 +69,6 @@ def test_cleanup_requires_structured_confirmed_401(config, expected):
     assert cli.confirmed_unauthorized(config) is expected
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("write", [False, True])
 async def test_cleanup_only_disables_confirmed_sources(write):
     bad = SimpleNamespace(enabled=True, config={"quarantined_http_status": 401})
@@ -87,7 +84,6 @@ async def test_cleanup_only_disables_confirmed_sources(write):
     assert session.commit.await_count == int(write)
 
 
-@pytest.mark.asyncio
 async def test_once_disabled_does_not_open_database(monkeypatch):
     factory = Mock()
     monkeypatch.setattr(cli, "create_session_factory", factory)
@@ -98,7 +94,6 @@ async def test_once_disabled_does_not_open_database(monkeypatch):
     factory.assert_not_called()
 
 
-@pytest.mark.asyncio
 async def test_once_closes_service_and_database_when_collection_fails(monkeypatch):
     engine = SimpleNamespace(dispose=AsyncMock())
     factory = SimpleNamespace(kw={"bind": engine})
@@ -119,7 +114,6 @@ async def test_once_closes_service_and_database_when_collection_fails(monkeypatc
     service.process_once.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_openai_preflight_uses_synthetic_decision_without_database(monkeypatch):
     client = AsyncMock()
     client.__aenter__.return_value = client
@@ -149,7 +143,6 @@ async def test_openai_preflight_uses_synthetic_decision_without_database(monkeyp
     database.assert_not_called()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "error,expected",
     [
@@ -174,7 +167,6 @@ async def test_openai_preflight_sanitizes_failures(monkeypatch, error, expected)
     client.assess.assert_awaited_once()
 
 
-@pytest.mark.asyncio
 async def test_openai_missing_key_makes_no_request(monkeypatch):
     constructor = Mock()
     monkeypatch.setattr(cli, "OpenAIDecisionClient", constructor)
@@ -186,7 +178,6 @@ async def test_openai_missing_key_makes_no_request(monkeypatch):
     constructor.assert_not_called()
 
 
-@pytest.mark.asyncio
 async def test_credentials_uses_alert_profile_provider_without_override(monkeypatch):
     settings = Settings(_env_file=None)
     profile_settings = settings.model_copy(update={"market_alert_decision_provider": "openai"})

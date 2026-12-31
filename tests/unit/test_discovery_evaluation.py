@@ -27,6 +27,8 @@ def test_synthetic_scorer_controls_and_catalog_coverage():
         "agent-missed-correction": ["corrections"],
     }
     assert agent["metrics"]["judge_false_accepts"] == 1
+    assert sections["Daily ranking"]["metrics"]["cases"] == 4
+    assert sections["Weekly ranking"]["metrics"]["cases"] == 2
     assert sections["Daily ranking"]["metrics"]["c_invalid_cases"] == 1
     assert sections["Weekly ranking"]["metrics"]["c_failure_cases"] == 1
     assert sections["Theme discovery"]["metrics"]["missed_suspensions"] == 1

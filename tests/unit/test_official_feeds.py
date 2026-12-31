@@ -14,7 +14,6 @@ def source(**kwargs):
     )
 
 
-@pytest.mark.asyncio
 async def test_source_preview_writes_nothing_and_apply_preserves_other_config():
     row = source(config={"alert_enabled": False, "research_enabled": False})
     session = SimpleNamespace(
@@ -30,7 +29,6 @@ async def test_source_preview_writes_nothing_and_apply_preserves_other_config():
     assert session.add.call_count == 2
 
 
-@pytest.mark.asyncio
 async def test_source_configuration_rejects_private_or_redirected_existing_feed():
     for patch in ({"owner_user_id": 42}, {"config": {"feed_url": "https://other.example/rss"}}):
         row = source(config={})

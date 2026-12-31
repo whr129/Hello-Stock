@@ -23,7 +23,6 @@ def context(executor):
     return executor.context(principal="service", allowed_capabilities=executor.registry.ids)
 
 
-@pytest.mark.asyncio
 async def test_reads_overlap_and_results_retain_input_order():
     registry = CapabilityRegistry()
     started = []
@@ -59,7 +58,6 @@ async def test_reads_overlap_and_results_retain_input_order():
     assert peak == 2
 
 
-@pytest.mark.asyncio
 async def test_write_barrier_and_explicit_dependencies_preserve_committed_order():
     registry = CapabilityRegistry()
     order = []
@@ -84,7 +82,6 @@ async def test_write_barrier_and_explicit_dependencies_preserve_committed_order(
     assert results[2].data == [1, 2, 3]
 
 
-@pytest.mark.asyncio
 async def test_all_arguments_are_validated_before_handlers_and_alias_cannot_bypass_permission():
     registry = CapabilityRegistry()
     seen = []
@@ -112,7 +109,6 @@ async def test_all_arguments_are_validated_before_handlers_and_alias_cannot_bypa
     assert seen == []
 
 
-@pytest.mark.asyncio
 async def test_forward_dependencies_and_cycles():
     registry = CapabilityRegistry()
     seen = []
@@ -144,7 +140,6 @@ async def test_forward_dependencies_and_cycles():
     assert all(result.status == "invalid_arguments" for result in invalid)
 
 
-@pytest.mark.asyncio
 async def test_nested_agent_releases_leaf_slot_and_shares_budget():
     registry = CapabilityRegistry()
     executor = Executor(registry, limits=ExecutionConfig(max_parallel_calls=1, max_calls_per_run=2))
@@ -179,7 +174,6 @@ async def test_nested_agent_releases_leaf_slot_and_shares_budget():
     assert ctx.budget.calls == 2
 
 
-@pytest.mark.asyncio
 async def test_read_agent_cannot_delegate_writes_and_children_do_not_expand_allowlist():
     registry = CapabilityRegistry()
     executor = Executor(registry)
@@ -222,7 +216,6 @@ async def test_read_agent_cannot_delegate_writes_and_children_do_not_expand_allo
     assert result.data == "denied"
 
 
-@pytest.mark.asyncio
 async def test_cancellation_drains_children():
     registry = CapabilityRegistry()
     started = asyncio.Event()
@@ -247,7 +240,6 @@ async def test_cancellation_drains_children():
     assert stopped.is_set()
 
 
-@pytest.mark.asyncio
 async def test_unknown_write_is_not_retried_and_following_read_is_blocked():
     registry = CapabilityRegistry()
     calls = []
@@ -282,7 +274,6 @@ async def test_unknown_write_is_not_retried_and_following_read_is_blocked():
     assert calls == ["write"]
 
 
-@pytest.mark.asyncio
 async def test_retry_budget_and_private_exception_messages():
     registry = CapabilityRegistry()
     calls = []
@@ -305,7 +296,6 @@ async def test_retry_budget_and_private_exception_messages():
     assert "secret" not in result.model_dump_json()
 
 
-@pytest.mark.asyncio
 async def test_snapshot_and_trace_failure_do_not_repeat_completed_write():
     registry = CapabilityRegistry()
     written = []

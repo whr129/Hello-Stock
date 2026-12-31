@@ -74,7 +74,6 @@ def test_evidence_helpers_do_not_invent_company_relationships():
         evidence_query(datetime(2026, 1, 1))
 
 
-@pytest.mark.asyncio
 async def test_capture_rejects_wrong_provider_dimension_before_legacy_padding():
     from unittest.mock import AsyncMock
 

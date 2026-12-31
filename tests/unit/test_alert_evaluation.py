@@ -122,7 +122,6 @@ def test_low_confidence_urgent_predictions_cannot_pass_gate():
     assert not metrics["quality_gate_passed"]
 
 
-@pytest.mark.asyncio
 async def test_default_host_policy_and_sensitivity_reuse_one_decision():
     case = load_cases(max_cases=1)
     client = SimpleNamespace(assess=AsyncMock(return_value=decision(confidence=0.77)))
@@ -135,7 +134,6 @@ async def test_default_host_policy_and_sensitivity_reuse_one_decision():
     assert metrics["host_sensitivity"]["0.85"]["precision"] is None
 
 
-@pytest.mark.asyncio
 async def test_budget_reserved_before_each_call_and_missing_cost_charged_conservatively():
     cases = load_cases(max_cases=2)
     client = SimpleNamespace(assess=AsyncMock(return_value=decision(cost=None)))
@@ -149,7 +147,6 @@ async def test_budget_reserved_before_each_call_and_missing_cost_charged_conserv
     assert not summary["quality_gate_passed"]
 
 
-@pytest.mark.asyncio
 async def test_budget_limit_and_auth_failure_never_retry():
     client = SimpleNamespace(
         assess=AsyncMock(side_effect=JevError("authentication", status_code=401))
@@ -165,7 +162,6 @@ async def test_budget_limit_and_auth_failure_never_retry():
     assert not summary["quality_gate_passed"]
 
 
-@pytest.mark.asyncio
 async def test_actual_provider_usage_and_shared_request_shape_are_recorded():
     cases = load_cases(max_cases=1)
     original = copy.deepcopy(cases[0].state)
@@ -198,7 +194,6 @@ def test_holdout_is_balanced_and_disjoint_from_calibration_corpus():
     assert all(case.synthetic and case.rationale for case in holdout)
 
 
-@pytest.mark.asyncio
 async def test_openai_cost_is_estimated_and_raw_response_not_persisted():
     result = decision().model_copy(update={"model": "gpt-6-luna"})
     client = SimpleNamespace(
@@ -276,7 +271,6 @@ def test_cli_uses_environment_then_cwd_dotenv(
     assert "environment-key" not in output and "dotenv-key" not in output
 
 
-@pytest.mark.asyncio
 async def test_openai_failure_keeps_estimated_usage_and_stops_on_credit_error():
     client = SimpleNamespace(
         assess=AsyncMock(

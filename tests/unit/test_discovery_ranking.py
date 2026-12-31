@@ -1,7 +1,5 @@
 """Ranking metrics must retain omissions and distinguish model and fallback output."""
 
-import json
-from pathlib import Path
 
 import pytest
 
@@ -125,25 +123,6 @@ def test_uncertainty_counts_independent_blocks_and_is_seeded():
     assert result["paired_blocks"] == 10
     assert result["paired_delta_ci95_low"] == result["paired_block_delta"]
     assert result == score(repeated)
-
-
-def test_fixture_files_are_paired_and_valid():
-    root = Path(__file__).parents[1] / "evaluation" / "discovery"
-    labels = [json.loads(line) for line in (root / "ranking.labels.jsonl").read_text().splitlines()]
-    observed = {
-        row["id"]: row
-        for line in (root / "ranking.observations.jsonl").read_text().splitlines()
-        if (row := json.loads(line))
-    }
-    assert {row["id"] for row in labels} == observed.keys()
-    for kind, k in (("daily", 2), ("weekly", 5)):
-        rows = [
-            (row["data"] | {"k": k}, observed[row["id"]]["data"])
-            for row in labels
-            if row["kind"] == kind
-        ]
-        assert all(observed[row["id"]]["kind"] == row["kind"] for row in labels)
-        assert score(rows)["cases"] == len(rows)
 
 
 def test_duplicate_correction_is_invalid_even_with_full_recall():

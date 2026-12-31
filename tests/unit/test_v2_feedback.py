@@ -23,7 +23,6 @@ def test_feedback_rejects_unconfirmed_or_wrong_delivery(change):
     )
 
 
-@pytest.mark.asyncio
 async def test_feedback_idempotent_insert_and_invalid_rating_never_writes():
     delivery = SimpleNamespace(status="delivered", destination=42, message_ids=[11])
     session = SimpleNamespace(get=AsyncMock(return_value=delivery), execute=AsyncMock())
@@ -42,7 +41,6 @@ async def test_feedback_idempotent_insert_and_invalid_rating_never_writes():
     session.execute.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "enabled,chat_type,user_id,owner,daily",
     [
@@ -77,7 +75,6 @@ async def test_callback_acknowledges_but_does_not_access_unauthorized_data(
     factory.assert_not_called()
 
 
-@pytest.mark.asyncio
 async def test_feedback_controls_attach_only_after_confirmed_delivery(monkeypatch):
     from telegram.error import TimedOut
     from test_alert_delivery import setup_dispatcher

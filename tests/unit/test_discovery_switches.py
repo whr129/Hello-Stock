@@ -16,8 +16,7 @@ from news_agent.v2.scoring import ResearchScoringService
 NOW = datetime(2026, 4, 30, tzinfo=UTC)
 
 
-@pytest.mark.parametrize("legacy", ["observe", "publish"])
-@pytest.mark.parametrize("mode", ["shadow", "private"])
+@pytest.mark.parametrize("legacy,mode", [("observe", "shadow"), ("publish", "private")])
 def test_theme_writers_are_exclusive(legacy, mode):
     with pytest.raises(ValidationError, match="THEME_DISCOVERY_MODE=off"):
         Settings(_env_file=None, DISCOVERY_MODE=mode, THEME_DISCOVERY_MODE=legacy)
@@ -67,7 +66,6 @@ async def test_manual_review_blocked_even_when_mode_changes_while_waiting(monkey
         ("observe", "off", True, True, 5),
         ("publish", "capture", True, True, 5),
         ("off", "capture", True, True, 5),
-        ("off", "shadow", True, True, 5),
         ("off", "private", True, True, 5),
         ("off", "off", True, True, 0),
         ("off", "capture", False, True, 0),

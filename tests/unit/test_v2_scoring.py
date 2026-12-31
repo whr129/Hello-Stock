@@ -155,7 +155,6 @@ def test_budget_reservation_and_cache_include_exact_evidence():
         request_reservation({}, float("nan"))
 
 
-@pytest.mark.asyncio
 async def test_disabled_scoring_never_opens_database_or_client():
     def forbidden():
         raise AssertionError("Disabled scoring touched the database")
@@ -205,7 +204,6 @@ def test_feed_override_cannot_impersonate_an_official_source():
     assert approved_source(source) is None
 
 
-@pytest.mark.asyncio
 async def test_queued_alert_is_checked_again_after_source_revocation(monkeypatch):
     from unittest.mock import AsyncMock, Mock
 

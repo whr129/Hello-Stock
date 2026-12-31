@@ -434,6 +434,7 @@ async def test_shadow_persists_decision_without_outbox(flow):
         decision = (await session.scalars(select(MarketAlertDecision))).one()
         assert decision.status == "completed"
         assert decision.result["guard"]["reason"] == "shadow_mode"
+        assert decision.result["shadow_guard"] == {"allowed": True, "reason": "allowed"}
         assert not (await session.scalars(select(MarketAlertDelivery))).all()
     assert await flow.dispatcher.dispatch_once() == 0
 

@@ -81,7 +81,6 @@ async def server(
         yield httpx2.ASGITransport(app=authenticated), calls, pages
 
 
-@pytest.mark.asyncio
 async def test_real_sdk_http_pagination_local_remote_batch_and_shutdown():
     class Args(BaseModel):
         value: int
@@ -125,7 +124,6 @@ async def test_real_sdk_http_pagination_local_remote_batch_and_shutdown():
         assert closed.status == "unavailable"
 
 
-@pytest.mark.asyncio
 async def test_dynamic_schema_validation_and_principal_isolation_prevent_remote_calls():
     async with server() as (transport, calls, _):
         async with MCPAdapter(
@@ -149,7 +147,6 @@ async def test_dynamic_schema_validation_and_principal_isolation_prevent_remote_
             assert calls == []
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "output,is_error,expected",
     [
@@ -178,7 +175,6 @@ async def test_mcp_tool_errors_bad_outputs_and_size_limits(output, is_error, exp
                 assert result.data["content"][0]["text"] == "source supplied content"
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "schema",
     [
@@ -198,7 +194,6 @@ async def test_untrusted_schema_is_disabled_without_fetching_references(schema):
             assert calls == []
 
 
-@pytest.mark.asyncio
 async def test_missing_auth_optional_failure_and_required_readiness():
     async with MCPAdapter(
         "market",
@@ -217,7 +212,6 @@ async def test_missing_auth_optional_failure_and_required_readiness():
             pass
 
 
-@pytest.mark.asyncio
 async def test_unauthorized_and_repeated_cursor_do_not_leak_credentials():
     async with server(require_token="correct") as (transport, _, _):
         async with MCPAdapter(
@@ -236,7 +230,6 @@ async def test_unauthorized_and_repeated_cursor_do_not_leak_credentials():
             assert adapter.diagnostics["status"] == "unavailable"
 
 
-@pytest.mark.asyncio
 async def test_mcp_deadline_cancels_local_request_task():
     started = asyncio.Event()
     cancelled = asyncio.Event()
@@ -259,7 +252,6 @@ async def test_mcp_deadline_cancels_local_request_task():
     assert started.is_set() and cancelled.is_set()
 
 
-@pytest.mark.asyncio
 async def test_cancellation_during_discovery_closes_sdk_and_transport():
     discovery_started = asyncio.Event()
     discovery_finished = asyncio.Event()

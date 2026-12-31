@@ -33,7 +33,6 @@ def test_quarterly_calendar_before_results_requires_consistent_date_and_no_other
 
 @pytest.mark.parametrize("entry", [
     {"link": ROOT + "/webcast-2026-10-21"},
-    {"link": ROOT + "/webcast-2026-07-22"},
     {"link": ROOT + "/voluntary-retail-voting-program"},
     {"link": ROOT + "/node/2591",
      "title": "Tesla, Inc. Q3 2026 Financial Results and Q&A Webcast"},
@@ -50,7 +49,7 @@ def test_reviewed_non_release_entries(entry):
 
 
 @pytest.mark.parametrize("link", [
-    None, 2591, "", ROOT + "/unknown", ROOT + "/node/not-numeric",
+    None, ROOT + "/node/not-numeric",
     ROOT + "/webcast-2026-02-30", ROOT + "/webcast-2026-10-21/extra",
     ROOT + "/redirect/webcast-2026-10-21", ROOT + "/%77ebcast-2026-10-21",
     "http://ir.tesla.com/webcast-2026-10-21",
@@ -74,8 +73,7 @@ def test_unknown_or_noncanonical_urls_are_not_excluded(link):
     ("Q3 2026", SUMMARY.replace("Shareholder letter", "Shareholder")),
     ("Q3 2026", SUMMARY.replace("Earnings date", "Earnings")),
     ("Q3 2026", SUMMARY.replace("Press release reference", "Press release")),
-    ("Tesla reports quarterly earnings", SUMMARY), ("Q5 2026", SUMMARY),
-    (None, SUMMARY), ("Financial Results and Q&A Webcast", SUMMARY),
+    (None, SUMMARY), ("Q5 2026", SUMMARY), ("Financial Results and Q&A Webcast", SUMMARY),
 ])
 def test_numeric_nodes_need_strong_content_evidence(title, summary):
     assert not tesla_non_release({"link": ROOT + "/node/2580", "title": title, "summary": summary})

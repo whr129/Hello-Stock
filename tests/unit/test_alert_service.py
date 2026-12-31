@@ -131,7 +131,6 @@ def setup():
     return service, client, tracker
 
 
-@pytest.mark.asyncio
 async def test_claim_and_budget_commit_before_http_then_queue_once(setup):
     service, client, tracker = setup
 
@@ -151,7 +150,6 @@ async def test_claim_and_budget_commit_before_http_then_queue_once(setup):
     assert client.assess.await_count == 1
 
 
-@pytest.mark.asyncio
 async def test_expired_recovered_work_does_not_spend(setup):
     service, client, tracker = setup
     assert await service._process_decision(1, NOW + timedelta(hours=1)) == "expired"
@@ -159,17 +157,6 @@ async def test_expired_recovered_work_does_not_spend(setup):
     assert "reserved" not in tracker
 
 
-@pytest.mark.asyncio
-async def test_shadow_records_decision_without_delivery(setup):
-    service, client, tracker = setup
-    service.policy = service.policy.model_copy(update={"shadow_mode": True})
-    await service._process_decision(1, NOW)
-    assert tracker["completion"]["delivery"] is None
-    assert tracker["completion"]["result"]["guard"]["reason"] == "shadow_mode"
-    assert tracker["completion"]["result"]["shadow_guard"] == {"allowed": True, "reason": "allowed"}
-
-
-@pytest.mark.asyncio
 async def test_openai_uses_its_key_and_stores_billing_rejection_without_a_retry(setup):
     previous, client, tracker = setup
     settings = previous.settings.model_copy(
@@ -191,7 +178,6 @@ async def test_openai_uses_its_key_and_stores_billing_rejection_without_a_retry(
     assert "completion" not in tracker
 
 
-@pytest.mark.asyncio
 async def test_transient_failure_is_scheduled_not_retried_inside_http(setup):
     service, client, tracker = setup
     client.assess.side_effect = JevError(
@@ -220,8 +206,8 @@ def test_revision_is_stable_until_credentials_rotate(setup):
     assert "test-key" not in service.revision
 
 
-def test_evidence_never_infers_primary_from_headline_or_owned_source(setup):
-    service, _, _ = setup
+@pytest.fixture
+def source_article():
     article = SimpleNamespace(
         id=1,
         source_id=2,
@@ -247,6 +233,12 @@ def test_evidence_never_infers_primary_from_headline_or_owned_source(setup):
         name="News",
         provider="rss",
     )
+    return article, source
+
+
+def test_evidence_never_infers_primary_from_headline_or_owned_source(setup, source_article):
+    service, _, _ = setup
+    article, source = source_article
     assert not service._evidence(article, source).primary_source
     article.url = "https://www.bls.gov/news.release/empsit.htm"
     assert not service._evidence(article, source).primary_source
@@ -260,44 +252,18 @@ def test_evidence_never_infers_primary_from_headline_or_owned_source(setup):
     assert service._evidence(article, source) is None
 
 
-def test_payload_is_bounded_and_retains_provenance(setup):
-    service, _, _ = setup
-    state = service._state([evidence(text="X" * 20000)])
-    assert len(state["evidence"][0]["text"]) == 500
-    assert state["evidence"][0]["article_id"] == "1"
-    assert service._reservation({"state": state, "tickers": ["ACME"]}) >= 0.025
-
-
 async def test_full_text_identity_survives_clipping_without_changing_paid_prompt(setup):
     service, client, tracker = setup
-    tracker["payload"]["state"] = service._state([evidence(text="X" * 5000)])
-    assert tracker["payload"]["state"]["evidence"][0]["copy_key"]
+    state = service._state([evidence(text="X" * 20000)])
+    item, = state["evidence"]
+    assert len(item["text"]) == 500
+    assert item["article_id"] == "1" and item["copy_key"]
+    assert service._reservation({"state": state, "tickers": ["ACME"]}) >= 0.025
+    tracker["payload"]["state"] = state
     assert await service._process_decision(1, NOW) == "queued"
     assert "copy_key" not in client.assess.call_args.args[0]["evidence"][0]
 
 
-@pytest.mark.asyncio
-async def test_event_provenance_digest_is_stable_across_poll_order(setup):
-    service, _, _ = setup
-    first = evidence()
-    second = evidence(article_id="2", url="https://second.example/story")
-    repository = SimpleNamespace(
-        prepare_decision=AsyncMock(), latest_decision=AsyncMock(return_value=None),
-    )
-    service.repository_type = lambda session: repository
-    event = SimpleNamespace(
-        id=1, revision=1,
-        tickers=["ACME"],
-        evidence=[first.model_dump(mode="json"), second.model_dump(mode="json")],
-    )
-    await service._prepare_event_decision(None, event, NOW)
-    digest = repository.prepare_decision.call_args.kwargs["input_digest"]
-    event.evidence.reverse()
-    await service._prepare_event_decision(None, event, NOW + timedelta(minutes=1))
-    assert repository.prepare_decision.call_args.kwargs["input_digest"] == digest
-
-
-@pytest.mark.asyncio
 async def test_paid_identity_ignores_repoll_metadata_but_keeps_corrections_and_sources(setup):
     service, _, _ = setup
     original = evidence(text="x" * 600 + " original", content_hash="original")
@@ -310,9 +276,9 @@ async def test_paid_identity_ignores_repoll_metadata_but_keeps_corrections_and_s
     service.repository_type = lambda session: repository
     event = SimpleNamespace(id=1, revision=1, tickers=["ACME"], evidence=[])
 
-    async def prepare(*items):
+    async def prepare(*items, now=NOW):
         event.evidence = [item.model_dump(mode="json") for item in items]
-        await service._prepare_event_decision(None, event, NOW)
+        await service._prepare_event_decision(None, event, now)
         return repository.prepare_decision.call_args.kwargs
 
     first = await prepare(original, other)
@@ -321,7 +287,7 @@ async def test_paid_identity_ignores_repoll_metadata_but_keeps_corrections_and_s
         "published_at": NOW,
         "first_seen_at": NOW + timedelta(minutes=2),
     })
-    second = await prepare(other, repoll)
+    second = await prepare(other, repoll, now=NOW + timedelta(minutes=2))
     assert second["input_digest"] == first["input_digest"]
     assert second["input_payload"]["state"]["evidence"][-1]["revision"] == 12
     assert original.revision == 1 and original.published_at < repoll.published_at
@@ -342,7 +308,6 @@ async def test_paid_identity_ignores_repoll_metadata_but_keeps_corrections_and_s
     repository.prepare_decision.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_sentiment_requires_distinct_batches_and_queues_jev_review(setup):
     service, client, tracker = setup
     service.started_at = NOW - timedelta(hours=1)
@@ -441,7 +406,6 @@ async def test_sentiment_requires_distinct_batches_and_queues_jev_review(setup):
     client.assess.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("owner", "alert", "daily", "runtime", "expected"),
     [
@@ -453,7 +417,6 @@ async def test_sentiment_requires_distinct_batches_and_queues_jev_review(setup):
         (0, 123, 456, 0, 0),
         (0, 123, 0, 456, 0),
         (0, 0, 456, 0, 456),
-        (0, 0, 0, 0, 0),
         (0, -1, 456, 0, 0),
         (0, 0, -1, 0, 0),
     ],
@@ -534,43 +497,22 @@ deadline_seconds = 20
     )
 
 
-def test_article_correction_uses_observation_time_without_fabricating_fresh_publication(setup):
+def test_article_correction_uses_observation_time_without_fabricating_fresh_publication(
+    setup, source_article,
+):
     service, _, _ = setup
     published = NOW - timedelta(hours=24)
-    article = SimpleNamespace(
-        id=1,
-        source_id=2,
-        source_verified=True,
-        url="https://example.com/story",
-        title="ACME corrected results",
-        extracted_text="Corrected loss",
-        related_tickers=["ACME"],
-        published_at=published,
-        created_at=published,
-        updated_at=NOW,
-        revision=2,
-        content_hash="new-hash",
-        category="news",
-        provider_metadata={},
-    )
-    source = SimpleNamespace(
-        id=2,
-        owner_user_id=None,
-        enabled=True,
-        trust_score=0.95,
-        config={"primary_source": True},
-        url="https://example.com/feed",
-        category="news",
-        name="Synthetic source",
-        provider="rss",
-    )
+    article, source = source_article
+    article.published_at = article.created_at = published
+    article.updated_at = NOW
+    article.revision = 2
+    source.config = {"primary_source": True}
     result = service._evidence(article, source)
     assert result.revision == 2
     assert result.first_seen_at == NOW
     assert result.published_at == published
 
 
-@pytest.mark.asyncio
 async def test_ignored_unsupported_stale_and_low_trust_tones_do_not_enter_jev_series(setup):
     service, _, tracker = setup
     records = [

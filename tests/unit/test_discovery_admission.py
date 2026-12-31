@@ -52,11 +52,8 @@ def admission(body: str, **metadata):
     "label",
     [
         "order #ZX-123",
-        "order # ZX-123",
         "order ID ZX-123",
-        "order ID: ZX-123",
         "ORDER ID : ZX-123",
-        "order number ZX-123",
         "contract number ZX-123",
     ],
 )

@@ -68,7 +68,6 @@ def _response(*, sentiments=()):
     }
 
 
-@pytest.mark.asyncio
 async def test_decision_keeps_ticker_attribution_usage_and_probabilities():
     requests = []
 
@@ -94,7 +93,6 @@ async def test_decision_keeps_ticker_attribution_usage_and_probabilities():
     assert decision.attempts == 1
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("status", [400, 401, 402])
 async def test_permanent_errors_are_not_retried_or_leaked(status):
     calls = 0
@@ -116,7 +114,6 @@ async def test_permanent_errors_are_not_retried_or_leaked(status):
     assert "secret" not in repr(config)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("status", [429, 503])
 async def test_transient_error_retries_once_and_preserves_attempt_count(status):
     responses = [httpx.Response(status), httpx.Response(200, json=_response())]
@@ -130,7 +127,6 @@ async def test_transient_error_retries_once_and_preserves_attempt_count(status):
     assert not responses
 
 
-@pytest.mark.asyncio
 async def test_rate_limit_exhaustion_is_bounded():
     calls = 0
 
@@ -147,7 +143,6 @@ async def test_rate_limit_exhaustion_is_bounded():
     assert calls == error.value.attempts == 2
 
 
-@pytest.mark.asyncio
 async def test_retry_after_header_is_honored_within_total_deadline(monkeypatch):
     waits = []
 
@@ -192,7 +187,6 @@ def _bad_response(case):
     return payload
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "case",
     [
@@ -224,7 +218,6 @@ async def test_malformed_decision_is_rejected_without_retry(case):
         assert error.value.usage.cost_usd == pytest.approx(0.000042)
 
 
-@pytest.mark.asyncio
 async def test_missing_cost_retains_explicit_token_based_estimate():
     payload = _response()
     del payload["usage"]["cost"]
@@ -236,7 +229,6 @@ async def test_missing_cost_retains_explicit_token_based_estimate():
     assert result.usage.cost_usd == pytest.approx(0.000042)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "state,tickers,key",
     [
@@ -259,7 +251,6 @@ async def test_invalid_inputs_never_send_a_request(state, tickers, key):
             )
 
 
-@pytest.mark.asyncio
 async def test_redirect_does_not_forward_credentials():
     calls = []
 
@@ -273,7 +264,6 @@ async def test_redirect_does_not_forward_credentials():
     assert calls == ["https://openrouter.ai/api/alpha/decisions"]
 
 
-@pytest.mark.asyncio
 async def test_oversized_response_is_rejected():
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"x" * 2048))
@@ -284,7 +274,6 @@ async def test_oversized_response_is_rejected():
             ).assess({})
 
 
-@pytest.mark.asyncio
 async def test_total_deadline_bounds_provider_and_preserves_cancellation():
     entered = asyncio.Event()
 
@@ -304,7 +293,6 @@ async def test_total_deadline_bounds_provider_and_preserves_cancellation():
             await task
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("score", "probabilities"),
     [

@@ -19,7 +19,6 @@ def harness(**kwargs):
     return StockNewsHarness(None, Settings(_env_file=None, openai_api_key=""), environ={}, **kwargs)
 
 
-@pytest.mark.asyncio
 async def test_cli_and_scheduled_profiles_share_contract_without_private_memory():
     seen = []
 
@@ -55,7 +54,6 @@ async def test_cli_and_scheduled_profiles_share_contract_without_private_memory(
     assert "probe" in result.data["allowed_capabilities"]
 
 
-@pytest.mark.asyncio
 async def test_disabled_tool_blocks_model_guess_and_deterministic_fallback():
     service = harness()
     service.config = service.config.model_copy(
@@ -76,7 +74,6 @@ async def test_disabled_tool_blocks_model_guess_and_deterministic_fallback():
         assert result[0].status == "denied"
 
 
-@pytest.mark.asyncio
 async def test_malformed_json_never_dispatches_even_permissive_schema():
     service = harness()
     async with service.scope(service.context(principal="alice")) as runtime:
@@ -87,7 +84,6 @@ async def test_malformed_json_never_dispatches_even_permissive_schema():
         assert result.status == "invalid_arguments"
 
 
-@pytest.mark.asyncio
 async def test_direct_command_denied_before_domain_runs_and_host_narrows_profile():
     service = harness()
     context = service.context(principal="alice", allowed_capabilities={"web_search"})
@@ -97,7 +93,6 @@ async def test_direct_command_denied_before_domain_runs_and_host_narrows_profile
     assert result.status == "denied"
 
 
-@pytest.mark.asyncio
 async def test_configured_nested_agent_uses_model_and_shared_budget_without_leaf_deadlock():
     service = harness()
     config = service.config.model_dump()
@@ -144,7 +139,6 @@ def test_config_setting_overrides_are_validated_and_secrets_rejected():
         effective_settings(service.settings, config, "cli")
 
 
-@pytest.mark.asyncio
 async def test_persisted_trace_has_safe_revisions_status_and_no_arguments(monkeypatch):
     events = []
 
@@ -189,7 +183,6 @@ async def test_persisted_trace_has_safe_revisions_status_and_no_arguments(monkey
     assert "private" not in str(events)
 
 
-@pytest.mark.asyncio
 async def test_dotenv_model_and_mcp_secret_snapshot_is_private_and_environment_wins(
     tmp_path, monkeypatch
 ):
@@ -236,7 +229,6 @@ async def test_dotenv_model_and_mcp_secret_snapshot_is_private_and_environment_w
     assert "private-fixture-token" not in result.model_dump_json()
 
 
-@pytest.mark.asyncio
 async def test_shared_alerts_toml_accepts_owned_id_and_disables_every_execution_path(tmp_path):
     from news_agent.alerts.service import MarketAlertService
     from news_agent.harness.catalog import ALERT_ASSESS_CAPABILITY

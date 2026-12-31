@@ -163,7 +163,6 @@ def update_context(*, enabled=True, chat_type="private", user_id=42):
     return update, context
 
 
-@pytest.mark.asyncio
 async def test_disabled_and_legacy_requests_remain_on_existing_route():
     update, context = update_context(enabled=False)
     assert await handle_v2(update, context) is False
@@ -235,7 +234,6 @@ async def test_timeline_shows_latest_withdrawal_and_pins_older_superseded_page(m
     assert reader.await_count == 2
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "chat_type,user_id,owner,market",
     [("group", 42, 42, 0), ("private", 99, 42, 0), ("private", 42, 99, 0), ("private", 42, 0, 99)],
@@ -251,7 +249,6 @@ async def test_v2_requires_configured_private_chat(monkeypatch, chat_type, user_
     query.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_changes_uses_read_view_and_themes_require_publish(monkeypatch):
     query = AsyncMock(return_value=view())
     monkeypatch.setattr("news_agent.v2.telegram.query_view", query)

@@ -92,13 +92,20 @@ def test_h15_rejects_conflicting_publication_dates_for_the_same_link(monkeypatch
     assert all(item.published_at is None for item in parse_feed(H15_FEED))
 
 
-def test_plain_feed_metadata_contract_is_unchanged(monkeypatch):
+def test_plain_feed_request_and_publication_time(monkeypatch):
     payload = b"""<rss><channel><item><title>News</title><link>https://example.com/a</link>
     <pubDate>Fri, 18 Dec 2026 16:00:00 GMT</pubDate></item></channel></rss>"""
-    monkeypatch.setattr("news_agent.ingestion.feeds.urlopen", lambda *a, **k: BytesIO(payload))
-    assert parse_feed("https://example.com/feed")[0].published_at == datetime(
-        2026, 12, 18, 16, tzinfo=UTC
-    )
+
+    def fetch(request, timeout):
+        assert request.get_header("User-agent") == "news-agent/0.1 (market-research RSS reader)"
+        assert "application/rss+xml" in request.get_header("Accept")
+        assert timeout == 7
+        return BytesIO(payload)
+
+    monkeypatch.setattr("news_agent.ingestion.feeds.urlopen", fetch)
+    item, = parse_feed("https://example.com/feed", timeout_seconds=7)
+    assert item.title == "News"
+    assert item.published_at == datetime(2026, 12, 18, 16, tzinfo=UTC)
 
 
 @pytest.mark.parametrize("payload", [b"<html><body>Access denied</body></html>", b"<rss><channel>"])

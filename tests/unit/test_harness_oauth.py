@@ -14,7 +14,6 @@ def storage(tmp_path, key, *, principal="alice", server="https://market.example/
     return EncryptedTokenStorage(tmp_path, key=key, principal=principal, server=server, scope=scope)
 
 
-@pytest.mark.asyncio
 async def test_encrypted_storage_principal_server_scope_isolation_and_local_revocation(tmp_path):
     key = Fernet.generate_key().decode()
     store = storage(tmp_path, key)
@@ -40,7 +39,6 @@ async def test_encrypted_storage_principal_server_scope_isolation_and_local_revo
     assert await store.get_tokens() is None
 
 
-@pytest.mark.asyncio
 async def test_official_sdk_refreshes_expired_enrollment_and_persists_rotated_token(tmp_path):
     store = storage(tmp_path, Fernet.generate_key().decode())
     await store.set_tokens(
@@ -85,7 +83,6 @@ async def test_official_sdk_refreshes_expired_enrollment_and_persists_rotated_to
     assert (await store.get_tokens()).refresh_token == "rotated"
 
 
-@pytest.mark.asyncio
 async def test_transport_bounds_stream_before_sdk_json_parsing():
     closed = []
 
@@ -109,7 +106,6 @@ async def test_transport_bounds_stream_before_sdk_json_parsing():
     assert closed
 
 
-@pytest.mark.asyncio
 async def test_restart_preserves_discovered_authorization_server_binding(tmp_path, monkeypatch):
     from mcp.shared.auth import OAuthMetadata
 

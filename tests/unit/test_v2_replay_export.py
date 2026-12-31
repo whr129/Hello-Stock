@@ -37,7 +37,6 @@ def factory_for(runs):
     return SimpleNamespace(begin=begin), session
 
 
-@pytest.mark.asyncio
 async def test_export_is_read_only_revocation_checked_and_replay_compatible(monkeypatch):
     run = snapshot()
     factory, session = factory_for([run])

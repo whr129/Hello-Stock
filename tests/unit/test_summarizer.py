@@ -1,10 +1,8 @@
-import pytest
 
 from news_agent.settings import Settings
 from news_agent.summarizer.service import Summarizer, SummaryRequest
 
 
-@pytest.mark.asyncio
 async def test_summarizer_fallback_cites_source() -> None:
     summarizer = Summarizer(Settings(openai_api_key=""))
 

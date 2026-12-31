@@ -30,7 +30,6 @@ async def test_issuer_polling_fits_alert_window(monkeypatch, enabled, interval):
     assert ("market_alert_assess" in intervals) is enabled
 
 
-@pytest.mark.asyncio
 async def test_slow_bulk_refresh_does_not_block_collection_decisions_or_delivery(monkeypatch):
     from news_agent.alerts import collector, delivery, service
 
@@ -78,7 +77,6 @@ async def test_slow_bulk_refresh_does_not_block_collection_decisions_or_delivery
     engine.dispose.assert_awaited_once()
 
 
-@pytest.mark.asyncio
 async def test_periodic_task_records_failure_and_keeps_running():
     succeeded = asyncio.Event()
     calls = 0
@@ -105,7 +103,6 @@ async def test_periodic_task_records_failure_and_keeps_running():
     assert trace.record_error.await_args.kwargs['error_message'] == 'ValueError'
 
 
-@pytest.mark.asyncio
 async def test_drain_finishes_current_operation_without_waiting_for_next_tick():
     stop = asyncio.Event()
     trace = AsyncMock()

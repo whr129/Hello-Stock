@@ -58,7 +58,6 @@ async def _assess(payload, *, tickers=()):
         return await OpenAIDecisionClient("fake-key", client=http).assess({}, tickers=tickers)
 
 
-@pytest.mark.asyncio
 async def test_wire_contract_preserves_state_criteria_and_attribution():
     requests = []
     state = {
@@ -98,21 +97,18 @@ async def test_wire_contract_preserves_state_criteria_and_attribution():
     assert result.attempts == 1
 
 
-@pytest.mark.asyncio
 async def test_completed_status_and_snapshot_model():
     payload = _response()
     payload.update(status="completed", model=OPENAI_DECISION_MODEL + "-2026-11-01")
     assert (await _assess(payload)).delivery == "immediate_alert"
 
 
-@pytest.mark.asyncio
 async def test_unexpected_cache_writes_charge_conservative_documented_rate():
     payload = _response()
     payload["usage"]["input_tokens_details"] = {"cache_write_tokens": 1000}
     assert (await _assess(payload)).usage.cost_usd == pytest.approx(0.000125)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "mutation",
     [
@@ -152,7 +148,6 @@ async def test_malformed_decision_never_returns_send_decision(mutation):
     assert caught.value.attempts == 1
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "status,provider_code,code,retryable",
     [
@@ -192,7 +187,6 @@ async def test_http_failures_sanitize_bodies_and_never_retry(
         assert error.usage.cost_usd == 0
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("content", [b"not JSON", b"x" * 262145, b'{"usage":NaN}'])
 async def test_bounded_invalid_response(content):
     async with httpx.AsyncClient(
@@ -202,7 +196,6 @@ async def test_bounded_invalid_response(content):
             await OpenAIDecisionClient("fake-key", client=http).assess({})
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "state,tickers,code",
     [
@@ -226,7 +219,6 @@ async def test_input_rejected_without_request(state, tickers, code):
     assert caught.value.attempts == 0
 
 
-@pytest.mark.asyncio
 async def test_deadline_is_bounded_and_retryable():
     async def handler(request):
         await asyncio.sleep(1)

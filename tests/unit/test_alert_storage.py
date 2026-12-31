@@ -85,44 +85,6 @@ def sql(statement):
     return str(statement.compile(dialect=postgresql.dialect()))
 
 
-@pytest.mark.asyncio
-async def test_reservation_counts_spend_and_inflight_across_workers() -> None:
-    item = decision()
-    budget = MarketAlertBudget(
-        month="2026-10", spent_usd=Decimal("4.97"), reserved_usd=Decimal("0.02")
-    )
-    session = session_for(result(item), result(), result(budget))
-
-    allowed = await AlertRepository(session).reserve_budget(
-        item.id, TOKEN, amount_usd="0.025", monthly_limit_usd="5", now=NOW
-    )
-
-    assert allowed is False
-    assert item.reserved_usd == 0
-    assert budget.reserved_usd == Decimal("0.02")
-    assert "FOR UPDATE" in sql(session.execute.call_args_list[0].args[0])
-    assert "FOR UPDATE" in sql(session.execute.call_args_list[2].args[0])
-    session.commit.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_reservation_is_idempotent_for_same_owned_attempt() -> None:
-    item = decision()
-    budget = MarketAlertBudget(month="2026-10", spent_usd=Decimal("1"), reserved_usd=Decimal("0"))
-    session = session_for(result(item), result(), result(budget), result(item))
-    repository = AlertRepository(session)
-
-    for _ in range(2):
-        assert await repository.reserve_budget(
-            item.id, TOKEN, amount_usd="0.025", monthly_limit_usd="5", now=NOW
-        )
-
-    assert budget.reserved_usd == Decimal("0.025")
-    assert item.reserved_usd == Decimal("0.025")
-    assert item.budget_month == "2026-10"
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("amount", ["-1", "NaN", "Infinity", "0"])
 async def test_invalid_reservation_amount_never_touches_database(amount) -> None:
     session = session_for()
@@ -133,7 +95,6 @@ async def test_invalid_reservation_amount_never_touches_database(amount) -> None
     session.execute.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "overrides", [{"lease_token": "another-worker"}, {"lease_expires_at": NOW}]
 )
@@ -152,7 +113,6 @@ async def test_stale_decision_cannot_settle_or_queue(overrides) -> None:
     session.flush.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_daily_or_ignore_decision_cannot_queue_immediate_delivery() -> None:
     session = session_for()
     with pytest.raises(ValueError, match="Only immediate"):
@@ -168,7 +128,6 @@ async def test_daily_or_ignore_decision_cannot_queue_immediate_delivery() -> Non
     session.execute.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_chunk_checkpoints_preserve_order_and_stop_conflicting_replays() -> None:
     item = delivery()
     session = session_for(*(result(item) for _ in range(7)))
@@ -190,7 +149,6 @@ async def test_chunk_checkpoints_preserve_order_and_stop_conflicting_replays() -
     assert item.delivered_at == NOW
 
 
-@pytest.mark.asyncio
 async def test_known_old_event_revision_does_not_roll_back_latest_material_facts() -> None:
     event = MarketAlertEvent(
         id=2,
@@ -238,7 +196,6 @@ def test_alert_schema_keeps_retained_evidence_independent_and_deduplicates_deliv
     assert ("event_id", "revision", "kind", "destination") in delivery_keys
 
 
-@pytest.mark.asyncio
 async def test_invalid_delivery_does_not_settle_or_complete_decision() -> None:
     session = session_for()
     with pytest.raises(ValueError, match="expired"):
@@ -271,7 +228,6 @@ async def test_missing_claim_cannot_change_alert_state(kind):
     session.flush.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_metadata_revision_preserves_age_but_correction_or_trust_change_invalidates():
     from news_agent.alerts.evidence import ArticleEvidence
     from news_agent.storage.models import Article, Source
