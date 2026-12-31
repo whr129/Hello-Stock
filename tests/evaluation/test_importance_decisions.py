@@ -1,8 +1,9 @@
+import csv
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from importance_comparison import compare, paired_rows, prompt_comparison
+from importance_comparison import REPORTS, compare, paired_rows, prompt_comparison
 from importance_probe import route
 
 from news_agent.discovery.coverage import Policy
@@ -59,11 +60,19 @@ def test_check_usage_separately_even_when_predicate_is_invalid():
     usage = dict(input_tokens=1000, output_tokens=0, input_tokens_details=details)
     response = dict(model=OPENAI_DECISION_MODEL, answers=[answer], usage=usage)
     assert probability(response) == 0.5 and usage_cost(response) == Decimal("0.000096")
+    assert probability(dict(response, answers=[dict(answer, probability=0)])) == 0
+    refusal = dict(response, answers=[dict(type="refusal", name="worth_opening")])
+    with pytest.raises(ValueError, match="^refusal$"):
+        probability(refusal)
+    assert usage_cost(refusal) == usage_cost(response)
+    for answers in (None, [], [None], [answer, answer]):
+        with pytest.raises(ValueError, match="^invalid_answers$"):
+            probability(dict(response, answers=answers))
     for value in (False, 1.01, -1, float("nan")):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="^invalid_probability$"):
             probability(dict(response, answers=[dict(answer, probability=value)]))
     incomplete = dict(response, status="incomplete")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^not_completed$"):
         probability(incomplete)
     assert usage_cost(incomplete) == usage_cost(response)
     with pytest.raises(ValueError):
@@ -121,3 +130,32 @@ def test_reported_results_keep_concrete_changes_and_exclude_speculation():
     assert route(row, expanded=True) == "review"
     assert route(row, expanded=True, direct_results=True) == "high"
     assert route(dict(row, tickers=[]), expanded=True, direct_results=True) == "keep"
+
+
+def test_fresh_decisions_receipts_separate_audit_calls_from_routed_picks():
+    with (REPORTS / "headline-importance-fresh-20261231.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == len({r["id"] for r in rows}) == 311
+    fresh = [r for r in rows if r["in_window"] == "1"]
+    useful = {r["id"] for r in fresh if r["a"] == r["b"] == "M"}
+    assert (len(fresh), len(useful)) == (280, 154)
+    assert sum(r["route"] == "keep" and r["id"] in useful for r in fresh) == 52
+    for version, expected in (("v1", (105, 84, 35, 0, 99952)), ("v3", (113, 91, 34, 5, 110265))):
+        picks = []
+        for row in rows:
+            score = row[f"{version}_p"]
+            assert row[f"{version}_result"] == ("ok" if score else "refusal")
+            assert not score or 0 <= float(score) <= 1
+            review = row["route"] in {"review", "extra"}
+            if row["in_window"] == "1" and (
+                row["route"] == "high" or (review and score and float(score) >= 0.5)
+            ):
+                picks.append(row)
+        hits = [r for r in picks if r["id"] in useful]
+        assert (
+            len(picks),
+            len(hits),
+            len({r["story"] for r in hits}),
+            sum(not r[f"{version}_p"] for r in rows),
+            sum(int(r[f"{version}_inputs"]) for r in rows),
+        ) == expected

@@ -114,12 +114,22 @@ def usage_cost(payload: dict) -> Decimal:
 
 
 def probability(payload: dict) -> float:
-    if (
-        payload.get("status") not in (None, "completed")
-        or payload.get("model") != OPENAI_DECISION_MODEL
-    ):
-        raise ValueError("Unexpected model or status")
-    (answer,) = payload["answers"]
-    if answer.get("name") != "worth_opening" or answer.get("type") != "predicate":
-        raise ValueError("Unexpected answer")
-    return _number(answer.get("probability"), 1)
+    """Expose only bounded diagnostic codes. An abstention never becomes a zero score."""
+    if payload.get("model") != OPENAI_DECISION_MODEL:
+        raise ValueError("wrong_model")
+    if payload.get("status") not in (None, "completed"):
+        raise ValueError("not_completed")
+    answers = payload.get("answers")
+    if not isinstance(answers, list) or len(answers) != 1 or not isinstance(answers[0], dict):
+        raise ValueError("invalid_answers")
+    answer = answers[0]
+    if answer.get("name") != "worth_opening":
+        raise ValueError("wrong_question")
+    if answer.get("type") == "refusal":
+        raise ValueError("refusal")
+    if answer.get("type") != "predicate":
+        raise ValueError("wrong_type")
+    try:
+        return _number(answer.get("probability"), 1)
+    except ValueError:
+        raise ValueError("invalid_probability") from None

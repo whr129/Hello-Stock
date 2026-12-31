@@ -23,6 +23,7 @@ one unsafe approval behind hundreds of routine successes.
 | [Real B/B2/C headline comparison](../reports/eval/discovery-attribution-20261230.md) | Historical replay completed | Lead usefulness improved with attribution filtering. Fresh dates and verified-theme quality remain unmeasured. Keep B as the default. |
 | [Article-opening priority](../reports/eval/headline-importance-live-20261231.md) | 518 paired headlines, 512 live Decisions calls, 84 fictional controls | Useful picks rose from 160 to 173 under selective review. The archive measures reading priority. Full-article evidence yield remains unmeasured. |
 | [Decisions false negatives](../reports/eval/headline-importance-prompts-20261231.md) | Same 518 cases, three new live predicates, separate financial-results rule | Recovered 31 of 43 model misses and lost three earlier hits. Selected 201 useful headlines in 127 estimated incident groups. Five routed requests had unusable scores. |
+| [Fresh headline validation](../reports/eval/headline-importance-fresh-20261231.md) | 311 unseen headlines, 280 dated in the window, five diagnostic replays | V3 gained seven useful headlines but covered 34/67 stories versus 35/67 for V1. All five replays returned refusals. Hold deployment and address skipped and repeated coverage. |
 
 ## How a run works
 

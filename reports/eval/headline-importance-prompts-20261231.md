@@ -1,5 +1,7 @@
 # Why Decisions missed 43 useful headlines
 
+**Follow-up** · [Fresh validation](headline-importance-fresh-20261231.md) found that repeated coverage accounted for the gain on a new day. Hold deployment pending broader story coverage.
+
 31 December 2026 · [Original labels](headline-importance-20261231.csv) · [Previous live run](headline-importance-live-20261231.md) · [Anonymized trials](headline-importance-prompts-20261231.csv) · [Replay](../../tests/evaluation/importance_comparison.py)
 
 **Use the third question with a narrow direct reading rule for reported results.** It recovered 31 of the 43 original misses and lost three earlier useful picks. That added 28 useful headlines and eight picks without reviewer consensus. This is a local evaluation decision. Paid collection, automatic article opening and alerts remain unchanged.
