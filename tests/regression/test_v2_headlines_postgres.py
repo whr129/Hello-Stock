@@ -398,3 +398,44 @@ async def test_pool_sampling_preserves_each_utc_hour_and_current_scope_hash(sess
         async with sessions.begin() as session:
             await session.execute(delete(MarketObservation).where(MarketObservation.id.in_(ids)))
             await headlines.configure_scope(session, scope)
+
+
+async def test_pool_groups_across_polls_but_can_reopen_each_link(sessions, monkeypatch):  # noqa: F811
+    from news_agent.bot.pool_evidence import pool_evidence
+
+    tag = uuid4().hex
+    now = datetime.now(UTC)
+    async with sessions.begin() as session:
+        await headlines.configure_scope(session, {
+            "members": [{"issuer_id": tag, "ticker": "OCOR", "name": "Orion"}]
+        })
+
+    def entry(index, title):
+        return {"link": f"https://example.com/{tag}/{index}", "title": title}
+
+    first = entry(1, "Orion raises Q3 revenue guidance to $5 billion")
+    copy = entry(2, "Orion lifts third-quarter revenue forecast to $5 billion")
+    changed = entry(3, "Orion raises Q3 revenue guidance to $6 billion")
+    urls = [e["link"] for e in (first, copy, changed)]
+    try:
+        monkeypatch.setattr(headlines, "fetch_headlines", lambda: (now, [first]))
+        assert (await headlines.collect_headlines(sessions, now=now))["saved"] == 1
+        later = now + timedelta(minutes=16)
+        monkeypatch.setattr(headlines, "fetch_headlines", lambda: (later, [copy, changed]))
+        assert (await headlines.collect_headlines(sessions, now=later))["saved"] == 2
+        async with sessions() as session:
+            rows = list(await session.scalars(
+                select(MarketObservation).where(MarketObservation.url.in_(urls))
+                .order_by(MarketObservation.id)
+            ))
+        assert rows[1].metadata_json["story_root_id"] == rows[0].id
+        assert "story_root_id" not in rows[2].metadata_json
+        for ranking in ("B", "B2"):
+            cards = await pool_evidence(sessions, later, query="OCOR", ranking=ranking)
+            assert len(cards) == 2 and any("$6" in card["title"] for card in cards)
+        for row in rows:
+            card, = await pool_evidence(sessions, later, observation_id=row.id)
+            assert row.url in card["source"] and card["refs"] == [f"news:{row.id}"]
+    finally:
+        async with sessions.begin() as session:
+            await session.execute(delete(MarketObservation).where(MarketObservation.url.in_(urls)))

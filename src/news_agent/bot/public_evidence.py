@@ -152,13 +152,14 @@ async def public_evidence(
                 .limit(150 if broad else 50)
             )
         )
-    candidates, urls, copies = [], set(), set()
+    candidates, urls, copies, stories = [], set(), set(), set()
     for row, author, metadata in rows:
         display = display_evidence(row.title, row.url or "")
         if display is None:
             continue
         title, url = display
-        if url in urls:
+        story = row.metadata_json.get("story_root_id", row.id)
+        if url in urls or story in stories:
             continue
         copy = (
             row.metadata_json.get("copy_key")
@@ -183,6 +184,7 @@ async def public_evidence(
             if not matches:
                 continue
         urls.add(url)
+        stories.add(story)
         if copy:
             copies.add(copy)
         published = row.published_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")

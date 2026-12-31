@@ -130,7 +130,11 @@ def attributed_leads(
 
 
 def _screen(rows: Iterable[dict]) -> Iterator[dict]:
+    stories = set()
     for row in rows:
+        story = row.get("story_id", row["id"])
+        if story in stories:
+            continue
         title = row["title"]
         # A truncated lead can hide the only mention of the matched company.
         if not row["tickers"] or _NOISE.search(title) or "?" in title or title.endswith("…"):
@@ -143,6 +147,7 @@ def _screen(rows: Iterable[dict]) -> Iterator[dict]:
             continue
         tentative = any(rule.search(title) for rule in (UNCERTAIN, PROSPECTIVE, _TENTATIVE))
         quantified = bool(_FIGURE.search(title))
+        stories.add(story)
         yield dict(row, topics=topics, tentative=tentative, quantified=quantified)
 
 

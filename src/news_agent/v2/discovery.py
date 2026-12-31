@@ -10,15 +10,17 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import exists, func, select, text
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, defer
 
+from news_agent.ingestion.dedupe import REWRITE_WINDOW
 from news_agent.ingestion.polling import poll_time
 from news_agent.research.extraction import sector_keywords_from_settings
 from news_agent.settings import Settings
 from news_agent.storage.models import Source
 from news_agent.v2.models import EventIssuer, EventRevision, MarketObservation, Theme
+from news_agent.v2.registry import load_registry
 from news_agent.v2.theme_candidates import candidate_phrases as candidate_phrases
-from news_agent.v2.theme_candidates import group_news
+from news_agent.v2.theme_candidates import group_news, story_matches
 
 
 def valid_embedding(vector) -> bool:
@@ -32,7 +34,7 @@ def valid_embedding(vector) -> bool:
         return False
 
 
-def evidence_query(cutoff: datetime):
+def _latest_public(cutoff: datetime):
     if cutoff.tzinfo is None:
         raise ValueError("cutoff must include a timezone")
     newer = aliased(MarketObservation)
@@ -44,7 +46,6 @@ def evidence_query(cutoff: datetime):
             Source.enabled.is_(True),
             MarketObservation.public.is_(True),
             MarketObservation.observed_at <= cutoff,
-            MarketObservation.published_at <= cutoff,
             ~exists(
                 select(newer.id).where(
                     newer.source_identity == MarketObservation.source_identity,
@@ -56,6 +57,61 @@ def evidence_query(cutoff: datetime):
             MarketObservation.metadata_json["withdrawn"].as_boolean().is_not(True),
         )
     )
+
+
+def evidence_query(cutoff: datetime):
+    return _latest_public(cutoff).where(MarketObservation.published_at <= cutoff)
+
+
+async def group_captured(session, batch: list[MarketObservation]) -> dict[str, int]:
+    """Annotate new receipts once, inside their capture transaction and collection scope."""
+    from news_agent.v2.capture import _lock
+
+    cutoff = max(row.observed_at for row in batch)
+    fresh = {row.id for row in batch}
+    meta = MarketObservation.metadata_json
+    if batch[0].published_at is None:
+        scope = batch[0].metadata_json["scope_id"]
+        query = _latest_public(cutoff).where(
+            Source.provider == "gdelt_gal",
+            Source.id == batch[0].source_id,
+            meta["scope_id"].as_string() == scope,
+            meta["discovery_only"].as_boolean().is_(True),
+            MarketObservation.eligible.is_(False),
+            MarketObservation.published_at.is_(None),
+        )
+    else:
+        await _lock(session, "rss:story-groups")
+        query = evidence_query(cutoff).where(
+            Source.provider == "rss",
+            Source.config["discovery_enabled"].as_boolean().is_(True),
+            MarketObservation.published_at >= cutoff - REWRITE_WINDOW,
+        )
+    # Always include this poll, even if a busy source fills the historical sample.
+    query = query.where(
+        MarketObservation.observed_at >= cutoff - REWRITE_WINDOW,
+        MarketObservation.revision == 1,
+        meta["historical_partial"].as_boolean().is_(False),
+        meta["partial_history"].as_boolean().is_(False),
+    )
+    lexemes = func.tsvector_to_array(func.to_tsvector("english", MarketObservation.title))
+    if not any(row.embedding_model for row in batch):
+        query = query.options(defer(MarketObservation.embedding))
+    rows = (await session.execute(
+        query.add_columns(lexemes)
+        .order_by(MarketObservation.id.in_(fresh).desc(), MarketObservation.id.desc())
+        .limit(1000 + len(fresh))
+    )).all()
+    dense = await _dense_neighbors(session, rows, cutoff, fresh)
+    registry = await load_registry(session)
+    groups, _ = await asyncio.to_thread(story_matches, rows[::-1], dense, registry, fresh)
+    counts = {"exact": 0, "hybrid": 0}
+    for row in batch:
+        if row.id in groups:
+            root, method = groups[row.id]
+            row.metadata_json = {**row.metadata_json, "story_root_id": root, "story_match": method}
+            counts[method] += 1
+    return counts
 
 
 async def hybrid_search(
@@ -117,7 +173,11 @@ async def hybrid_search(
     return [rows[key] for key in sorted(ranks, key=lambda k: (-ranks[k], -k))[:limit]]
 
 
-async def _dense_neighbors(session, rows, now: datetime) -> dict[int, list[int]]:
+async def _dense_neighbors(
+    session, rows, now: datetime, fresh: set[int] | None = None
+) -> dict[int, list[int]]:
+    if fresh is not None and not any(row.embedding_model for row, _ in rows if row.id in fresh):
+        return {}
     ids = [
         row.id
         for row, _ in rows
@@ -126,8 +186,9 @@ async def _dense_neighbors(session, rows, now: datetime) -> dict[int, list[int]]
         and (stamp := poll_time(row.metadata_json.get("embedding_at")))
         and row.observed_at <= stamp <= now
     ]
-    if len(ids) < 2:
-        return {key: [] for key in ids}
+    targets = ids if fresh is None else [key for key in ids if key in fresh]
+    if len(ids) < 2 or not targets:
+        return {key: [] for key in targets}
     # Rank within the authorized batch only. Unrelated embeddings must never change the shortlist.
     result = await session.execute(
         text("""
@@ -139,9 +200,9 @@ async def _dense_neighbors(session, rows, now: datetime) -> dict[int, list[int]]
             SELECT p.id FROM batch p
             WHERE p.id < b.id AND p.embedding_model = b.embedding_model
             ORDER BY p.embedding <=> b.embedding, p.id LIMIT 10
-        ) FROM batch b
+        ) FROM batch b WHERE b.id = ANY(CAST(:targets AS integer[]))
     """),
-        {"ids": ids},
+        {"ids": ids, "targets": targets},
     )
     return dict(result.all())
 

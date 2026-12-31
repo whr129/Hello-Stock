@@ -13,7 +13,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from news_agent.graph.state import SchedulerState
 from news_agent.ingestion.dedupe import content_hash
-from news_agent.ingestion.errors import error_code, http_error_status, retry_after
+from news_agent.ingestion.errors import (
+    ConflictingFeedEntries,
+    error_code,
+    http_error_status,
+    retry_after,
+)
 from news_agent.ingestion.market_impact import MarketImpactClassifier
 from news_agent.ingestion.polling import backoff, poll_paused
 from news_agent.ingestion.providers import IngestProviderRegistry
@@ -467,14 +472,35 @@ class SchedulerNodes:
                         timeout_seconds=self.settings.rss_fetch_timeout_seconds,
                     ),
                 )
+                conflicts = getattr(articles, "cleaning_conflicts", 0)
+                for key in ("cleaning_conflicts", "cleaning_rejected", "cleaning_duplicates"):
+                    source_metrics[key] = source_metrics.get(key, 0) + getattr(articles, key, 0)
                 articles = _limit_articles_for_source(source, articles, self.settings)
                 articles = _exclude_items_for_source(source, articles, self.settings)
+                for article in articles:
+                    fetched_articles.append(
+                        {
+                            "source_id": source["id"],
+                            "source_name": source["name"],
+                            "provider": source["provider"],
+                            "category": source["category"],
+                            "title": article.title,
+                            "url": article.url,
+                            "published_at": article.published_at,
+                            "summary": article.body_text,
+                            "author": article.author,
+                            "provider_metadata": _capture_metadata(article),
+                        }
+                    )
+                source_metrics["items_fetched"] += len(articles)
+                if conflicts:
+                    # Keep unrelated entries, but leave the source coverage watermark unchanged.
+                    raise ConflictingFeedEntries("Unresolved feed revisions")
                 fetched_at = datetime.now(UTC)
                 duration_ms = int((perf_counter() - started) * 1000)
                 retry_count = max(len(attempts) - 1, 0)
                 fetch_metrics["retry_count"] += retry_count
                 source_metrics["succeeded"] += 1
-                source_metrics["items_fetched"] += len(articles)
                 source_metrics["health"][source["name"]] = "empty" if not articles else "healthy"
                 provider_counts[source["provider"]] = provider_counts.get(
                     source["provider"],
@@ -494,21 +520,6 @@ class SchedulerNodes:
                     source["name"],
                     len(articles),
                 )
-                for article in articles:
-                    fetched_articles.append(
-                        {
-                            "source_id": source["id"],
-                            "source_name": source["name"],
-                            "provider": source["provider"],
-                            "category": source["category"],
-                            "title": article.title,
-                            "url": article.url,
-                            "published_at": article.published_at,
-                            "summary": article.body_text,
-                            "author": article.author,
-                            "provider_metadata": _capture_metadata(article),
-                        }
-                    )
                 if getattr(self.settings, "change_capture_enabled", False):
                     metadata.setdefault("capture_successes", []).append(
                         (source["id"], fetched_at.isoformat(), duration_ms)
@@ -700,6 +711,7 @@ class SchedulerNodes:
         source_quality_by_id: dict[int, dict[str, int]] = {}
         classification_metadata: list[dict[str, Any]] = []
         discovery_counts: dict[int, int] = {}
+        story_batch = []
 
         async with self.session_factory() as session:
             article_repo = ArticleRepository(session)
@@ -754,7 +766,7 @@ class SchedulerNodes:
                         await capture_uncertain(
                             session, await session.get(Source, item["source_id"]),
                             decision=classification, settings=self.settings,
-                            counts=discovery_counts,
+                            counts=discovery_counts, story_batch=story_batch,
                             url=item["url"], title=title, text=text,
                             published_at=item.get("published_at"),
                             metadata=dict(item.get("provider_metadata") or {}),
@@ -784,7 +796,7 @@ class SchedulerNodes:
 
                     source = await session.get(Source, item["source_id"])
                     if source is not None:
-                        await capture_article(session, article, source)
+                        await capture_article(session, article, source, story_batch=story_batch)
                 if created:
                     quality["saved"] += 1
                     quality_by_id["saved"] += 1
@@ -809,6 +821,11 @@ class SchedulerNodes:
                     indicators=snapshot["indicators"],
                 )
 
+            story_counts = {}
+            if story_batch:
+                from news_agent.v2.discovery import group_captured
+
+                story_counts = await group_captured(session, story_batch)
             if successes:
                 from news_agent.v2.capture import mark_captured
 
@@ -836,6 +853,8 @@ class SchedulerNodes:
         fetch_metrics = _ensure_fetch_metrics(metadata)
         source_health = fetch_metrics["sources"].setdefault("health", {})
         for source_name, quality in source_quality.items():
+            if source_health.get(source_name) == "failing":
+                continue
             if quality["fetched"] > 0 and quality["accepted"] == 0:
                 source_health[source_name] = "low_signal"
             elif quality["fetched"] > 0 and quality["saved"] == 0 and quality["duplicates"] > 0:
@@ -848,6 +867,7 @@ class SchedulerNodes:
             "rejected_article_count": rejected_article_count,
             "duplicate_article_count": duplicate_article_count,
             "source_quality": source_quality,
+            "story_copies": story_counts,
             "market_impact_classifications": classification_metadata[:50],
             "market_snapshot_count": len(state.get("market_snapshots", [])),
         }

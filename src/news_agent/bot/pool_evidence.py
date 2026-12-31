@@ -139,6 +139,7 @@ async def pool_evidence(
                 "title": title,
                 "url": url,
                 "observed_at": row.observed_at,
+                "story_id": str(row.metadata_json.get("story_root_id", row.id)),
                 "tickers": tickers,
             }
         )

@@ -61,14 +61,24 @@ can produce new events. Scoring and publication exclude historical imports.
 `config.discovery_enabled=true` to retain up to five deterministically uncertain items
 per collection run. Explicitly rejected items remain excluded.
 
-The hourly [candidate worker](../src/news_agent/v2/theme_candidates.py) runs locally.
+At capture, [story grouping](../src/news_agent/v2/discovery.py) checks new
+receipts against up to 1,000 recent anchors within 36 hours. RSS uses the
+publication time. GDELT uses observation time within one registry scope.
+The two collections never supply matches for each other. Exact copies need a
+body. A title alone can group a narrow set of guidance, dividend or buyback
+leads when the registered company and ordered, quantified claim agree after
+normalization. A different amount, sign, period or correction stays separate.
+The stored `story_root_id` and `story_match` describe display groups only.
+An exact Telegram reference still resolves its own authorized receipt.
+
+The hourly [candidate worker](../src/news_agent/v2/theme_candidates.py) reuses these groups.
 
 1. Take up to 1,000 current public observations published and seen in the last 48 hours.
    Exclude disabled sources, withdrawals, backfills, repaired dates and partial history.
 2. Group exact full-text copies. Rank possible rewrites by English headline terms, local
-   TF-IDF cosine similarity over the first 160 body terms and available same-model pgvector
+   TF-IDF cosine similarity over up to 160 body or headline terms and available same-model pgvector
    neighbors. Common boilerplate is dropped from large batches. Reciprocal-rank fusion
-   selects up to ten prior originals to check. Local word counts cannot infer synonyms.
+   selects up to ten prior originals to check. Only explicit financial aliases are normalized.
 3. Require a matching full-body and editorial title variant or a supported same-issuer,
    same-publisher rewrite, compatible context and publication times within 36 hours.
    A truncated prefix, headline or vector alone cannot merge stories. Keep every source row.

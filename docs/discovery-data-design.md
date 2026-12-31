@@ -240,8 +240,10 @@ also catches [some rewrites](../src/news_agent/ingestion/dedupe.py) from one
 publisher about one issuer within 36 hours. Cross-publisher accounts of the
 same deal can still appear as separate events.
 
-The [hourly private news queue](v2-capture.md#discovery-and-search) uses hybrid
-retrieval to group likely copies before counting hosts. The enrolled issuer
+The [capture and hourly news workers](v2-capture.md#discovery-and-search) share
+hybrid retrieval. Intake groups likely copies for display while preserving
+separate receipts. The hourly worker rechecks current sources before counting hosts.
+The enrolled issuer
 adapter records the separate Dedup D matcher’s outcomes, fallbacks and truncated
 searches in shadow mode. It keeps the existing commitment identity and correction
 rules. A news lead cannot be copied into the approved issuer ledger.

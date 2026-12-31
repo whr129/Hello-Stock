@@ -31,11 +31,15 @@ _FINANCIAL_TERMS = {
     "repurchase": "buyback",
 }
 _TERM = re.compile(r"\b(?:" + "|".join(_FINANCIAL_TERMS) + r")\b")
-_REVISION = re.compile(r"\b(?:correct\w*|updat\w*|retract\w*|restat\w*|withdraw\w*|amend\w*)\b")
+REVISION = re.compile(r"\b(?:correct\w*|updat\w*|retract\w*|restat\w*|withdraw\w*|amend\w*)\b")
 
 
 def normalize_title(title: str) -> str:
     return re.sub(r"\s+", " ", title.strip().lower())
+
+
+def financial_wording(text: str) -> str:
+    return _TERM.sub(lambda m: _FINANCIAL_TERMS[m[0]], text)
 
 
 def content_hash(*parts: str | None) -> str:
@@ -67,7 +71,7 @@ def rewrite_key(
     headline, body = normalize_title(title), normalize_title(text)
     if not headline or headline == body or not re.search(r"\d", body):
         return None
-    if metadata.get("withdrawn") or _REVISION.search(headline + " " + body):
+    if metadata.get("withdrawn") or REVISION.search(headline + " " + body):
         return None
     if not re.search(r"\b(?:guidance|outlook|forecast|dividend|repurchase|buyback)\b", headline):
         return None
@@ -85,6 +89,6 @@ def rewrite_key(
     context = [metadata.get(field) for field in fields]
     if any(isinstance(value, (dict, list)) for value in context):
         return None
-    claims = [_TERM.sub(lambda m: _FINANCIAL_TERMS[m[0]], s) for s in (headline, body)]
+    claims = [financial_wording(s) for s in (headline, body)]
     payload = json.dumps([publisher, sorted(issuers), context, claims], ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()

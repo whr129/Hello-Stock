@@ -23,9 +23,12 @@ flowchart TD
     Registry -->|Names and symbols| Leads
     Registry -->|Private lookup| Chat
     Issuers[20 issuer feeds] --> Verify[Check owner, URL, publication time and text]
-    Public[Public news and macro feeds] --> Store[(PostgreSQL · articles and evidence revisions)]
+    Public[Public news and macro feeds] --> Clean[Clean text and links · resolve feed revisions]
+    Clean --> Store[(PostgreSQL · articles and evidence revisions)]
     Verify --> Store
-    Store -->|Opted-in news only| Match[Hourly hybrid copy check]
+    Clean -->|Opted-in news| Copies[Exact copy check · hybrid story grouping]
+    Copies --> Store
+    Store -->|Current public news| Match[Hourly theme scan]
     Match -->|Three distinct news hosts| Candidates[(Private theme candidates)]
     Store --> Gate{Fresh alert evidence? 9 eligible issuer feeds}
     Gate -->|Yes| Group[Group by event and remove copies]
@@ -43,8 +46,8 @@ flowchart TD
     Bot --> Chat
     Price[Historical prices] --> Replay[Offline evaluation]
     Runs --> Replay
-    Leads[GDELT headline matching] --> Discovery[(Observed links)]
-    Discovery --> Filter[Local ranking B or B2 and deduplication]
+    Leads[GDELT headline matching] -->|Same grouping within its own scope| Discovery[(Observed links)]
+    Discovery --> Filter[One lead per story · local ranking B or B2]
     Filter -->|Owner request · unverified section| Chat
 ```
 

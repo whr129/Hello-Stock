@@ -322,7 +322,9 @@ class SourceRepository:
             return
         if http_status is not None:
             error = f"http_{http_status}"
-        elif error not in {"network", "timeout", "invalid_feed", "provider_failed"}:
+        elif error not in {
+            "network", "timeout", "invalid_feed", "provider_failed", "conflicting_entries",
+        }:
             error = "provider_failed"
         if not record_poll(
             source, "bulk", fetched_at, duration_ms=duration_ms,
@@ -490,18 +492,35 @@ class ArticleRepository:
         reobserve = not article.source_verified
         metadata = {} if reobserve else dict(article.provider_metadata or {})
         metadata.update(provider_metadata or {})
+        # A new tracking label alone must not count as a new article or trigger analysis.
+        if not content_changed and not reobserve:
+            for key in ("original_url", "original_provider_key"):
+                if key in (article.provider_metadata or {}):
+                    metadata[key] = article.provider_metadata[key]
+                else:
+                    metadata.pop(key, None)
         if content_changed:
             metadata.pop("publication_time_recovered", None)
         elif (timestamp_changed and article.published_at is None) or (
             reobserve and (article.provider_metadata or {}).get("publication_time_recovered")
         ):
             metadata["publication_time_recovered"] = True
-        content_changed = content_changed or timestamp_changed or reobserve
         metadata_changed = metadata != (article.provider_metadata or {})
-        if not content_changed and not metadata_changed:
+        if not (content_changed or timestamp_changed or reobserve or metadata_changed):
             return article, False
+        if article.source_verified and (content_changed or metadata_changed):
+            from news_agent.ingestion.revision_order import stale_rss_revision
+
+            if await stale_rss_revision(
+                self.session, await self.session.get(Source, source_id) if source_id else None,
+                url=url, title=title, body=extracted_text or "", published_at=published_at,
+                metadata=provider_metadata or {}, now=datetime.now(UTC),
+                stored_publication=article.published_at,
+                stored_metadata=article.provider_metadata,
+            ):
+                return article, False
         article.provider_metadata = metadata
-        if content_changed:
+        if content_changed or timestamp_changed or reobserve:
             article.source_verified = True
             article.title = title
             article.content_hash = content_hash

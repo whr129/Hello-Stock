@@ -5,6 +5,10 @@ from urllib.error import HTTPError, URLError
 import httpx
 
 
+class ConflictingFeedEntries(ValueError):
+    pass
+
+
 def _http_error(error: BaseException | None) -> HTTPError | httpx.HTTPStatusError | None:
     seen: set[int] = set()
     while error is not None and id(error) not in seen:
@@ -31,6 +35,8 @@ def error_code(error: BaseException) -> str:
         return "timeout"
     if isinstance(error, (URLError, ConnectionError, OSError, httpx.TransportError)):
         return "network"
+    if isinstance(error, ConflictingFeedEntries):
+        return "conflicting_entries"
     if isinstance(error, ValueError):
         return "invalid_feed"
     return "provider_failed"

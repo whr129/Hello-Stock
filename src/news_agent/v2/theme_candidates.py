@@ -7,14 +7,17 @@ from collections.abc import Sequence
 
 from news_agent.discovery.extraction import ACTIONS, NEGATIVE, PROSPECTIVE, UNCERTAIN
 from news_agent.ingestion.dedupe import (
+    REVISION,
     REWRITE_WINDOW,
     exact_content_key,
+    financial_wording,
     fuse_ranks,
     normalize_title,
     rewrite_key,
 )
 from news_agent.research.extraction import extract_sectors
 from news_agent.v2.models import MarketObservation
+from news_agent.v2.registry import Registry
 
 STOP_WORDS = set(
     "the a an and or in on to of for with from at by as is are was be this "
@@ -76,9 +79,9 @@ def _context(row: MarketObservation) -> tuple:
 
 
 def _compatible(row: MarketObservation, prior: MarketObservation) -> bool:
-    return abs(prior.published_at - row.published_at) <= REWRITE_WINDOW and _context(
-        row
-    ) == _context(prior)
+    left = prior.published_at or prior.observed_at
+    right = row.published_at or row.observed_at
+    return abs(left - right) <= REWRITE_WINDOW and _context(row) == _context(prior)
 
 
 def _ranked(scores: Counter) -> list[int]:
@@ -90,8 +93,60 @@ def group_news(
     dense: dict[int, list[int]],
     sectors: dict[str, tuple[str, ...]],
 ) -> tuple[list[tuple[str, tuple[int, ...]]], dict[str, int]]:
-    """Rank prior anchors with English title lexemes, local body TF-IDF and optional pgvector."""
-    docs = [Counter(re.findall(r"\w+", (row.excerpt or "").lower())[:160]) for row, _ in rows]
+    groups, stats = story_matches(rows, dense)
+    return _leads([row for row, _ in rows if row.id not in groups], sectors), stats
+
+
+_QUARTERS = {"first": "q1", "second": "q2", "third": "q3", "fourth": "q4"}
+
+
+def _claim(row: MarketObservation, registry: Registry | None) -> tuple | None:
+    """Restrict headline-only equivalence to complete, ordered, numeric company claims."""
+    if not registry or len(row.excerpt or "") >= 8000:
+        return None
+    parts = re.fullmatch(
+        r"(.{1,128}?) (raises|lifts|increases|cuts|lowers|reduces|announces) (.+)",
+        row.title,
+        re.I,
+    )
+    if not parts:
+        return None
+    subject, verb, claim = parts.groups()
+    company = registry.find(subject)
+    if not company or (
+        subject.upper().lstrip("$") in (company.ticker, *company.aliases)
+        and not subject.lstrip("$").isupper()
+    ):
+        return None
+    text = financial_wording(normalize_title(verb + " " + claim))
+    text = re.sub(r"\b(first|second|third|fourth)[ -]quarter\b", lambda m: _QUARTERS[m[1]], text)
+    text = re.sub(r"\b(q[1-4]) sales outlook\b", r"\1 revenue outlook", text)
+    body = normalize_title(row.excerpt or "")
+    if (
+        not re.search(r"\b(outlook|dividend|buyback)\b", text)
+        or not re.search(r"\d", text + body)
+        or any(mark in text + body for mark in ("?", "...", "…"))
+    ):
+        return None
+    return company.issuer_id, text, financial_wording(body)
+
+
+def story_matches(
+    rows: Sequence[tuple[MarketObservation, list[str]]],
+    dense: dict[int, list[int]],
+    registry: Registry | None = None,
+    fresh: set[int] | None = None,
+) -> tuple[dict[int, tuple[int, str]], dict[str, int]]:
+    """Only compare against direct anchors. Never turn a candidate into event evidence."""
+    claims = [_claim(row, registry) for row, _ in rows]
+    docs = [
+        Counter(
+            re.findall(r"\w+", " ".join(claim) if claim else (row.excerpt or row.title).lower())[
+                :160
+            ]
+        )
+        for (row, _), claim in zip(rows, claims, strict=True)
+    ]
     freq = Counter(word for doc in docs for word in doc)
     # Bound high-frequency postings from boilerplate. Small batches retain all terms.
     idf = {
@@ -100,7 +155,7 @@ def group_news(
         if count <= max(32, len(rows) // 10)
     }
     lexical, postings = defaultdict(list), defaultdict(list)
-    anchors, copies = {}, defaultdict(list)
+    anchors, copies, groups = {}, defaultdict(list), {}
     stats = dict(
         observations=len(rows),
         local_vectors=0,
@@ -109,27 +164,29 @@ def group_news(
         hybrid_copies=0,
         shortlisted=0,
     )
-    for (row, terms), doc in zip(rows, docs, strict=True):
+    for (row, terms), doc, claim in zip(rows, docs, claims, strict=True):
         weights = {k: v * idf[k] for k, v in doc.items() if k in idf}
         stats["local_vectors"] += bool(weights)
-        exact, editorial = _proofs(row)
-        if exact and any(_compatible(row, anchors[key][0]) for key in copies[exact]):
-            stats["exact_copies"] += 1
+        if (
+            row.revision != 1
+            or row.metadata_json.get("withdrawn")
+            or REVISION.search(normalize_title(row.title + " " + (row.excerpt or "")))
+        ):
             continue
+        existing = row.metadata_json.get("story_root_id")
+        if existing in anchors and _compatible(row, anchors[existing][0]):
+            groups[row.id] = (existing, row.metadata_json["story_match"])
+            continue
+        compare = fresh is None or row.id in fresh
+        exact, editorial = _proofs(row)
+        if compare and exact:
+            root = next((key for key in copies[exact] if _compatible(row, anchors[key][0])), None)
+            if root is not None:
+                groups[row.id] = (root, "exact")
+                continue
         norm = math.hypot(*weights.values())
-        cosine = Counter()
         for word in weights:
             weights[word] /= norm
-            for key, other in postings[word]:
-                cosine[key] += weights[word] * other
-        titles = Counter(key for term in terms for key in lexical[term])
-        matches = fuse_ranks(
-            _ranked(titles),
-            _ranked(cosine),
-            [k for k in dense.get(row.id, ()) if k in anchors],
-            limit=10,
-        )
-        stats["shortlisted"] += len(matches)
         issuer = row.metadata_json.get("issuer_id")
         rewrite = (
             rewrite_key(
@@ -142,17 +199,31 @@ def group_news(
             if issuer and editorial
             else None
         )
-        if any(
-            (
-                (editorial and editorial == anchors[key][1])
-                or (rewrite and rewrite == anchors[key][2])
+        if compare and (editorial or rewrite or claim):
+            cosine = Counter()
+            for word, weight in weights.items():
+                for key, other in postings[word]:
+                    cosine[key] += weight * other
+            titles = Counter(key for term in terms for key in lexical[term])
+            matches = fuse_ranks(
+                _ranked(titles),
+                _ranked(cosine),
+                [k for k in dense.get(row.id, ()) if k in anchors],
+                limit=10,
             )
-            and _compatible(row, anchors[key][0])
-            for key in matches
-        ):
-            stats["hybrid_copies"] += 1
-            continue
-        anchors[row.id] = row, editorial, rewrite
+            stats["shortlisted"] += len(matches)
+            for key in matches:
+                other, edit, paraphrase, statement = anchors[key]
+                if _compatible(row, other) and (
+                    (editorial and editorial == edit)
+                    or (rewrite and rewrite == paraphrase)
+                    or (claim and claim == statement)
+                ):
+                    groups[row.id] = (key, "hybrid")
+                    break
+            if row.id in groups:
+                continue
+        anchors[row.id] = row, editorial, rewrite, claim
         if exact:
             copies[exact].append(row.id)
         for term in terms:
@@ -160,7 +231,9 @@ def group_news(
         for word, weight in weights.items():
             postings[word].append((row.id, weight))
 
-    return _leads([row for row, _, _ in anchors.values()], sectors), stats
+    for _, method in groups.values():
+        stats[method + "_copies"] += 1
+    return groups, stats
 
 
 def _leads(rows: list[MarketObservation], sectors: dict) -> list[tuple[str, tuple[int, ...]]]:

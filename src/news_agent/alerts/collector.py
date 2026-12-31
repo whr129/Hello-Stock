@@ -201,15 +201,17 @@ class FastNewsCollector:
             config = dict(current.config or {})
             config.pop("alert_lease_token", None)
             config.pop("alert_lease_until", None)
+            conflicts = getattr(items, "cleaning_conflicts", 0)
+            poll_error = error or ("conflicting_entries" if conflicts else None)
             if not record_poll(
                 current, "fast", now, duration_ms=int((perf_counter() - started) * 1000),
-                error=error, retry_at=retry_at,
+                error=poll_error, retry_at=retry_at,
             ):
                 current.config = config
                 await session.commit()
-                counts["failed"] = int(bool(error))
+                counts["failed"] = int(bool(poll_error))
                 return counts
-            config["alert_last_error"] = error
+            config["alert_last_error"] = poll_error
             if error:
                 counts["failed"] = 1
                 if error == "http_401":
@@ -224,7 +226,12 @@ class FastNewsCollector:
                     config.pop("unauthorized_failures", None)
             else:
                 config.pop("unauthorized_failures", None)
-                config["alert_last_success_at"] = now.isoformat()
+                if not conflicts:
+                    config["alert_last_success_at"] = now.isoformat()
+                counts["failed"] = int(bool(conflicts))
+                counts["duplicates"] += getattr(items, "cleaning_duplicates", 0)
+                counts["rejected"] += getattr(items, "cleaning_rejected", 0)
+                story_batch = []
                 source_dict = {"config": source.config}
                 items = _exclude_items_for_source(source_dict, items, self.settings)
                 items = _limit_articles_for_source(source_dict, items, self.settings)
@@ -248,7 +255,7 @@ class FastNewsCollector:
                                 session, current, decision=classification, settings=self.settings,
                                 counts=discovery_counts, url=item.url, title=item.title,
                                 text=item.body_text or "", published_at=item.published_at,
-                                metadata=item_metadata(item),
+                                metadata=item_metadata(item), story_batch=story_batch,
                             )
                         counts["rejected"] += 1
                         continue
@@ -282,10 +289,14 @@ class FastNewsCollector:
                     if getattr(self.settings, "change_capture_enabled", False):
                         from news_agent.v2.capture import capture_article
 
-                        await capture_article(session, article, current)
+                        await capture_article(session, article, current, story_batch=story_batch)
                     # Saved includes same-URL corrections and provider metadata updates.
                     counts["saved" if changed else "duplicates"] += 1
-            if not error and getattr(self.settings, "change_capture_enabled", False):
+                if story_batch:
+                    from news_agent.v2.discovery import group_captured
+
+                    await group_captured(session, story_batch)
+            if not poll_error and getattr(self.settings, "change_capture_enabled", False):
                 from news_agent.v2.capture import mark_captured
 
                 await mark_captured(session, current.id)

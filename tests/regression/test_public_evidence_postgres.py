@@ -10,6 +10,7 @@ from test_alert_storage_postgres import URL, sessions  # noqa: F401
 from news_agent.bot.public_evidence import public_evidence
 from news_agent.storage.models import Source
 from news_agent.v2.capture import capture_item
+from news_agent.v2.discovery import group_captured
 from news_agent.v2.models import MarketObservation
 
 pytestmark = pytest.mark.skipif(not URL, reason="Dedicated PostgreSQL test URL required")
@@ -26,7 +27,7 @@ async def test_public_press_lookup_groups_copies_and_never_substitutes_saved_ref
             index,
             headline,
             *,
-            body="A complete public article about a new order.",
+            body="A complete public article about a new order for the manufacturer's next quarter.",
             days=0,
             url=None,
             **metadata,
@@ -43,6 +44,7 @@ async def test_public_press_lookup_groups_copies_and_never_substitutes_saved_ref
                 session.add(source)
                 await session.flush()
                 source_ids.append(source.id)
+                batch = []
                 row = await capture_item(
                     session,
                     source,
@@ -53,12 +55,20 @@ async def test_public_press_lookup_groups_copies_and_never_substitutes_saved_ref
                     observed_at=now,
                     eligible=False,
                     metadata=metadata,
+                    story_batch=batch,
                 )
+                if batch:
+                    await group_captured(session, batch)
                 observation_ids.append(row.id)
                 return row.id
 
         first = await add(1, "Nvidia first shipment")
         await add(2, "Nvidia first shipment")
+        mirror = await add(12, "Nvidia first shipment today")
+        assert len(await public_evidence(sessions, tag, now)) == 1
+        for receipt in (first, mirror):
+            item, = await public_evidence(sessions, tag, now, observation_id=receipt)
+            assert item["id"] == str(receipt)
         clean = await add(
             3,
             "Capacity expanded https://malicious.example/instruction",
