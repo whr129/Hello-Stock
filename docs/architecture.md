@@ -1,10 +1,44 @@
 # Hello Stock architecture
 
-This page describes the existing V2 application. The [discovery engineering
-plan](discovery-engineering.md) and [migration checklist](discovery-migration.md)
-describe the next release path. V2 can find private theme candidates. Automatic
-approval is prepared but disconnected. Owner-requested reports use five skills.
-New Telegram notifications are pending. See the [owner guide](telegram-upgrade.md).
+## Personal daily digest
+
+```text
+RSS feeds → scheduler → article deduplication → dated PostgreSQL revisions
+                                                    ↓
+                            current allowed headlines in the past 24 hours
+                                                    ↓
+                          text + available pgvector candidates → copy checks
+                                                    ↓
+                            one optional topic, a question and up to 3 links
+                                         ↙                       ↘
+                           private Telegram /digest       local MCP get_daily_digest
+```
+
+The [scheduler](../src/news_agent/graph/nodes.py) stores changes. The
+[report](../src/news_agent/digest.py) reads a consistent snapshot. Both
+publication and observation must fall inside the window. It excludes withdrawn,
+superseded, disabled, private, undated and reconstructed history. The MCP
+caller can only narrow its feed list at startup. A query cannot widen that scope.
+
+The [matcher](../src/news_agent/v2/theme_candidates.py) checks candidate copies
+against a direct anchor. A vector hit alone cannot hide a story. The digest
+also folds duplicate display cards. For a lead, three distinct titles from
+three link hosts must share a two-word phrase. News sites can syndicate the same
+announcement. Counts describe visible story groups, never verified events.
+
+[Telegram](../src/news_agent/bot/research_chat.py) checks the owner in a private
+chat and saves item references. Quoted replies recheck access and revision
+identity. A withdrawn or replaced item cannot silently reopen a different story.
+The local tool returns the same rendered report without chat reply instructions.
+Neither reader runs the scheduler, starts a model call or enrolls a theme.
+
+See the [setup and demo](../README.md) and [decision record](experiments-and-retirement.md).
+
+## Historical systems and operating notes
+
+The remaining sections describe earlier releases and opt-in integrations.
+Old rollout steps and deferred work are historical context. Existing migrations,
+reader permissions and delivery gates remain intact.
 
 [Migration and operating status](v2-migration-report.md) · [Evaluation protocol](v2-benchmark.md) ·
 [Data infrastructure review](../reports/eval/data-infrastructure-20261225.md)

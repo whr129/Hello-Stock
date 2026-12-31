@@ -1,5 +1,8 @@
 # Telegram research · Owner guide
 
+> **Prior release guide.** Start with the [personal digest](../README.md) for the current setup.
+> The older research routes below require their original configuration.
+
 Use the private owner chat. The bot replies when asked. Scheduled research,
 approval notices and evaluation messages remain off. Existing urgent alerts keep
 their own configuration.

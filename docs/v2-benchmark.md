@@ -7,8 +7,8 @@ The benchmark has separate tests for answer quality, alert policy and event mate
 ## Offline checks before live work
 
 Run `PYTHONPATH=src python tests/evaluation/selection_probe.py` to check which
-unscored releases get displayed. Run `PYTHONPATH=src python -m news_agent.evaluation.ranking_proxy`
-to recheck the archived synthetic decisions. The [results and limitations](../reports/eval/selection-20261225.md)
+unscored releases get displayed. The one-off alert-ranking proxy is retired.
+The [archived results and limitations](../reports/eval/selection-20261225.md)
 separate selection behavior from alert-label proxies. Use the
 [dated audit](v2-replay.md#prospective-audit) for actual reader feedback.
 

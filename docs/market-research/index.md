@@ -1,5 +1,8 @@
 # Market research
 
+> **Prior release guide.** Start with the [personal digest](../../README.md) for the current setup.
+> The older research routes below require their original configuration.
+
 [System design](../architecture.md) · [Ranking](../discovery-mcp.md#deterministic-ranking-contract) · [Evidence rules](evidence-grounding.md)
 
 ## Research behavior
